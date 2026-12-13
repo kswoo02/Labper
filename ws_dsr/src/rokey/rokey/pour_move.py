@@ -302,8 +302,9 @@ def pour_poses():
     return [tcp[0], tcp[1], tcp[2], a, b, c], [tcp[0], tcp[1], tcp[2], a, b, c + TILT_DEG]
 
 
-def run(node, auto, log, bottles="AB"):
-    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)"""
+def run(node, auto, log, bottles="AB", tilt_probe=None):
+    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
+    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -540,6 +541,9 @@ def run(node, auto, log, bottles="AB"):
 
     def tilt():
         # 붓기 위치에서 그 자리(잡은 점 고정)에서 천천히 TILT_DEG 까지 기울이기 -> 유지 -> 세우기
+        if tilt_probe:
+            # 같은 길(POUR_POS -> POUR_TILT, 경로 검사 끝난 구간)을 계단식으로 가며 힘을 재는 시험. 끝나면 POUR_POS 로 돌아와 있어야 함
+            return tilt_probe(dr=dr, line=line, force=tool_force, pos=POUR_POS, tilted=POUR_TILT, real=real, log=log)
         line(POUR_TILT, [POUR_SLOW, POUR_SLOW])
         print(f"   {TILT_HOLD:g} 초 유지", flush=True)
         time.sleep(TILT_HOLD)

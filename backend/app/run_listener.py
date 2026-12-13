@@ -8,13 +8,16 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
 쓰기 오류는 삼킴 (녹화 때문에 로봇 동작이나 서버가 막히면 안 됨).
 한 줄: {"t", "joints"[rad x6], "vel"[rad/s x6], "phase", 그리고 새로 읽었을 때만 "tcp"[mm,deg x6], "force"[x6], "ext"[Nm x6], "jt"[Nm x6]}
  vel 은 joint_states 토픽에서 그대로(부담 없음). tcp/force/ext/jt 는 dsr_controller2 서비스를 느리게 불러 얻는다 (ServicePoller).
- 서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다."""
+ 서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
+ "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(rokey tilt_probe)이 /labter/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
+ 이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
 import os
 import threading
 import time
 
 RUN_TOPIC = "/labter/run"
+PROBE_TOPIC = "/labter/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)
 CTRL = "/dsr01/dsr_controller2/"
@@ -44,6 +47,12 @@ class RunRecorder:
         """서비스로 읽은 값(tcp/force/ext/jt). 다음에 쓰는 줄에 한 번 실린다."""
         with self.lock:
             self._extra[kind] = [round(float(v), 3) for v in values]
+
+    def on_probe(self, item):
+        """시험 프로그램이 보낸 값 하나(dict). 녹화 중일 때만 모아 두었다가 다음 줄에 목록으로 싣는다 (빠지는 값 없음)."""
+        with self.lock:
+            if self._run:
+                self._extra.setdefault("probe", []).append(item)
 
     def on_message(self, msg, now=None):
         now = time.time() if now is None else now
@@ -211,6 +220,7 @@ class RunListener:
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(String, RUN_TOPIC, self._on_run, qos)
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
+            node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
             ex = SingleThreadedExecutor(context=ctx)
             ex.add_node(node)
             poller = self._make_poller(node)
@@ -269,6 +279,14 @@ class RunListener:
             self.rec.on_message(json.loads(msg.data))
         except Exception as e:
             self.rec.error = f"신호 해석 실패: {e}"
+
+    def _on_probe(self, msg):
+        try:
+            item = json.loads(msg.data)
+            if isinstance(item, dict):
+                self.rec.on_probe(item)
+        except Exception as e:
+            self.rec.error = f"시험 값 해석 실패: {e}"
 
     def _on_joint(self, msg):
         if not any(msg.position):           # 전부 0 인 메시지는 다른 발행자의 기본값

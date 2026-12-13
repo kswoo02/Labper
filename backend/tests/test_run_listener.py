@@ -156,3 +156,18 @@ def test_aborted_pour_is_not_kept_but_aborted_other_is(tmp_path):
         r.on_message({"run": rid, "event": "end", "name": name, "result": "중단"}, now=101.0)
     assert files(tmp_path) == ["q2_lid_open_중단.jsonl"]          # 붓기 중단은 지워지고 다른 프로그램의 중단은 남는다
     assert [os.path.basename(c) for c in closed] == ["q2_lid_open_중단.jsonl"]   # 업로드도 안 함
+
+
+def test_probe_values_are_collected_between_rows_and_only_while_recording(tmp_path):
+    r = RunRecorder(str(tmp_path))
+    r.on_probe({"tilt": 0.0})                             # 녹화 전: 버림
+    r.on_message({"run": "p1", "event": "start", "name": "tilt_probe"}, now=100.0)
+    r.on_joint(J)
+    r.on_probe({"tilt": 1.0, "f": [0, 0, -7.0]})
+    r.on_probe({"tilt": 2.0, "f": [0, 0, -7.1]})          # 한 줄 사이에 둘: 둘 다 남음
+    r.tick(now=100.1)
+    r.tick(now=100.3)                                     # 새 값 없으면 probe 없음
+    r.on_message({"run": "p1", "event": "end", "name": "tilt_probe", "result": "완료"}, now=101.0)
+    got = rows(os.path.join(tmp_path, "p1_tilt_probe_완료.jsonl"))
+    assert [x["tilt"] for x in got[0]["probe"]] == [1.0, 2.0]
+    assert "probe" not in got[1]
