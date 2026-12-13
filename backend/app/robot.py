@@ -1,18 +1,14 @@
-"""랩퍼 로봇 드라이버. DsrDriver 는 실제 M0609 + RG2.
+"""랩퍼 로봇 연결. DsrDriver 는 실제 M0609: 관절값 구독, 정지, 로봇 노트북의 실행 노드(rokey web_runner)에 시작/중단 전달.
 
+동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_process2 가 한다).
 DsrDriver 는 ROS2 환경(sod)이 적용된 터미널에서만 import 가 된다.
 """
+import json
 import threading
 import time
 
-import yaml
-
-DO_CLOSE = (1, 0)   # (DO1, DO2) 쥐기. grip_test.py 와 같은 규칙.
-DO_OPEN = (0, 1)    # 놓기
-
-
-class Aborted(Exception):
-    """비상정지/중단으로 동작이 끊겼다."""
+CMD_TOPIC, RUNNER_TOPIC = "/labter/cmd", "/labter/runner"    # rokey/web_runner.py 와 같은 이름
+RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
 
 class RobotError(Exception):
@@ -20,21 +16,15 @@ class RobotError(Exception):
 
 
 class DsrDriver:
-    """두산 M0609 + RG2(DO 1,2). 이 PC 에서 DSR_ROBOT2 를 부르면 DDS 로 로봇 노트북에 전달된다."""
+    """두산 M0609. 이 PC 에서 DSR_ROBOT2 를 부르면 DDS 로 로봇 노트북에 전달된다."""
     name = "실제 로봇"
     ROBOT_ID, ROBOT_MODEL = "dsr01", "m0609"
 
-    def __init__(self, poses_path):
-        with open(poses_path, encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
-        self.poses = cfg["poses"]
-        self.pour_cfg = cfg["pour"]
-        self.shake_cfg = cfg["shake"]
-        self.vel, self.acc = cfg["speed"]["vel"], cfg["speed"]["acc"]
-        self._abort = threading.Event()
+    def __init__(self):
         self._dsr = None
         self._connected = False
         self._joints = None
+        self._runner, self._runner_at = None, 0.0
 
     # ---- 연결 ----
     def connect(self):
@@ -48,11 +38,9 @@ class DsrDriver:
         node = rclpy.create_node("labper_motion", namespace=self.ROBOT_ID)
         setattr(DR_init, "__dsr__node", node)
         import DSR_ROBOT2 as dsr
-        from DR_common2 import posj
-        self._dsr, self._posj = dsr, posj
+        self._dsr = dsr
 
-        for client in (dsr._ros2_set_current_tool, dsr._ros2_set_current_tcp,
-                       dsr._ros2_set_digital_output):
+        for client in (dsr._ros2_set_current_tool, dsr._ros2_set_current_tcp):
             if not client.wait_for_service(timeout_sec=5.0):
                 raise RobotError(f"로봇 서비스에 연결되지 않습니다: {client.srv_name}")
         if dsr.get_robot_state() == -1:
@@ -67,7 +55,7 @@ class DsrDriver:
         return True
 
     def _start_stop_channel(self):
-        """정지 전용 노드. 동작 스레드가 서비스 응답을 기다리는 중에도 정지 요청을 보낼 수 있다."""
+        """정지·관절값·실행 노드 통신용 노드. 따로 도는 스레드라 다른 호출을 기다리는 중에도 정지를 보낼 수 있다."""
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from dsr_msgs2.srv import MoveStop
@@ -78,6 +66,10 @@ class DsrDriver:
         from sensor_msgs.msg import JointState
         self._joints = None
         self._stop_node.create_subscription(JointState, "joint_states", self._on_joint_states, 10)
+        from std_msgs.msg import String
+        self._String = String
+        self._cmd_pub = self._stop_node.create_publisher(String, CMD_TOPIC, 10)
+        self._stop_node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         self._stop_exec = SingleThreadedExecutor()
         self._stop_exec.add_node(self._stop_node)
         threading.Thread(target=self._stop_exec.spin, daemon=True).start()
@@ -105,94 +97,33 @@ class DsrDriver:
         except Exception:
             return False
 
-    # ---- 동작 ----
-    def prepare_run(self):
-        # 좌표가 비어 있으면 연결(관절 표시)은 되지만 동작 시작은 거부한다
-        missing = [k for k, v in self.poses.items() if not v]
-        if missing:
-            raise RobotError("poses.yaml 에 좌표가 비어 있습니다: " + ", ".join(missing))
-        self._abort.clear()
+    # ---- 실행 노드 ----
+    def _on_runner(self, msg):
+        try:
+            d = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(d, dict):
+            self._runner, self._runner_at = d, time.monotonic()
+
+    def runner_status(self):
+        """로봇 노트북 실행 노드의 마지막 상태. 없거나 오래됐으면 None."""
+        return self._runner if time.monotonic() - self._runner_at < RUNNER_ALIVE_S else None
+
+    def _send(self, cmd):
+        self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
+
+    def start_process(self, rid, parts):
+        self._send({"type": "start", "id": rid, "parts": parts})
 
     def stop(self):
-        self._abort.set()
+        if not self._connected:               # 연결 전에는 보낼 통로가 없다
+            return
+        self._send({"type": "stop"})          # 먼저 프로그램을 중단시키고(다음 동작을 안 보내게), 지금 동작도 끊는다
         if self._stop_cli.service_is_ready():
             req = self._MoveStop.Request()
             req.stop_mode = 1   # DR_QSTOP
             self._stop_cli.call_async(req)
-
-    def _check(self):
-        if self._abort.is_set():
-            raise Aborted()
-
-    def _go(self, name, tweak=None):
-        self._check()
-        j = list(self.poses[name])
-        if tweak:
-            tweak(j)
-        ret = self._dsr.movej(self._posj(j), vel=self.vel, acc=self.acc)
-        self._check()
-        if ret != 0:
-            raise RobotError(f"이동 실패: {name} (ret={ret})")
-
-    def _do(self, pair):
-        self._check()
-        for idx, val in ((1, 0), (2, 0), (1, pair[0]), (2, pair[1])):
-            if self._dsr.set_digital_output(idx, val) != 0:
-                raise RobotError(f"DO{idx} 설정 실패")
-        time.sleep(1.0)
-
-    def _hold(self, seconds):
-        end = time.time() + seconds
-        while time.time() < end:
-            self._check()
-            time.sleep(0.05)
-
-    def run_step(self, step):
-        a, p = step["action"], step["params"]
-        if a == "pick":
-            r = p["reagent"]
-            self._do(DO_OPEN)
-            self._go(f"shelf_{r}_above")
-            self._go(f"shelf_{r}_grasp")
-            self._do(DO_CLOSE)
-            self._go(f"shelf_{r}_above")
-        elif a == "move_to_beaker":
-            self._go("beaker_front_above")
-            self._go("pour_ready")
-        elif a == "pour":
-            t = self.pour_cfg[p["amount"]]
-            self._go("pour_ready", lambda j: j.__setitem__(5, j[5] + t["tilt_deg"]))
-            self._hold(t["hold_s"])
-            self._go("pour_ready")
-        elif a == "put_back":
-            r = p["reagent"]
-            self._go("beaker_front_above")
-            self._go(f"shelf_{r}_above")
-            self._go(f"shelf_{r}_grasp")
-            self._do(DO_OPEN)
-            self._go(f"shelf_{r}_above")
-        elif a == "pick_beaker":
-            self._do(DO_OPEN)
-            self._go("beaker_grasp_above")
-            self._go("beaker_grasp")
-            self._do(DO_CLOSE)
-            self._go("beaker_grasp_above")
-        elif a == "shake":
-            amp, n = self.shake_cfg["amplitude_deg"], self.shake_cfg["cycles"]
-            self._go("shake_center")
-            for _ in range(n):
-                self._go("shake_center", lambda j: j.__setitem__(5, j[5] + amp))
-                self._go("shake_center", lambda j: j.__setitem__(5, j[5] - amp))
-            self._go("shake_center")
-        elif a == "place_beaker":
-            self._go("beaker_grasp_above")
-            self._go("beaker_grasp")
-            self._do(DO_OPEN)
-            self._go("beaker_grasp_above")
-        elif a == "home":
-            self._go("home")
-        else:
-            raise RobotError(f"알 수 없는 동작: {a}")
 
     def close(self):
         import rclpy

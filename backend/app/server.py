@@ -9,78 +9,72 @@ import asyncio
 import json
 import os
 import threading
+import time
 
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from collector import JointCollector
-from run_listener import RunListener, RunRecorder
-from run_status import read_status
-from sequence import AMOUNTS, MODES, REAGENTS, build_steps
-from robot import Aborted, DsrDriver, RobotError
+from run_status import PART_LABEL, describe, read_status
+from weight import read_weight
+from sequence import MODES, build_steps
+from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 화면 파일은 저장소 루트의 frontend/ (환경변수 LABPER_FRONTEND 로 바꿀 수 있다)
 GRID_JSON = os.path.abspath(os.path.join(HERE, "..", "..", "labter", "grid_coordinates.json"))   # 15cm 격자 좌표 (mm)
-# 상시 관절값(.jsonl) 저장 폴더 (LABPER_DATA). 상시 녹화는 LABPER_COLLECT=1 일 때만
-DATA_DIR = os.environ.get("LABPER_DATA") or os.path.abspath(os.path.join(HERE, "..", "data", "joint_states"))
-# 실행 구간 녹화는 보통 따로 도는 collector_main.py(pm2)가 맡는다. 서버 안에서 같이 돌리려면 LABPER_RECORD_RUNS=1 (둘을 같이 켜면 파일이 두 번 쌓임)
-RUNS_DIR = os.environ.get("LABPER_RUNS") or os.path.abspath(os.path.join(HERE, "..", "data", "runs"))
+ACK_TIMEOUT_S = 5.0          # 시작 명령을 보낸 뒤 실행 노드가 답하기를 기다리는 시간
 FRONTEND = os.environ.get("LABPER_FRONTEND") or os.path.abspath(os.path.join(HERE, "..", "..", "frontend"))
 
 
 class Labper:
     """상태 한 덩어리. 화면에는 항상 snapshot() 전체를 보낸다."""
 
-    def __init__(self, driver_factory, real):
-        self.real = real
+    def __init__(self, driver_factory):
         self.driver_factory = driver_factory
         self.driver = None
         self.lock = threading.Lock()          # 로봇 호출 직렬화
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
-        self.amounts = {k: "보통" for k, _ in REAGENTS}
         self.mode = "pour"
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수
+        self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)
+        self.acked = False                    # 실행 노드가 시작 명령을 받았는가
         self.listeners = set()
         self.loop = None
         self._rebuild()
 
     def _rebuild(self):
-        self.steps = build_steps(self.amounts, self.mode)
+        self.steps = build_steps(self.mode)
 
     def snapshot(self):
         return {
             "state": self.state, "message": self.message, "driver": getattr(self.driver, "name", ""),
-            "real": self.real, "joints": self.joints(), "amounts": self.amounts, "mode": self.mode,
+            "joints": self.joints(), "mode": self.mode,
             "steps": self.steps, "current": self.current, "done": self.done,
-            "reagents": [{"key": k, "name": n} for k, n in REAGENTS],
-            "amount_options": list(AMOUNTS),
             "mode_options": [{"key": k, "name": n} for k, n in MODES.items()],
+            "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
+            "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
         }
 
     def joints(self):
         j = self.driver.joints() if self.driver and self.state != "connecting" else None
         return [round(v, 4) for v in j] if j else None
 
-    def collect_source(self):
-        """수집기가 10Hz 로 부른다. 로봇에 묻지 않고 이미 받아 둔 값과 현재 상태만 돌려준다."""
-        return self.joints(), {"state": self.state, "step": self.current, "done": self.done}
-
     def stream_joints(self):
-        """실제 로봇 모드에서 관절값을 화면에 10Hz 로 흘려 보낸다."""
+        """관절값을 화면에 10Hz 로 흘려 보낸다. 로봇에 연결 전이라도 다른 작업·병 무게의 변화는 알린다."""
         import time
-        last_ext = None
+        last_ext = last_weight = None
         while True:
             time.sleep(0.1)
-            ext = read_status()
-            if self.listeners and ((self.real and self.driver) or ext != last_ext):    # 가상 로봇이면 관절값은 안 흘리고, 다른 작업의 진행 변화만 알린다
+            self.follow_run()
+            ext, weight = read_status(), read_weight()
+            if self.listeners and (self.driver or ext != last_ext or weight != last_weight):
                 self.publish()
-            last_ext = ext
+            last_ext, last_weight = ext, weight
 
     def publish(self):
         if not self.loop:
@@ -131,55 +125,75 @@ class Labper:
     def handle(self, cmd):
         t = cmd.get("type")
         if t == "set" and self.state in ("ready", "error"):
-            a, m = cmd.get("amounts"), cmd.get("mode")
-            if a:
-                self.amounts.update({k: v for k, v in a.items() if k in self.amounts and v in AMOUNTS})
-            if m in MODES:
-                self.mode = m
+            if cmd.get("mode") in MODES:
+                self.mode = cmd["mode"]
             self._rebuild()
             self.current, self.done = -1, 0
             self.publish()
         elif t == "start" and self.state == "ready":
-            if read_status():          # 다른 프로그램이 로봇을 움직이는 중이면 시작하지 않는다 (둘이 동시에 명령하면 위험)
-                print("[server] 다른 작업이 로봇을 움직이는 중이라 시작 요청을 무시함", flush=True)
-                return
-            threading.Thread(target=self._run, daemon=True).start()
+            self._start()
         elif t == "estop":
             self._estop()
         elif t == "reset":
             self._reset()
 
-    def _run(self):
+    def _runner_status(self):
+        return self.driver.runner_status() if self.driver and self.state != "connecting" else None
+
+    def _start(self):
+        st = self._runner_status()
+        if read_status() or not st or st.get("state") != "idle":
+            print("[server] 실행 노드가 없거나 다른 작업이 도는 중이라 시작 요청을 무시함", flush=True)
+            return                             # 둘이 동시에 명령하면 위험
         self.current, self.done = -1, 0
+        self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
+        self.driver.start_process(self.run_id, [s["action"] for s in self.steps])
         self._set("running", "동작 중")
-        try:
-            with self.lock:
-                self.driver.prepare_run()
-                for i, step in enumerate(self.steps):
-                    self.current = i
-                    self.publish()
-                    self.driver.run_step(step)
-                    self.done = i + 1
-            self.current = -1
+
+    def follow_run(self):
+        """실행 노드의 상태를 보고 진행 단계와 끝을 반영한다. 10Hz 로 불린다."""
+        if self.state != "running":
+            return
+        st = self._runner_status()
+        if not st or st.get("id") != self.run_id:
+            if self.acked:
+                self._set("error", "실행 노드의 신호가 끊겼습니다. 로봇이 멈췄는지 직접 확인하세요")
+            elif time.time() - self.started_at > ACK_TIMEOUT_S:
+                self.driver.stop()             # 늦게 받아 시작하는 일이 없게
+                self._set("error", "실행 노드가 시작 명령에 답하지 않습니다")
+            return
+        self.acked = True
+        if st.get("state") == "running":
+            i = self._step_of(st.get("phase"))
+            if i is not None and i != self.current:
+                self.current = self.done = i
+                self.publish()
+        elif st.get("result") == "완료":
+            self.current, self.done = -1, len(self.steps)
             self._set("ready", "혼합 완료")
-        except Aborted:
-            self._set("estop", "비상정지로 멈췄습니다")
-        except RobotError as e:
-            self._set("error", f"동작 실패: {e}")
-        except Exception as e:
-            self._set("error", f"오류: {e}")
+        else:
+            self._set("error", f"{st.get('result') or '끝남'}: {st.get('message', '')}")
+
+    def _step_of(self, phase):
+        """full_process2 의 단계 이름('open ..', '9 ..', 'lid_3 ..', 'shake_2 ..') -> 화면 단계 번호."""
+        part = describe("full_process2", phase)["part"] if phase else None
+        key = next((k for k, v in PART_LABEL.items() if v == part), None)
+        return next((i for i, s in enumerate(self.steps) if s["action"] == (key or "pour")), None) if part else None
 
     def _estop(self):
         if self.driver:
             self.driver.stop()
-        if self.state != "running":                # 대기 중에 눌러도 잠금 상태로 둔다
-            self._set("estop", "비상정지 상태")
+        self._set("estop", "비상정지 상태")
 
     def _reset(self):
         if self.state == "running":
             return
         if self.state == "disconnected":
             self.connect_async()
+            return
+        st = self._runner_status()
+        if st and st.get("state") == "running":
+            self._set(self.state, "실행이 아직 끝나지 않았습니다")
             return
         self.current, self.done = -1, 0
         self._set("ready", "준비 완료")
@@ -194,20 +208,6 @@ def make_app(labper):
         labper.connect_async()
         threading.Thread(target=labper.watch_connection, daemon=True).start()
         threading.Thread(target=labper.stream_joints, daemon=True).start()
-        if labper.real:
-            if os.environ.get("LABPER_COLLECT", "0") == "1":          # 상시 녹화는 기본 꺼짐 (실행 구간만 녹화하는 쪽이 기본)
-                labper.collector = JointCollector(labper.collect_source, DATA_DIR)
-                labper.collector.start()
-        if os.environ.get("LABPER_RECORD_RUNS", "0") == "1":
-            labper.run_recorder = RunRecorder(RUNS_DIR)
-            labper.run_listener = RunListener(labper.run_recorder)
-            labper.run_listener.start()
-
-    @app.on_event("shutdown")
-    async def _stop():
-        if getattr(labper, "run_listener", None):
-            labper.run_listener.stop()
-
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         await websocket.accept()
@@ -220,11 +220,6 @@ def make_app(labper):
             pass
         finally:
             labper.listeners.discard(websocket)
-
-    @app.get("/api/collector")
-    def collector_status():
-        rec = getattr(labper, "run_recorder", None)
-        return rec.status() if rec else {"recording": False, "error": "꺼짐"}
 
     @app.get("/api/grid")
     def grid():
@@ -239,8 +234,8 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
-    factory = lambda: DsrDriver(os.path.join(HERE, "poses.yaml"))
-    uvicorn.run(make_app(Labper(factory, True)), host=args.host, port=args.port, log_level="warning")
+    factory = DsrDriver
+    uvicorn.run(make_app(Labper(factory)), host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

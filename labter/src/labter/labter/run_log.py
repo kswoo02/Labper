@@ -150,7 +150,7 @@ def phase(name):
         _current.phase(name)
 
 
-NO_RECORD = ("key_move",)     # 손으로 움직이는 프로그램: 관절값 녹화와 /labter/run 신호를 내지 않음 (화면 기록 .log 는 그대로 남음)
+NO_RECORD = ("key_move", "web_runner")     # 손으로 움직이는 프로그램, 다른 프로그램을 띄우기만 하는 노드: 관절값 녹화와 /labter/run 신호를 내지 않음 (화면 기록 .log 는 그대로 남음)
 
 
 class Log:

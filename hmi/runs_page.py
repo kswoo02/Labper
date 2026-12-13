@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
 
 from widgets import TimeSeriesPlot
 import pour_store
-from runs_store import (PART_LABEL, RunStore, RunStoreError, busiest_joint, describe, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
+from runs_store import (PART_LABEL, RunStore, RunStoreError, busiest_joint, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
                         resample, summarize)
 from theme import MUTED, RED
 
@@ -256,7 +256,7 @@ class RunsPage(QFrame):
         res = run["result"] if run["result"] in RESULT_COLOR else "미완료"
         b = busiest_joint(s)
         self.segs = segs = phase_segments(rows)
-        full = program_key(run) == "full_process"                # 통합 실행이면 단계 앞에 어느 부분(붓기·뚜껑 닫기·섞기)인지 붙인다
+        full = is_full_process(program_key(run))                # 통합 실행이면 단계 앞에 어느 부분(붓기·뚜껑 닫기·섞기)인지 붙인다
         for g in segs:
             known = full and (g["numbered"] or g["part"] == "open")
             g["tag"] = (PART_LABEL[g["part"]][0] if known else "") + (str(g["step"]) if g["step"] else "")

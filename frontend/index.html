@@ -28,15 +28,16 @@
     </div>
     <div class="hero-progress">
       <p class="hero-count"><b id="pcount">0</b> / <span id="ptotal">0</span></p>
-      <div class="bar-track"><div id="pbar" class="bar-fill"></div></div>
     </div>
   </section>
-    <span id="driver" class="driver"></span>
+    <div id="weight" class="weight" role="status" aria-live="polite" hidden>
+      <b id="weight-value"></b><span id="weight-note"></span>
+    </div>
+    <span id="driver" class="driver real"></span>
   </header>
   <div id="ext" class="ext" role="status" aria-live="polite" hidden>
     <b id="ext-what"></b><span id="ext-step"></span><span id="ext-time"></span>
   </div>
-
 
   <main>
     <section class="panel bench" aria-label="작업 공간">
@@ -45,13 +46,10 @@
         <div class="stage-labels"></div>
         <p class="stage-hint">드래그해서 회전 · 스크롤로 확대</p>
       </div>
-      <div id="stepper" hidden></div>
     </section>
 
     <aside class="side">
-      <section class="panel controls" aria-label="혼합 설정">
-        <h2>붓는 양</h2>
-        <div id="amounts" class="amounts"></div>
+      <section class="panel controls" aria-label="섞기 설정">
         <h2>섞는 방식</h2>
         <div id="modes" class="modes"></div>
 
@@ -66,13 +64,12 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M4 3v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>초기화
           </button>
         </div>
-        <p id="notice" class="notice" hidden>화면의 비상정지는 소프트웨어 정지입니다. 로봇의 물리 비상정지에 손을 두세요.</p>
+        <p class="notice">화면의 비상정지는 소프트웨어 정지입니다. 로봇의 물리 비상정지에 손을 두세요.</p>
       </section>
     </aside>
   </main>
 
   <section class="sequence" aria-label="진행 상황">
-    <span id="board-count" hidden></span>
     <ol id="steps" class="track"></ol>
   </section>
 

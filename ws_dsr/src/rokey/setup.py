@@ -35,6 +35,7 @@ setup(
             'shake_move = rokey.shake_move:main',
             'full_process = rokey.full_process:main',
             'full_process2 = rokey.full_process2:main',
+            'web_runner = rokey.web_runner:main',
             'pour_move2 = rokey.pour_move2:main',
             'pour_unit = rokey.pour_unit:main',
             'tilt_probe = rokey.tilt_probe:main',

@@ -9,26 +9,36 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
 한 줄: {"t", "joints"[rad x6], "vel"[rad/s x6], "phase", 그리고 새로 읽었을 때만 "tcp"[mm,deg x6], "force"[x6], "ext"[Nm x6], "jt"[Nm x6]}
  vel 은 joint_states 토픽에서 그대로(부담 없음). tcp/force/ext/jt 는 dsr_controller2 서비스를 느리게 불러 얻는다 (ServicePoller).
  서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
+ "mt"(모터 토크)/"gt"(중력 토크)/"temp"(관절 온도) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
+ 켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
  "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(rokey tilt_probe)이 /labter/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
+import math
 import os
 import threading
 import time
 
+from weight import WeightEstimator
+
 RUN_TOPIC = "/labter/run"
 PROBE_TOPIC = "/labter/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
+WEIGH_NAMES = ("pour_unit",)    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)
 CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
 JOINT_TOPIC = "/dsr01/joint_states"
+RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",
+             "/rt_topic/joint_temperature": "temp"}       # 토픽 -> 녹화 줄의 칸 이름
 DEFAULT_DOMAIN = 60
 
 
 class RunRecorder:
-    def __init__(self, out_dir, timeout_s=10.0, hz=10, on_closed=None):
+    def __init__(self, out_dir, timeout_s=10.0, hz=10, on_closed=None, on_weight=None):
         self.on_closed = on_closed        # 파일이 닫히고 이름이 정해진 뒤 불림(경로). 업로드 연결용
+        self.on_weight = on_weight        # 병 무게를 새로 재면 불림(결과 dict)
+        self.weigher = WeightEstimator()
         self.out_dir, self.timeout_s, self.period = out_dir, timeout_s, 1.0 / hz
         self.lock = threading.Lock()
         self._joints = None
@@ -47,6 +57,12 @@ class RunRecorder:
         """서비스로 읽은 값(tcp/force/ext/jt). 다음에 쓰는 줄에 한 번 실린다."""
         with self.lock:
             self._extra[kind] = [round(float(v), 3) for v in values]
+
+    def on_rt(self, kind, values):
+        """/rt_topic/ 에서 온 값 6개. 토픽이 녹화 주기보다 빨라 줄마다 마지막 값만 실린다."""
+        values = list(values)
+        if len(values) == 6 and all(math.isfinite(v) for v in values):
+            self.on_extra(kind, values)
 
     def on_probe(self, item):
         """시험 프로그램이 보낸 값 하나(dict). 녹화 중일 때만 모아 두었다가 다음 줄에 목록으로 싣는다 (빠지는 값 없음)."""
@@ -68,6 +84,7 @@ class RunRecorder:
                 self._close("끊김")
             if not self._run:
                 self._extra = {}
+                self.weigher.reset()
                 self._run = {"id": rid, "name": msg.get("name") or "run", "phase": "", "file": None,
                              "path": None, "last": now, "rows": 0, "next": 0.0, "started": now}
             self._run["last"] = now
@@ -93,15 +110,26 @@ class RunRecorder:
                 row = {"t": round(now, 3), "joints": [round(v, 5) for v in self._joints]}
                 if self._vel is not None:
                     row["vel"] = [round(v, 4) for v in self._vel]
+                force = self._extra.get("force")
                 row.update(self._extra); self._extra = {}
                 if r["phase"]:
                     row["phase"] = r["phase"]
                 r["file"].write(json.dumps(row, ensure_ascii=False) + "\n")
                 r["rows"] += 1
+                if r["name"] in WEIGH_NAMES:
+                    self._weigh(self.weigher.feed(r["phase"], force))
             except Exception as e:
                 self.error = f"수집 실패: {e}"
 
+    def _weigh(self, result):
+        if result and self.on_weight:
+            try:
+                self.on_weight(result)
+            except Exception as e:
+                self.error = f"무게 알림 실패: {e}"
+
     def _close(self, result):
+        self._weigh(self.weigher.finish())
         r, self._run = self._run, None
         if not r:
             return
@@ -211,7 +239,7 @@ class RunListener:
             from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
-            from std_msgs.msg import String
+            from std_msgs.msg import Float64MultiArray, String
             ctx = rclpy.Context()
             rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
                        signal_handler_options=SignalHandlerOptions.NO)
@@ -221,6 +249,8 @@ class RunListener:
             node.create_subscription(String, RUN_TOPIC, self._on_run, qos)
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
             node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
+            for topic, kind in RT_TOPICS.items():
+                node.create_subscription(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data), 10)
             ex = SingleThreadedExecutor(context=ctx)
             ex.add_node(node)
             poller = self._make_poller(node)

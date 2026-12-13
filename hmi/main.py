@@ -33,6 +33,9 @@ BAND_GREEN, BAND_RED = "#4CC9F0", "#FF7A7A"     # 짙은 회색 띠 위에서 �
 from ros_worker import RosWorker as RobotWorker
 from gripper import GripperReader
 from trend_page import TrendPage
+from tilt_page import TiltPage
+from weight_page import WeightPage
+from weight_store import last_weight, weight_line
 from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, remaining_seconds
 from run_tracker import korean
@@ -229,6 +232,8 @@ class MainWindow(QMainWindow):
         self.lbl_job_phase = label("지금 도는 작업이 없습니다", "cap", wrap=True); pl.addWidget(self.lbl_job_phase)
         self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
         pl.addSpacing(4); pl.addWidget(self.bar_progress)
+        self.lbl_weight = label("", "cap", wrap=True); self.lbl_weight.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self.lbl_weight.setVisible(False); pl.addWidget(self.lbl_weight)     # 붓기 프로그램이 병을 들면 수집기가 잰 무게
         self.lbl_progress = self.lbl_job_time          # 예전 코드가 쓰던 이름 (이동 진행 문구)
         left.addWidget(prog)
 
@@ -339,6 +344,10 @@ class MainWindow(QMainWindow):
 
     def _update_job(self, runs):
         """현재 작업 칸. runs = 작업 추적기의 snapshot()."""
+        weight = last_weight()
+        self.lbl_weight.setVisible(bool(weight))
+        if weight:
+            self.lbl_weight.setText(weight_line(weight))
         cur, last = (runs or {}).get("cur"), (runs or {}).get("last")
         if cur:
             self._job_was_running = True
@@ -573,7 +582,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(page)
         self.monitor_tabs = QTabWidget()
         self.monitor_tabs.addTab(scroll, "운영")
-        self.monitor_tabs.addTab(self._scrollable(self._flow_panel()), "진단 (데이터 흐름)")    # 토픽·서비스 이름은 운영자가 볼 일이 아니라 따로 둔다
+        self.monitor_tabs.addTab(self._scrollable(self._flow_panel()), "통신 상태")    # 토픽·서비스 이름은 운영자가 볼 일이 아니라 따로 둔다
         return self.monitor_tabs
 
     # ---------- 알람·로그 ----------
@@ -582,6 +591,8 @@ class MainWindow(QMainWindow):
         self.analysis_tabs = QTabWidget()
         self.analysis_tabs.addTab(self._scrollable(RunsPage()), "실행 기록")
         self.analysis_tabs.addTab(self._scrollable(TrendPage()), "추이")
+        self.analysis_tabs.addTab(self._scrollable(WeightPage()), "무게 추정")
+        self.analysis_tabs.addTab(self._scrollable(TiltPage()), "기울기 힘")
         return self.analysis_tabs
 
     def _alarm_visible(self):

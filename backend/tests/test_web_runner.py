@@ -1,0 +1,96 @@
+"""로봇 노트북의 실행 노드(rokey.web_runner) 로직. 진짜 프로세스를 띄우되 로봇 대신 가짜 스크립트를 쓴다."""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ws_dsr", "src", "rokey"))
+from rokey.web_runner import Runner  # noqa: E402
+
+FAKE = """
+import sys, time
+print("args", *sys.argv[1:], flush=True)
+try:
+    if "part=lid" in sys.argv:
+        input("확인 - Enter")                       # 답할 터미널이 없으면 EOFError
+    for _ in range(int(__import__("os").environ.get("FAKE_TICKS", "3"))):
+        time.sleep(0.1)
+except KeyboardInterrupt:
+    print("정지 처리함", flush=True); sys.exit(1)
+except EOFError:
+    print("확인이 필요해 멈춤", flush=True); sys.exit(1)
+"""
+
+
+def make(tmp_path, ticks=3, monkeypatch=None):
+    script = tmp_path / "fake.py"
+    script.write_text(FAKE, encoding="utf-8")
+    if monkeypatch:
+        monkeypatch.setenv("FAKE_TICKS", str(ticks))
+    return Runner([sys.executable, "-u", str(script)])
+
+
+def wait_idle(r, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        r.poll()
+        if r.status()["state"] == "idle":
+            return r.status()
+        time.sleep(0.05)
+    raise AssertionError("끝나지 않음")
+
+
+def start(r, parts=("open", "pour"), rid="a"):
+    r.on_command({"type": "start", "id": rid, "parts": list(parts)})
+
+
+def test_start_passes_parts_and_reports_done(tmp_path):
+    r = make(tmp_path)
+    start(r)
+    assert r.status()["state"] == "running" and r.status()["id"] == "a"
+    s = wait_idle(r)
+    assert s["result"] == "완료" and "args nonstop part=open,pour" in s["message"]
+
+
+def test_stop_interrupts_so_program_can_stop_robot(tmp_path, monkeypatch):
+    r = make(tmp_path, 100, monkeypatch)
+    start(r)
+    time.sleep(0.5)
+    r.on_command({"type": "stop"})
+    r.on_command({"type": "stop"})                  # 두 번 눌러도 정지 처리를 끊지 않는다
+    s = wait_idle(r)
+    assert s["result"] == "중단" and "정지 처리함" in s["message"]
+
+
+def test_second_start_is_refused_while_running(tmp_path, monkeypatch):
+    r = make(tmp_path, 20, monkeypatch)
+    start(r)
+    start(r, rid="b")
+    assert r.status()["id"] == "a"
+    r.on_command({"type": "stop"})
+    wait_idle(r)
+
+
+def test_start_is_refused_while_another_program_moves_the_robot(tmp_path):
+    r = make(tmp_path)
+    r.on_run({"run": "z", "event": "alive", "name": "pour_unit"})
+    start(r)
+    s = r.status()
+    assert (s["state"], s["id"], s["result"]) == ("idle", "a", "거부") and "pour_unit" in s["message"]
+
+
+def test_question_without_terminal_stops_the_run(tmp_path):
+    r = make(tmp_path)
+    start(r, parts=("lid",))
+    s = wait_idle(r)
+    assert s["result"] == "오류" and "확인이 필요해 멈춤" in s["message"]
+
+
+def test_bad_parts_are_refused_and_phase_is_forwarded(tmp_path):
+    r = make(tmp_path)
+    for parts in ([], ["pour", "rm -rf"], "open"):
+        r.on_command({"type": "start", "id": "x", "parts": parts})
+        assert r.status()["state"] == "idle" and r.status()["result"] == "거부"
+    start(r)
+    r.on_run({"run": "q", "event": "alive", "name": "full_process2", "phase": "lid_3 이동"})
+    assert r.status()["phase"] == "lid_3 이동"
+    wait_idle(r)

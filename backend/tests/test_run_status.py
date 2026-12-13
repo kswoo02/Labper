@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 
@@ -30,3 +29,10 @@ def test_write_read_status(tmp_path):
 def test_open_part_without_number():
     d = rs.describe("full_process", "open 뚜껑 열고 내려놓기")
     assert (d["part"], d["step"], d["text"]) == ("뚜껑 열기", None, "뚜껑 열고 내려놓기")
+
+
+def test_full_process2_shows_parts_like_full_process():
+    for phase, part in (("open 뚜껑 열고 내려놓기", "뚜껑 열기"), ("9 붓기 위치로", "붓기"),
+                        ("lid_3 뚜껑 쪽으로 이동", "뚜껑 닫기"), ("shake_11 돌리기", "섞기")):
+        d = rs.describe("full_process2", phase)
+        assert (d["label"], d["part"]) == ("전체 과정", part)

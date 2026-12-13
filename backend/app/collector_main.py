@@ -14,6 +14,7 @@ import threading
 from run_listener import RunListener, RunRecorder
 from run_status import write_status
 from uploader import Uploader, config_from_env
+from weight import write_weight
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS_DIR = os.environ.get("LABPER_RUNS") or os.path.abspath(os.path.join(HERE, "..", "data", "runs"))
@@ -38,7 +39,10 @@ def main():
     stop = threading.Event()
     up = Uploader(RUNS_DIR, config_from_env())
     q = queue.Queue()
-    rec = RunRecorder(RUNS_DIR, on_closed=q.put if up.enabled else None)
+    def weighed(result):
+        write_weight(result)
+        print(f"[collector] 병 무게 약 {result['weight_g']} g ({result['bottle']} 자리, 로봇 Z {result['z_g']} g)", flush=True)
+    rec = RunRecorder(RUNS_DIR, on_closed=q.put if up.enabled else None, on_weight=weighed)
     listener = RunListener(rec)
     listener.start()
     for sig in (signal.SIGINT, signal.SIGTERM):

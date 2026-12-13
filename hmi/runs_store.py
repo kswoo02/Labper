@@ -76,7 +76,7 @@ def parse_ls(text):
     return runs
 
 
-PROGRAM_NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "slot_move": "슬롯 이동", "key_move": "키 이동", "pour": "붓기", "lid_close": "뚜껑 닫기", "full_process": "전체 과정", "sig_test": "신호 시험", "테스트": "시험"}
+PROGRAM_NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "slot_move": "슬롯 이동", "key_move": "키 이동", "pour": "붓기", "lid_close": "뚜껑 닫기", "full_process": "전체 과정", "full_process2": "전체 과정", "sig_test": "신호 시험", "테스트": "시험"}
 
 
 def describe(run):
@@ -227,16 +227,24 @@ class RunStore:
     def list_runs(self):
         return parse_ls(self._call("ls", "--recursive", "--json", f"rd2/{self.cfg['bucket']}"))   # 키는 버킷 기준(runs/...)
 
-    def fetch(self, run):
+    def fetch_text(self, run):
         if run.get("size", 0) > MAX_BYTES:
             raise RunStoreError(f"파일이 너무 큽니다 ({run['size'] // 1024 // 1024} MB)")
-        return parse_rows(self._call("cat", f"rd2/{self.cfg['bucket']}/{run['key']}", timeout=60))
+        return self._call("cat", f"rd2/{self.cfg['bucket']}/{run['key']}", timeout=60)
+
+    def fetch(self, run):
+        return parse_rows(self.fetch_text(run))
 
 
 def build_profile(store, name, n=3):
     """MinIO 의 같은 프로그램 완료 기록 최근 n 개로 단계별 평균 시간을 만든다 (느리다: 스레드에서 부를 것)."""
     runs = [r for r in store.list_runs() if r["result"] == "완료" and f"_{name}_" in r["stem"] + "_"][:n]
     return average_profile([phase_segments(store.fetch(r)) for r in runs])
+
+
+def is_full_process(name):
+    """통합 실행인가. full_process2 는 full_process 앞에 뚜껑 열기가 붙은 판."""
+    return name in ("full_process", "full_process2")
 
 
 def program_key(run):

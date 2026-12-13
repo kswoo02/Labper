@@ -2,7 +2,6 @@ import { createBench } from "./scene.js";
 // 랩퍼 화면. 서버가 보내는 snapshot 전체로 매번 그린다.
 
 const $ = (id) => document.getElementById(id);
-const COLORS = { cuso4: "#2a66b8", methyl: "#e2572b" };
 const CHIP = { connecting: "연결 중", disconnected: "연결 안 됨", ready: "준비 완료",
                running: "동작 중", estop: "비상정지", error: "오류" };
 
@@ -33,23 +32,9 @@ function setHero(state, now, sub) {
 // ---------- 컨트롤 ----------
 let built = "";
 function buildControls() {
-  const key = JSON.stringify([snap.reagents, snap.amount_options, snap.mode_options]);
+  const key = JSON.stringify(snap.mode_options);
   if (key === built) return;
   built = key;
-  const amounts = $("amounts"); amounts.textContent = "";
-  for (const r of snap.reagents) {
-    const row = document.createElement("div"); row.className = "amount-row";
-    const name = document.createElement("div"); name.className = "amount-name";
-    const dot = document.createElement("span"); dot.className = "dot"; dot.style.background = COLORS[r.key];
-    name.append(dot, r.name);
-    const seg = document.createElement("div"); seg.className = "seg"; seg.dataset.reagent = r.key;
-    for (const opt of snap.amount_options) {
-      const b = document.createElement("button"); b.type = "button"; b.textContent = opt; b.dataset.v = opt;
-      b.onclick = () => send({ type: "set", amounts: { [r.key]: opt } });
-      seg.append(b);
-    }
-    row.append(name, seg); amounts.append(row);
-  }
   const modes = $("modes"); modes.textContent = "";
   for (const m of snap.mode_options) {
     const b = document.createElement("button"); b.type = "button"; b.textContent = m.name; b.dataset.v = m.key;
@@ -61,27 +46,19 @@ function buildControls() {
 function renderControls() {
   buildControls();
   const editable = snap.state === "ready" || snap.state === "error";
-  document.querySelectorAll(".seg").forEach((seg) => {
-    for (const b of seg.children) {
-      b.setAttribute("aria-pressed", String(snap.amounts[seg.dataset.reagent] === b.dataset.v));
-      b.disabled = !editable;
-    }
-  });
   for (const b of $("modes").children) {
     b.setAttribute("aria-pressed", String(snap.mode === b.dataset.v));
     b.disabled = !editable;
   }
-  $("start").disabled = snap.state !== "ready" || !!snap.external;      // 다른 작업이 로봇을 움직이는 중에는 시작할 수 없다
-  $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요" : "";
+  $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
+  $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
+    : snap.runner ? "" : "로봇 노트북에서 실행 노드(web_runner)를 켜야 시작할 수 있습니다";
   $("reset").disabled = snap.state === "running" || snap.state === "connecting";
   $("reset").lastChild.textContent = snap.state === "disconnected" ? "다시 연결" : "초기화";
   $("estop").disabled = false;
-  $("notice").hidden = !snap.real;
-  const d = $("driver"); d.textContent = snap.driver; d.className = "driver" + (snap.real ? " real" : "");
+  $("driver").textContent = snap.driver;
 }
 
-// ---------- 시퀀스 ----------
-// ---------- 진행 상황: 모든 단계를 순서대로, 단계마다 상태를 붙인다 ----------
 let boardSig = "", prevDone = 0;
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function renderSteps() {
@@ -93,24 +70,18 @@ function renderSteps() {
   const stopped = (snap.state === "error" || snap.state === "estop") && snap.current >= 0;
   const running = snap.state === "running" && snap.current >= 0;
   const box = $("steps"); box.textContent = "";
-  let nDone = 0, nWait = 0;
   snap.steps.forEach((s, i) => {
     let kind = "wait", mark = String(s.id);
-    if (i < snap.done) { kind = "done"; mark = "✓"; nDone++; }
+    if (i < snap.done) { kind = "done"; mark = "✓"; }
     else if (stopped && i === snap.current) { kind = "fail"; mark = "✕"; }
     else if (running && i === snap.current) { kind = "now"; }
-    else nWait++;
     const c = el("li", "pt " + kind + (i === justDone ? " pop" : ""));
-    c.append(el("i", "", mark), el("span", "", s.label.replace(" (동쪽 선반)", "")));
+    c.append(el("i", "", mark), el("span", "", s.label));
     box.append(c);
   });
   // 지나온 구간만 초록 선으로 채운다
+  box.style.setProperty("--n", total);                 // 칸 수 = 단계 수 (한 줄에 다 놓는다)
   box.style.setProperty("--fill", `${Math.min(snap.done, total - 1) / Math.max(total - 1, 1)}`);
-  const parts = [`완료 ${nDone}`];
-  if (running) parts.push("진행 중 1");
-  if (stopped) parts.push(snap.state === "estop" ? "정지 1" : "실패 1");
-  parts.push(`대기 ${nWait}`);
-  $("board-count").textContent = parts.join("  ·  ");
 }
 function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;
@@ -121,7 +92,7 @@ function renderHero() {
     case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = `${snap.message}. 다시 연결을 눌러 주세요`; break;
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
-      else { now = "대기 중"; sub = "붓는 양과 섞는 방식을 정하고 혼합 시작을 누르세요"; }
+      else { now = "대기 중"; sub = snap.runner ? "섞는 방식을 정하고 혼합 시작을 누르세요" : "로봇 노트북의 실행 노드가 꺼져 있습니다 (ros2 run rokey web_runner)"; }
       break;
     case "running": now = cur ? cur.label : "시작하는 중"; sub = cur ? `${cur.id}/${total}단계` : ""; break;
     case "estop": now = "비상정지"; sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요"; break;
@@ -129,36 +100,6 @@ function renderHero() {
   }
   setHero(snap.state, now, sub);
   $("pcount").textContent = snap.done; $("ptotal").textContent = total;
-  $("pbar").style.width = `${(snap.done / total) * 100}%`;
-}
-
-function renderStepper() {
-  const box = $("stepper"); box.textContent = "";
-  const groups = [];
-  snap.steps.forEach((s, i) => {
-    let g = groups[groups.length - 1];
-    if (!g || g.name !== s.group) { g = { name: s.group, items: [] }; groups.push(g); }
-    g.items.push(i);
-  });
-  for (const g of groups) {
-    const el = document.createElement("div"); el.className = "sg"; el.style.flex = String(g.items.length);
-    const t = document.createElement("div"); t.className = "sg-title"; t.textContent = g.name;
-    const row = document.createElement("div"); row.className = "sg-nodes";
-    for (const i of g.items) {
-      const n = document.createElement("div");
-      n.className = "node" + (i < snap.done ? " done" : "") + (i === snap.current ? " now" : "") +
-                    (i === snap.current && snap.state === "estop" ? " stopped" : "");
-      n.title = `${snap.steps[i].id}. ${snap.steps[i].label}`;
-      row.append(n);
-    }
-    el.append(t, row); box.append(el);
-  }
-}
-
-function followCurrent() {
-  const el = document.querySelector("#steps .step.now"); if (!el) return;
-  // 시퀀스는 3D 화면 아래에 전부 펼쳐 보이므로 따라가기 스크롤은 하지 않는다
-  void el;
 }
 
 // 다른 프로그램(전체 과정 등)이 도는 중이면 어느 작업의 어느 부분·단계인지 맨 위에 보여 준다
@@ -174,17 +115,31 @@ function renderExternal() {
   $("ext-time").textContent = `경과 ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+function renderWeight() {
+  const w = snap.weight, box = $("weight");
+  box.hidden = !w;
+  if (!w) return;
+  $("weight-value").textContent = `병 무게 약 ${w.weight_g} g`;
+  const at = new Date(w.at * 1000).toTimeString().slice(0, 5);
+  const notes = [`액체 약 ${w.liquid_g} g`, `±${w.error_g} g`, `${at} 측정`];
+  if (!w.in_range) notes.push("확인한 범위(250~500 g) 밖");
+  if (!w.verified_position) notes.push("이 자리는 확인 안 됨");
+  $("weight-note").textContent = notes.join(" · ");
+  box.title = `${w.bottle} 자리에서 잰 병 포함 무게`;
+}
+
 function render() {
   renderExternal();
+  renderWeight();
   renderHero();
   renderControls();
-  renderStepper();
   renderSteps();
-  followCurrent();
   bench.update(snap);
 }
 
-$("start").onclick = () => send({ type: "start" });
+$("start").onclick = () => {
+  if (confirm("로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?")) send({ type: "start" });
+};
 $("reset").onclick = () => send({ type: "reset" });
 $("estop").onclick = () => send({ type: "estop" });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") send({ type: "estop" }); });

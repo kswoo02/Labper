@@ -171,3 +171,19 @@ def test_probe_values_are_collected_between_rows_and_only_while_recording(tmp_pa
     got = rows(os.path.join(tmp_path, "p1_tilt_probe_완료.jsonl"))
     assert [x["tilt"] for x in got[0]["probe"]] == [1.0, 2.0]
     assert "probe" not in got[1]
+
+
+def test_rt_values_go_into_rows_and_bad_ones_are_dropped(tmp_path):
+    r = RunRecorder(str(tmp_path))
+    r.on_message({"run": "r1", "event": "start", "name": "x", "phase": ""}, now=100.0)
+    r.on_joint(J, now=100.0)
+    r.on_rt("mt", [1, 2, 3, 4, 5, 6])
+    r.on_rt("mt", [2, 2, 3, 4, 5, 6])                     # 줄 사이에 여러 번 오면 마지막 값
+    r.on_rt("gt", [float("nan")] * 6)                     # 숫자가 아닌 값은 버림 (JSON 이 깨진다)
+    r.on_rt("temp", [30.0])                               # 6개가 아니면 버림
+    r.tick(now=100.1)
+    r.tick(now=100.3)
+    r.on_message({"run": "r1", "event": "end", "name": "x", "result": "완료"}, now=100.4)
+    out = rows(os.path.join(tmp_path, "r1_x_완료.jsonl"))
+    assert out[0]["mt"] == [2.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert "gt" not in out[0] and "temp" not in out[0] and "mt" not in out[1]

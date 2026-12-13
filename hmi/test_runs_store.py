@@ -122,6 +122,23 @@ def test_run_tracker():
     assert rt.split_phase("그냥 글") == (None, None, "그냥 글")
 
 
+def test_run_tracker_ignores_idle_key_move():
+    import json as _j
+    import run_tracker as rt
+    t = rt.RunTracker(timeout_s=10)
+    def msg(rid, name, phase): return _j.dumps({"run": rid, "event": "alive", "name": name, "phase": phase})
+    t.on_message(msg("k", "key_move", ""), now=0.0)                  # 켜 둔 키 이동이 계속 신호를 냄
+    t.on_message(msg("p", "pour_unit", "unit_3 뭔가"), now=1.0)
+    for i in range(2, 8):                                            # 번갈아 와도 붓기가 계속 보이고 서로 끊지 않는다
+        t.on_message(msg("k", "key_move", ""), now=float(i))
+        t.on_message(msg("p", "pour_unit", "unit_3 뭔가"), now=i + 0.5)
+        assert t.snapshot(now=i + 0.6)["cur"]["name"] == "pour_unit"
+    assert t.snapshot(now=8)["last"] is None
+    t.on_message(_j.dumps({"run": "p", "event": "end", "name": "pour_unit", "result": "완료"}), now=9.0, wall=5.0)
+    s = t.snapshot(now=9.5)
+    assert s["cur"]["name"] == "key_move" and s["last"]["name"] == "pour_unit"
+
+
 def test_pour_completed_and_by_speed():
     import pour_store as ps
     rows = {"a": {"result": "완료", "started_at": "2026-12-12 10:00:00", "carry_speed": 120.0, "motion_s": 170.0, "recv_after_g": 150.0},
@@ -214,3 +231,82 @@ def test_open_part_without_number():
     assert (c["part"], c["step"], c["text"]) == ("뚜껑 열기", 0, "뚜껑 열고 내려놓기")
     segs = rs.phase_segments([{"t": 0.0, "joints": [0] * 6, "phase": "open 뚜껑 열고"}, {"t": 1.0, "joints": [0] * 6, "phase": "1 붓기"}])
     assert [(g["part"], g["numbered"]) for g in segs] == [("open", False), ("", True)]
+
+
+def test_weight_features_and_fit(tmp_path):
+    import weight_store as ws
+    def row(t, ph, f=None, jt=None):
+        r = {"t": t, "joints": [0] * 6, "phase": ph}
+        if f: r["force"] = f
+        if jt: r["jt"] = jt
+        return r
+    rows = [row(0, "unit_5 빈손", [0, 0, 0.2, 0, 0, 0], [0, 1, 1, 0, 0, 0]), row(1, "unit_5 빈손", [0, 0, 0.3, 0, 0, 0], [0, 2, 2, 0, 0, 0]),
+            row(2, "unit_7 들기", [0, 0, -6.7, 0, 0, 0], [0, -9, -4, 0, 0, 0]), row(3, "unit_8 이동", [0, 0, 9, 0, 0, 0])]
+    f = ws.features(rows)
+    assert abs(f["z"] - 7.0 / ws.G * 1000) < 1e-6 and f["jt"] == [0, -11, -6, 0, 0, 0]       # 각 단계의 마지막 값만 쓴다
+    assert ws.features([row(0, "unit_5 빈손", [0, 0, 0, 0, 0, 0])]) is None                    # 든 뒤 값이 없으면 None
+    xs = [400, 400, 450, 450, 500, 500]; ys = [x * 1.1 + 150 for x in xs]
+    fit = ws.fit_line(xs, ys)
+    assert abs(fit["slope"] - 1.1) < 1e-9 and abs(fit["offset"] - 150) < 1e-6 and fit["sd"] < 1e-6 and fit["loo"] < 1e-6
+    assert ws.fit_line([400, 400, 400], [1, 2, 3]) is None and ws.fit_line([1, 2], [1, 2]) is None   # 무게가 한 가지거나 점이 모자라면 직선 없음
+    assert ws.corr([1, 2, 3], [2, 4, 6]) == 1.0 or abs(ws.corr([1, 2, 3], [2, 4, 6]) - 1) < 1e-9
+
+
+def test_weight_analyze_empty_bottle_and_db(tmp_path):
+    import sqlite3, weight_store as ws
+    items = [{"scale_g": w, "z": w * 1.2 + 150 + d, "jt": [0, -w / 10, 0, 0, 0, 0], "started_at": f"t{i}"}
+             for i, (w, d) in enumerate([(500, 3), (500, -3), (450, 2), (450, -2), (400, 1), (400, -1), (80, 10), (80, 6)])]
+    a = ws.analyze(items)
+    assert a["empty"]["n"] == 2 and abs(a["empty"]["mean"] - (80 * 1.2 + 150 + 8)) < 1e-9
+    assert abs(a["empty"]["predicted"] - (80 * 1.2 + 150)) < 1e-6                     # 400~500 g 직선을 80 g 으로 연장한 값
+    assert [g["scale_g"] for g in a["groups"]] == [80, 400, 450, 500] and a["joint_corr"][1] is not None
+    assert any("빈 병" in w for w in ws.analyze(items[:6])["warnings"])                # 빈 병이 없으면 경고
+    p = tmp_path / "pour.db"
+    db = sqlite3.connect(p)
+    db.execute("CREATE TABLE pour_runs (run_id TEXT, started_at TEXT, result TEXT, note TEXT, a_before_g REAL, a_robot_g REAL, a_robot_gz REAL, recv_after_g REAL)")
+    db.execute("INSERT INTO pour_runs VALUES ('unit_20261213_103545','2026-12-13 10:35:45','완료','pour_unit A',80,262.4,249.2,80)")
+    db.execute("INSERT INTO pour_runs VALUES ('unit_20261213_103537','2026-12-13 10:35:37','중단','pour_unit A',0,NULL,NULL,NULL)")
+    db.execute("INSERT INTO pour_runs VALUES ('20261212_122150','2026-12-12 12:21:50','완료','pour_move',520,NULL,NULL,NULL)")
+    db.commit(); db.close()
+    got = ws.load_weighed(str(p))
+    assert len(got) == 1 and got[0]["file_id"] == "20261213_103545" and got[0]["scale_g"] == 80.0   # 중단·다른 프로그램은 뺀다
+    assert ws.load_weighed(str(tmp_path / "없음.db")) == []
+
+
+def test_tilt_probe_samples_stats_and_local_list(tmp_path):
+    import tilt_store as ts
+    def s(rep, way, t, tilt, dz, k):
+        return {"rep": rep, "way": way, "t": t, "tilt": tilt, "j6": tilt, "f": [0.0, 0.0, -5.0], "dz_g": dz, "k": k, "bottle_g": 510.0, "mode": "cont"}
+    lines = [json.dumps({"t": 1.0, "joints": [0] * 6, "probe": [s(1, "tilt", 0.1, 0, 0, 1), s(1, "hold", 2.0, 123, -4, 2)]}),
+             json.dumps({"t": 1.1, "joints": [0] * 6}),
+             json.dumps({"t": 1.2, "joints": [0] * 6, "probe": [s(2, "tilt", 0.1, 5, 30, 1), s(2, "hold", 2.0, 123, 88, 2), {"rep": "x"}]}),
+             '{"t": 1.3, "probe": [']                                  # 쓰는 중인 마지막 줄
+    got = ts.read_probe("\n".join(lines))
+    assert len(got) == 4
+    st = ts.stats(got)
+    assert [(r["rep"], r["n"], r["hold"]) for r in st] == [(1, 2, -4.0), (2, 2, 88.0)]
+    assert st[1]["max"] == 88 and st[1]["min"] == 30
+    assert ts.hold_spread(st) == 92.0 and ts.hold_spread(st[:1]) is None
+    for n in ("20261213_155909_1_tilt_probe_완료.jsonl", "20261213_160825_2_tilt_probe.jsonl", "20261213_1_3_pour_unit_완료.jsonl"):
+        (tmp_path / n).write_text("", encoding="utf-8")
+    runs = ts.local_runs(str(tmp_path))
+    assert [(r["stem"][:15], r["result"]) for r in runs] == [("20261213_160825", "진행 중/미완료"), ("20261213_155909", "완료")]
+
+
+def test_tilt_split_gaps_breaks_line_where_nothing_was_read():
+    import tilt_store as ts
+    s = [{"t": t, "k": i} for i, t in enumerate([0.0, 0.1, 0.2, 0.3, 3.2, 3.3])]
+    assert [[x["k"] for x in part] for part in ts.split_gaps(s)] == [[0, 1, 2, 3], [4, 5]]
+    step = [{"t": 0.0, "k": i} for i in range(3)]                     # 계단 방식: 시간 없음 -> 하나로
+    assert ts.split_gaps(step) == [step] and ts.split_gaps([]) == []
+
+
+def test_full_process2_is_shown_as_full_process():
+    import run_tracker as rt
+    t = rt.RunTracker()
+    t.on_message(json.dumps({"run": "a", "event": "alive", "name": "full_process2", "phase": "lid_3 뚜껑 쪽으로 이동"}))
+    cur = t.snapshot()["cur"]
+    assert (cur["label"], cur["part"]) == ("전체 과정", "뚜껑 닫기")
+    run = {"stem": "20261212_160602_237402_full_process2_완료", "result": "완료"}
+    assert rs.is_full_process(rs.program_key(run))
+    assert rs.PROGRAM_NAMES["full_process2"] == "전체 과정"
