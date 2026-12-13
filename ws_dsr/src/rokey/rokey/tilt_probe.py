@@ -19,9 +19,14 @@
 #   ros2 run rokey tilt_probe auto               Enter 없이 끝까지 (연속, 3 번)
 #   ros2 run rokey tilt_probe auto rep=5         반복 횟수
 #   ros2 run rokey tilt_probe auto mode=step step=10   계단 방식, 칸 크기(도)
+#   ros2 run rokey tilt_probe auto dz=0          붓기 위치 높이 (mm 위로). 기본 5 (2026-12-13 사용자 요청):
+#                                                원래 자세는 입구가 받는 병에 닿게 잡혀 있어 끝에서 받는 병이 병을 밀어 올림 -> 힘을 못 잼.
+#                                                이 프로그램에서만 붓기 위치 Z 를 올림 (pour_move 값은 그대로, 경로 검사는 올린 위치로)
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 병은 놓지 않음)
 # [기록] rokey/logs/tilt_probe.csv : 읽은 값마다 1줄 (방식, 반복, 방향, 시간, 기울기, J6, Fx Fy Fz, 세운 자세 대비 변화 g)
-#        rokey/logs/probe_steps.csv : 단계마다 1줄. pour.db 에는 남기지 않음 (붓기가 아님)
+#        rokey/logs/probe_steps.csv : 단계마다 1줄
+#        pour.db : 끝난 뒤 받는 병 무게를 물음. 입력하면(뚜껑 연 병으로 실제 부은 경우) note "tilt_probe A cont" 로 한 줄 남김.
+#                  막은 병이면 그냥 Enter (남기지 않음)
 #        /labter/probe 토픽 : 읽은 값마다 JSON 하나 (이미 읽은 값을 알리기만 함). 관제 PC 수집기가 녹화 파일 줄에 "probe" 로 실어 MinIO 로 올림
 #                             (LABTER_RECORD=0 이면 안 보냄)
 # ============================================================
@@ -36,11 +41,15 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import pour_move, run_signal
-from rokey.pour_move import POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, LOG_DIR, RunLog, append_csv, r2, stop_robot
+from rokey import pour_db, pour_move, run_signal
+from rokey.pour_move import POS_TOL, ROT_TOL, pos_gap, rot_gap
+from rokey.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, LOG_DIR, RunLog, append_csv, r2, stop_robot
 
 G = 9.80665
 READ_DT = 0.1        # 연속 방식: 한 번 읽고(힘+관절값) 다음 읽기까지 쉬는 시간 (s). 응답 시간까지 합쳐 약 0.2 초마다
+HOLD_BASE = -64.2    # 막은 병 11 회: 유지 구간 Fz - 기울이던 Fz(100~123°) 평균 (g). 2026-12-13 실제 로봇
+                     # (510 g 원래 높이 8 회 -66.8 sd 7.8, 500 g +5 mm 고친 코드 3 회 -57.1 sd 7.1. 멈춘 뒤 약 0.8 초 걸려 바뀌고 그 뒤 일정)
+                     # 뚜껑 연 병에서 (유지 - 기울이던 값) - HOLD_BASE = 빠진 무게. +5 mm 1 회: 예측 109 g, 저울 110 g
 BIN = 5.0            # 끝난 뒤 요약: 이 각도(도)마다 묶어서 반복끼리 비교
 
 
@@ -48,19 +57,25 @@ def main():
     args = sys.argv[1:]
     auto = "auto" in args
     opts = dict(a.split("=", 1) for a in args if "=" in a)
-    usage = "쓰는 법: tilt_probe [auto] [rep=3] [mode=cont|step] [step=10]"
-    if any(a != "auto" and "=" not in a for a in args) or set(opts) - {"step", "rep", "mode"}:
+    usage = "쓰는 법: tilt_probe [auto] [rep=3] [mode=cont|step] [step=10] [dz=5]"
+    if any(a != "auto" and "=" not in a for a in args) or set(opts) - {"step", "rep", "mode", "dz"}:
         sys.exit(usage)
     mode = opts.get("mode", "cont")
     try:
-        step, rep = float(opts.get("step", 10)), int(opts.get("rep", 3))
+        step, rep, dz = float(opts.get("step", 10)), int(opts.get("rep", 3)), float(opts.get("dz", 5))
     except ValueError:
-        sys.exit("step 은 숫자(도), rep 는 정수")
+        sys.exit("step, dz 는 숫자, rep 는 정수")
+    if not (0.0 <= dz <= 30.0):
+        sys.exit("dz 는 0~30 mm")
+    label = mode if dz == 0 else f"{mode}+{dz:g}mm"       # 기록(방식 칸, pour.db note)에 붓기 높이를 같이 남김
+    base_x = list(pour_move.POUR_X)
+    pour_move.POUR_X = base_x[:2] + [base_x[2] + dz] + base_x[3:]   # pour_poses() 가 이 값을 읽음 (이 실행에서만)
     if mode not in ("cont", "step") or not (2.0 <= step <= TILT_DEG) or not (1 <= rep <= 10):
         sys.exit(usage + f"  (step 2~{TILT_DEG:g} 도, rep 1~10)")
     n = math.ceil(TILT_DEG / step)
     angles = [TILT_DEG * i / n for i in range(n + 1)]       # 계단 방식: 0 ~ TILT_DEG 를 같은 간격으로
 
+    print(f"붓기 위치: Z {base_x[2]:.2f} -> {pour_move.POUR_X[2]:.2f} mm (+{dz:g})", flush=True)
     if mode == "cont":
         sweep = TILT_DEG / POUR_SLOW + 2.0
         print(f"기울기 힘 시험 (연속): A 병, 0 -> {TILT_DEG:g}° 를 {POUR_SLOW:g}°/s 로 기울이고 {TILT_HOLD:g} 초 -> 세우기, x {rep} 번 "
@@ -69,12 +84,13 @@ def main():
         print(f"기울기 힘 시험 (계단): A 병, 0 -> {TILT_DEG:g}° 를 {n} 칸 ({TILT_DEG / n:.2f}° 씩), 기울이기+세우기 x {rep} 번 "
               f"(지점 {(2 * n + 1) * rep} 개, 약 {(2 * n + 1) * rep * 4.5 / 60:.0f} 분)", flush=True)
     try:
-        s = input("병 뚜껑을 테이프로 막았으면 병 무게(g)를 입력 (모르면 그냥 Enter, 취소 Ctrl+C): ").strip().replace(",", "")
+        s = input("붓는 병 무게(g, 병 포함)를 입력 (모르면 그냥 Enter, 취소 Ctrl+C): ").strip().replace(",", "")
         bottle_g = float(s) if s else None
     except (KeyboardInterrupt, EOFError, ValueError) as e:
         print(f"\n취소 ({'숫자가 아님' if isinstance(e, ValueError) else 'Ctrl+C'})", flush=True)
         sys.exit(1)
 
+    started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("tilt_probe", namespace=ROBOT_ID)
     DR_init.__dsr__node = node
@@ -84,15 +100,15 @@ def main():
     if os.environ.get("LABTER_RECORD", "1") != "0":
         from std_msgs.msg import String
         pub = node.create_publisher(String, "/labter/probe", 100)
-    points = []          # (반복, 방향, 기울기, Fz 변화 g)
+    points = []          # (반복, 방향, 기울기, Fz 를 g 로 바꾼 값). 요약은 반복마다의 기준이 아닌 그대로의 Fz 로 비교
     way_name = {"tilt": "기울이기", "hold": "유지", "back": "세우기"}
 
     def record(r, k, way, t, ang, j6, f, ref):
         dz = (f[2] - ref[2]) / G * 1000.0
         dn = (math.hypot(*f) - math.hypot(*ref)) / G * 1000.0
-        points.append((r, way, ang, dz))
+        points.append((r, way, ang, f[2] / G * 1000.0))   # 세운 자세 기준(dz)은 직전 움직임 방향에 따라 달라져서 요약에 안 씀
         append_csv("tilt_probe.csv", {
-            "실행ID": log.id, "방식": mode, "시각": datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3],
+            "실행ID": log.id, "방식": label, "시각": datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3],
             "병 무게(g)": r2(bottle_g), "반복": r, "순서": k, "방향": way_name[way], "t(s)": r2(t),
             "기울기(deg)": r2(ang), "J6(deg)": r2(j6),
             "Fx(N)": round(f[0], 3), "Fy(N)": round(f[1], 3), "Fz(N)": round(f[2], 3), "|F|(N)": round(math.hypot(*f), 3),
@@ -101,7 +117,7 @@ def main():
             try:                                       # 보내기 실패가 시험을 막으면 안 됨
                 from std_msgs.msg import String
                 pub.publish(String(data=json.dumps({
-                    "run": sig.run_id, "id": log.id, "mode": mode, "rep": r, "k": k, "way": way, "t": round(t, 3),
+                    "run": sig.run_id, "id": log.id, "mode": label, "dz": dz, "rep": r, "k": k, "way": way, "t": round(t, 3),
                     "tilt": round(ang, 2), "j6": round(j6, 2), "f": [round(v, 3) for v in f], "dz_g": round(dz, 1),
                     "bottle_g": bottle_g}, ensure_ascii=False)))
             except Exception:
@@ -153,7 +169,13 @@ def main():
                     k += 1
                     record(r, k, way, time.monotonic() - t0, got[1] - j6_0, got[1], got[0], ref)
                 time.sleep(READ_DT)
-            line(target, [POUR_SLOW, POUR_SLOW])      # 도착 확인 (pour_move 와 같은 방식, 모자라면 다시 보냄)
+            # 도착 확인: 위치를 직접 읽어 봄 (예전에는 pour_move 의 line 을 다시 불렀는데, 이미 도착해 있으면
+            # "출발 기다림" 2 초 + 확인으로 약 3 초 동안 힘을 못 읽었음. 그때가 자갈이 쏟아지는 순간이라 빠지면 안 됨)
+            if dr.get_robot_state() != 1:
+                raise RuntimeError(f"{way_name[way]} 중 로봇이 멈춤: 펜던트 알람 확인")
+            now = dr.get_current_posx(dr.DR_BASE)[0]
+            if pos_gap(now, target) > POS_TOL or rot_gap(now, target) > ROT_TOL:
+                line(target, [POUR_SLOW, POUR_SLOW])  # 모자라게 멈췄을 때만 pour_move 방식으로 다시 보냄 (드묾)
             return k
 
         for r in range(1, rep + 1):
@@ -170,8 +192,12 @@ def main():
                 if real:
                     mine = [p for p in points if p[0] == r]
                     top = [p[3] for p in mine if p[1] == "hold"]
-                    print(f"   [{r}/{rep}] 읽은 값 {len(mine)} 개 ({k} 번) | 최대 기울기에서 Fz 변화 "
-                          f"{(sum(top) / len(top)) if top else float('nan'):+.0f} g", flush=True)
+                    top = top[len(top) // 2:]           # 유지 뒤쪽 절반만: 멈춘 직후엔 자갈이 아직 나오고 힘도 흔들림
+                    late = [p[3] for p in mine if p[1] == "tilt" and 100.0 <= p[2] < 123.0]
+                    if top and late:
+                        d = sum(top) / len(top) - sum(late) / len(late)
+                        print(f"   [{r}/{rep}] 읽은 값 {len(mine)} 개 | 유지 - 기울이던 값 {d:+.0f} g "
+                              f"-> 빠진 무게 추정 약 {d - HOLD_BASE:.0f} g (막은 병이면 0 근처, 입구가 닿으면 못 믿음)", flush=True)
                 continue
             seq = [("tilt", a) for a in angles] + [("back", a) for a in reversed(angles[:-1])]
             for k, (way, ang) in enumerate(seq, 1):
@@ -204,7 +230,7 @@ def main():
         print(f"결과: {result} {error} | 읽은 값 {len(points)} 개 | 기록: {LOG_DIR}/tilt_probe.csv (실행ID {log.id})", flush=True)
         # 방향마다, 각도 BIN 도 칸마다: 반복별 평균을 내고 반복끼리 얼마나 벌어지는지 (곡선이 겹치는지)
         if points:
-            print(f"방향·각도별 Fz 변화 (g): 반복별 평균의 최소 ~ 최대 (벌어짐). 대부분 10 g 안이면 기준 곡선을 빼는 방식이 통함", flush=True)
+            print(f"방향·각도별 Fz (g 로 환산): 반복별 평균의 최소 ~ 최대 (벌어짐). 벌어짐이 작을수록 기준 곡선을 빼는 방식이 통함", flush=True)
             for way in ("tilt", "hold", "back"):
                 rows = [p for p in points if p[1] == way]
                 if not rows:
@@ -217,9 +243,21 @@ def main():
                         if b is None or int(p[2] // BIN) == b:
                             per.setdefault(p[0], []).append(p[3])
                     means = [sum(v) / len(v) for v in per.values()]
-                    label = "최대 기울기" if b is None else f"{b * BIN:5.0f}~{(b + 1) * BIN:3.0f}°"
-                    print(f"   {label}  {min(means):+6.0f} ~ {max(means):+6.0f}  ({max(means) - min(means):4.0f}, 반복 {len(means)} 번)",
+                    name = "최대 기울기" if b is None else f"{b * BIN:5.0f}~{(b + 1) * BIN:3.0f}°"
+                    print(f"   {name}  {min(means):+6.0f} ~ {max(means):+6.0f}  ({max(means) - min(means):4.0f}, 반복 {len(means)} 번)",
                           flush=True)
+        # 뚜껑 연 병으로 실제 부었으면 받는 병 무게를 pour.db 에 (pour_unit 과 같은 칸, note 로 구분)
+        try:
+            after = pour_db.ask_weights("붓기 후 (막은 병이면 그냥 Enter)", ("recv",))
+        except (KeyboardInterrupt, EOFError):
+            after = {}
+        if after.get("recv") is not None:
+            motion = sum(x[2] for x in log.rows)
+            total = (datetime.datetime.now() - datetime.datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S")).total_seconds()
+            path, saved = pour_db.save("probe_" + log.id, started_at, auto, result, error, round(total, 2), round(motion, 2),
+                                       {"a": bottle_g}, after, f"tilt_probe A {label}", TILT_DEG, POUR_SLOW, TILT_HOLD,
+                                       log.robot_g.get("A"), None, CARRY, log.robot_gz.get("A"), None)
+            print(f"무게 기록: {path}" if path else f"무게 기록 실패: {saved}", flush=True)
         node.destroy_node()
         rclpy.shutdown()
     sys.exit(code)
