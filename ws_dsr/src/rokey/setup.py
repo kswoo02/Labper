@@ -38,6 +38,7 @@ setup(
             'pour_move2 = rokey.pour_move2:main',
             'pour_unit = rokey.pour_unit:main',
             'tilt_probe = rokey.tilt_probe:main',
+            'pour_target = rokey.pour_target:main',
         ],
     },
 )
