@@ -343,7 +343,7 @@ class MainWindow(QMainWindow):
     def _on_task_status(self, status):
         for level, msg in self.task.on_status(status, time.monotonic()):
             self.add_log(level, msg)
-        self._update_task()
+        self._update_controls()
 
     def _task_start(self):
         parts = self._parts()
@@ -852,7 +852,8 @@ class MainWindow(QMainWindow):
         st = self._state
         ok = not self._locked and st not in (None, "NO_DATA")
         idle = st == "STANDBY"
-        can_move = ok and idle and (self._mode == "AUTO" or not MOVE_REQUIRES_AUTO)
+        busy = self.task.running(time.monotonic())      # 작업이 도는 동안에는 손으로 움직이는 버튼을 막는다
+        can_move = ok and idle and not busy and (self._mode == "AUTO" or not MOVE_REQUIRES_AUTO)
         self.btn_servo.setEnabled(ok and st in ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2"))
         self.btn_pause.setEnabled(ok and st == "MOVING")
         self.btn_resume.setEnabled(ok and st == "PAUSED")
@@ -862,7 +863,7 @@ class MainWindow(QMainWindow):
         self._can_move_ui = can_move
         for b in (self.btn_manual, self.btn_auto):
             b.setEnabled(ok and st not in ("MOVING", "PAUSED"))
-        jog_ok = ok and (self._mode == "MANUAL" or not JOG_REQUIRES_MANUAL) and (idle or self._jogging is not None)
+        jog_ok = ok and not busy and (self._mode == "MANUAL" or not JOG_REQUIRES_MANUAL) and (idle or self._jogging is not None)
         for b in self.jog_btns:
             b.setEnabled(jog_ok)
         self.slider.setEnabled(ok)
@@ -1037,6 +1038,8 @@ class MainWindow(QMainWindow):
             if cur and key not in ("STANDBY", "MOVING", "PAUSED") and not self._collision:
                 title, detail = self._job_lines(cur)
                 sub = f"{title}: {detail}"                       # 정지 중에도 어느 작업이 멈췄는지 알려 준다
+        if self.task.waiting(time.monotonic()) and key.startswith("SAFE_"):       # 도는 작업이 있으면 그쪽에서 복구한다
+            sub = "작업이 멈춤 · 확인 후 대시보드의 ‘복구하고 이어서’를 누르세요"
         if self.lbl_state.text() != main:
             self.lbl_state.setText(main)
         if self.lbl_sub.text() != sub:
@@ -1090,8 +1093,6 @@ class MainWindow(QMainWindow):
         self._collision = coll
         self.lbl_sub.setText("충돌 감지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요" if coll and key.startswith("SAFE_STOP")
                              else STATE_HINT.get(key, "M0609"))
-        if self.task.waiting(now) and key.startswith("SAFE_"):       # 도는 작업이 있으면 그쪽에서 복구한다
-            self.lbl_sub.setText("작업이 멈춤 · 확인 후 대시보드의 ‘복구하고 이어서’를 누르세요")
 
         self._refresh_band(key, (d.get("runs") or {}).get("cur"))
 

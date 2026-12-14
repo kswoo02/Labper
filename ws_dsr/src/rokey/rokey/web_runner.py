@@ -91,8 +91,8 @@ class Runner:
     def _read(self, proc):
         for line in proc.stdout:
             print(line, end="", flush=True)
-            if line.startswith(WAIT_MARK):
-                self.wait_what = line[len(WAIT_MARK):].strip()
+            if WAIT_MARK in line:
+                self.wait_what = line.split(WAIT_MARK, 1)[1].strip()
             elif line.strip():
                 self.tail.append(line.strip())
 
