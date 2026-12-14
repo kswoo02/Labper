@@ -26,7 +26,7 @@ cp .env.example .env
 ```
 
 ```
-RD2_S3_ENDPOINT=http://172.24.1.217:9100      # https 아님
+RD2_S3_ENDPOINT=http://172.24.1.217:9100
 RD2_S3_BUCKET=rd2-runs
 RD2_S3_ACCESS_KEY=(받은 값)
 RD2_S3_SECRET_KEY=(받은 값)
