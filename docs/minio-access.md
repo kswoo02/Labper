@@ -6,14 +6,14 @@
 ## 1. 서버 PC (데이터를 가진 PC)
 
 - MinIO 가 켜져 있어야 한다. 처음이면 `bash backend/minio/setup.sh`.
-- IP 확인: `hostname -I` 의 첫 번째 주소. 와이파이에 다시 붙으면 바뀔 수 있다.
+- 지금 서버 IP: `172.24.1.217` (2026-12-14 기준). 와이파이에 다시 붙으면 바뀔 수 있으니 `hostname -I` 의 첫 번째 주소로 확인한다.
 - 키는 저장소 루트 `.env` 의 `RD2_S3_ACCESS_KEY`, `RD2_S3_SECRET_KEY`.
 
 ## 2. 접속하는 PC: 연결부터 확인
 
 ```bash
-ping -c 3 <서버IP>
-curl -m 3 -i http://<서버IP>:9100/minio/health/live      # HTTP/1.1 200 OK 면 연결됨
+ping -c 3 172.24.1.217
+curl -m 3 -i http://172.24.1.217:9100/minio/health/live      # HTTP/1.1 200 OK 면 연결됨
 ```
 
 둘 다 안 되면 와이파이가 기기끼리의 통신을 막는 것일 수 있다(학교·회사 와이파이에서 흔함).
@@ -26,7 +26,7 @@ cp .env.example .env
 ```
 
 ```
-RD2_S3_ENDPOINT=http://<서버IP>:9100      # 127.0.0.1 이 아니라 서버 PC 의 IP, https 아님
+RD2_S3_ENDPOINT=http://172.24.1.217:9100      # https 아님
 RD2_S3_BUCKET=rd2-runs
 RD2_S3_ACCESS_KEY=(받은 값)
 RD2_S3_SECRET_KEY=(받은 값)
@@ -36,7 +36,7 @@ RD2_S3_SECRET_KEY=(받은 값)
 
 ## 4-1. 브라우저로 보기
 
-`http://<서버IP>:9101` 을 열고 Access Key / Secret Key 로 로그인한다.
+`http://172.24.1.217:9101` 을 열고 Access Key / Secret Key 로 로그인한다.
 (화면이 열리는 것만 확인함. 로그인해서 파일을 보는 것은 확인 안 함.)
 
 ## 4-2. 터미널로 받기 (curl 만 있으면 됨)
