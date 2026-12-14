@@ -216,14 +216,36 @@ def run(node, auto, log, from_here=False, check=None):
         check_clear(joint_poses(high_j, start_up_j), OPEN_WIDTH, False, "통 위 높은 곳 -> 시작좌표 위"),
     ]
     if from_here:
-        # full_process2 닫기 다음 (12-14 저녁 사용자): 시작좌표에 안 들름. 지금(통 위, 뚜껑 닫은 자세)에서 똑바로 HIGH_Z 까지
-        # 올라간 뒤 그 높이에서 통 위 높은 곳 자세로 관절 이동 (손목은 높은 곳에서만 돌림)
+        # full_process2 닫기 다음 (12-14 저녁 사용자): 시작좌표에 안 들름. 지금(통 위, 뚜껑 닫은 자세)에서 똑바로 위로 올라간 뒤
+        # 관절 이동으로 통 위 높은 곳 자세로. 12-14 18:44 실제: 뚜껑 닫은 자세(J3 20°)는 팔이 거의 펴져 Z 323 도 못 감
+        # -> 닿는 데까지만 올라감 (HIGH_Z 부터 10 mm 씩 낮춰 봄). 그 높이에서 통 위 높은 곳으로 바로 가는 길이 부딪힘 검사에
+        #    걸리면 시작좌표 위(Z START_UP_Z)를 거쳐 감 (그 뒤는 원래 검사한 길)
         here_j = [float(v) for v in dr.get_current_posj()]
         here_x = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
-        here_up = here_x[:2] + [max(here_x[2], HIGH_Z)] + here_x[3:]
-        here_up_j = path(here_x, here_up, here_j, "지금 자리 -> 위로", int(dr.get_solution_space(posj(here_j))))
-        gaps += [check_clear(line_poses(here_x, here_up), OPEN_WIDTH, True, "지금 자리 -> 위로 (빈 통 빼고, 똑바로 위)"),
-                 check_clear(joint_poses(here_up_j, high_j), OPEN_WIDTH, False, "지금 자리 위 -> 통 위 높은 곳")]
+        here_sp = int(dr.get_solution_space(posj(here_j)))
+        here_up, here_up_j = here_x, here_j
+        z = here_x[2]
+        while z < HIGH_Z:                                      # 10 mm 씩 올려 보며 닿는 데까지 (풀린 관절값을 이어 감)
+            z = min(HIGH_Z, z + 10.0)
+            tgt = here_x[:2] + [z] + here_x[3:]
+            try:
+                here_up_j = solve(tgt, here_up_j, f"지금 자리 -> 위로 (Z {z:.0f})", STEP_JUMP, here_sp)
+            except RuntimeError:
+                break
+            here_up = tgt
+        if here_up[2] < here_x[2] + 10.0:                      # 10 mm 도 못 올라가면 올라가기는 건너뜀
+            here_up, here_up_j = here_x, here_j
+        if here_up is not here_x:
+            gaps.append(check_clear(line_poses(here_x, here_up), OPEN_WIDTH, True, "지금 자리 -> 위로 (빈 통 빼고, 똑바로 위)"))
+        try:
+            gaps.append(check_clear(joint_poses(here_up_j, high_j), OPEN_WIDTH, False, "지금 자리 위 -> 통 위 높은 곳"))
+            via_start = False
+        except RuntimeError as e:
+            print(f"   ({e}) -> 시작좌표 위(Z {START_UP_Z:g})를 거쳐 감", flush=True)
+            gaps.append(check_clear(joint_poses(here_up_j, start_up_j), OPEN_WIDTH, False, "지금 자리 위 -> 시작좌표 위"))
+            via_start = True
+        print(f"   닫기 끝 자리 Z {here_x[2]:.0f} -> 올라갈 수 있는 높이 Z {here_up[2]:.0f}"
+              + (f" -> 시작좌표 위(Z {START_UP_Z:g})" if via_start else "") + f" -> 통 위 높은 곳(Z {HIGH_Z:g})", flush=True)
     log.check_s = time.monotonic() - t_check
     print(f"경로 검사 통과 | 병과 최소 간격 {min(gaps):.0f} mm (기준 {CLEAR:g}) | 섞는 곳 J {[round(v, 1) for v in mix_j]}",
           flush=True)
@@ -352,8 +374,12 @@ def run(node, auto, log, from_here=False, check=None):
         feel(rg, real, "통", check, log)
 
     if from_here:
-        start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-                 ("통", "접근", f"지금 자리에서 똑바로 Z {here_up[2]:.0f} 까지 올라가기", lambda: line(here_up, FAST))]
+        start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
+        if here_up is not here_x:
+            start.append(("통", "접근", f"지금 자리에서 똑바로 Z {here_up[2]:.0f} 까지 올라가기 (팔이 닿는 데까지)",
+                          lambda: line(here_up, FAST)))
+        if via_start:
+            start.append(("통", "접근", f"시작좌표 위(Z {START_UP_Z:g})로 관절 이동", lambda: joint(start_up_j)))
     else:
         start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
                  ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
