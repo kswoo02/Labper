@@ -361,3 +361,4 @@
 2026-12-14 10:24 | 변경 | 브랜치 hmi-control: origin/collision-resume 병합(work.log·troubles 는 양쪽 유지, pour_move2 import 합침). HMI 대시보드에 작업 시작·복구하고 이어서·작업 중단(web_runner 경유), 비상정지 때 도는 작업도 중단. collision.py(rokey·labter)는 LABTER_RESUME_FILE 이 있으면 Enter 대신 파일을 기다림(HMI 시작만, 웹은 전과 같음). HMI 알람·로그를 hmi/logs 와 MinIO hmi_logs/ 에 저장 | 시험 79개 통과
 2026-12-14 10:24 | 시험 | 로봇 없이(이 PC, 도메인 99 LOCALHOST) HMI 워커 <-> web_runner <-> 가짜 작업: 시작->복구 대기->이어서->완료 확인. 화면 밖 렌더 확인. MinIO 에 시험 로그 1건 올림(hmi_logs/hmi_20261214_102403.log) | 성공. 가상·실제 로봇 시험 안 함, 로봇 노트북은 rokey·labter 다시 빌드 필요
 2026-12-14 10:26 | 해결 | HMI: 복구 대기 때 상단 띠 안내가 작업 표시에 덮여 '서보 켜기'로 안내하던 것을 _refresh_band 에서 고침. 작업이 도는 동안 홈·목표 이동·조그 버튼 끔. web_runner 는 [RESUME_WAIT] 를 줄 중간에 있어도 알아봄 | 시험 79개 통과, 화면 밖 렌더 확인. 로봇 시험 안 함
+2026-12-14 10:30 | 변경 | hmi-control(collision-resume 병합 포함)을 main 에 합치고 원격 main 에 push (사용자 요청) | 로봇 시험 안 함, 로봇 노트북은 pull 후 rokey·labter 다시 빌드 필요
