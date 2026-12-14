@@ -4,12 +4,14 @@
 #   동작: 병 위에서 빈손 재기 -> 똑바로 내려가 잡기 -> 들어 무게 재기 -> 경유점 -> 붓기 위치 (입구는 받는 쪽에서 dz mm 띄움, pour_move 가 함).
 #   붓기 단계만 이 파일이 함:
 #     0) 10° 기울였다 0° 로 돌아와 기준을 잼 (손목 J5 관절 토크, Fz 도 같이 기록)
-#     1) 0° -> lo(115)° 를 fast_vel(15°/s) 로, lo -> 이번 깊이 까지 swing_vel(5°/s) 로 내려가며 부음.
-#        움직이는 중 win 초에 flow_g 넘게 늘거나(쏟아짐) 이번에 chunk(30) g 늘면 바로 멈춤. 처음 0.5 초는 안 봄
-#     2) 0° 로 back_vel(15°/s) 로 돌아와 settle 초 기다린 뒤 meas 초 평균 -> 빠진 양 = j5_g x J5 변화(mNm) (J5 를 못 읽으면 그 번만 Fz 로)
-#     3) 목표까지 tol g 이하 남으면 세움. 아니면 다시 1). 깊이: 처음 hi_start°, 지난번 gain_g 보다 덜 나왔으면 hi_step 씩 깊게
-#        (far_g 넘게 남았으면 2 배, near_g 이하 남으면 절반·near_vel 로 천천히, 지난번이 남은 양보다 많았으면 얕게), hi 까지
-#   hi_start 를 안 주면 들 때 잰 병 무게로 정함 (12-14 사용자): 400 g 122°, 500 g 121°, 600 g 119.5° (사이는 이어서)
+#     1) 0° -> lo(병 무게로: 처음 깊이 - 7°)° 를 fast_vel(30°/s) 로, lo -> 이번 깊이 까지 swing_vel(5°/s) 로 내려가며 부음.
+#        도중 멈춤은 안전장치 하나: 이번에 남은 양 x 2/3 (최소 chunk 20 g, 근처에선 남은 양까지) 넘게 늘면 멈춤. 처음 0.5 초는 안 봄
+#     2) 0° 로 back_vel(30°/s) -> rest_deg(10°) 기울였다 0° (기준 잴 때와 같게) -> settle 초 기다림 -> meas 초 재기 (위아래 20 % 버린 평균)
+#        빠진 양 = j5_g x J5 변화(mNm) (J5 를 못 읽으면 그 번만 Fz 로)
+#     3) 목표까지 tol g 이하 남으면 세움. 아니면 다시 1).
+#   깊이 (12-14 21 시 오늘 데이터로 다시 짬): 나오는 양 ≈ 12.03 x 깊이 + 0.328 x 지금 병 무게 - 1591.5 (+ 이번 병 보정)
+#     바라는 양(남은 양 x 0.6, 근처면 x 0.8) 이 나오는 깊이를 거꾸로 풀어 감. 한 번에 2.5° 까지만 바꿈, hi 까지
+#     -> 많이 남으면 깊게, 조금 남으면 얕게. 병이 가벼워질수록(자갈이 줄수록) 같은 양에 더 깊게
 #   혼자 실행: target 은 받는 병 저울 총 무게 (빈 병 80 g 포함). target_is=gravel 이면 자갈 무게
 #     ask: 매번 잰 뒤 저울 값(병 포함)을 넣으면 그 값으로 맞춤 / Enter = 다음 / q = 끝
 #   full_process 에서: run_full() 로 A·B 를 차례로, 병마다 자갈 목표(g). 묻는 것 없음 (12-14 사용자)
@@ -45,19 +47,56 @@ EMPTY_G = 80.0          # 받는 병(빈 병) 무게, 혼자 실행할 때 저�
 # 12-14 굳힌 값. 옵션으로 바꿀 수 있음 (예: tol=3)
 DEFAULTS = {
     "settle": 1.5, "meas": 2.0,           # 0° 에서 1.5 초 기다리고 2 초 평균 (12-14 사용자)
-    "dz": 10.0,                           # 붓기 위치를 이만큼 올림 (mm). 12-14 저녁 5 -> 10 (hi 125° 라 입구가 안 닿게, 아래 검사)
-    "lo": 115.0, "hi": 125.0,             # 빠르게 갈 각도, 가장 깊은 각도. 12-14 저녁 사용자: 123.88 -> 125
+    "dz": 10.0,                           # 붓기 위치를 이만큼 올림 (mm). 12-14 저녁 5 -> 10 (hi 125° 라 입구가 안 닿게). 붓는 Z = POUR_X 272 + 10 = 282
+    "lo": None, "hi": 127.0,              # 빠르게 갈 각도(None = 병 무게로), 가장 깊은 각도. 12-14 저녁 사용자: 123.88 -> 125 -> 127 (127° 에서 입구 닿는지 실제 확인 전)
+    "lo_gap": 7.0,                        # lo 자동 = 처음 깊이 - lo_gap (105~116). 12-14 저녁 사용자: 무거운 병은 일찍, 가벼운 병(450 g)은 늦게 천천히
+                                          #  600 g 119.5° -> 112.5°, 500 g 121° -> 114°, 400 g 122° -> 115°
                                           # (가벼운 A 병이 123.88° 에 4~5 번 만에 닿고 그 뒤 한 번에 0~12 g 씩만 나와 15 번 넘게 부음)
     "hi_start": None,                     # 처음 깊이. None = 들 때 무게로 정함
-    "hi_step": 0.5, "gain_g": 10.0,       # 지난번에 gain_g 보다 덜 나오면 hi_step 씩 깊게
-    "far_g": 40.0, "near_g": 20.0,        # 남은 양: far_g 넘으면 2 배씩 깊게, near_g 이하면 절반씩·천천히
-    "swing_vel": 5.0, "fast_vel": 15.0, "back_vel": 15.0, "near_vel": 3.0,   # °/s
-    "chunk": 30.0, "flow_g": 15.0, "win": 0.3,   # 한 번에 chunk g 늘거나 win 초에 flow_g 늘면 멈춤
+    "near_g": 20.0,                       # 이만큼 이하 남으면 근처: 바라는 양 = 남은 양, near_vel, 안전장치 = 남은 양까지
+    "want_far": 0.6, "want_near": 0.8,    # 바라는 양 = 남은 양 x want_far (근처면 want_near). 근처는 식 오차(약 12 g) 때문에 덜 바람
+    "step_max": 2.5,                      # 한 번에 깊이를 이만큼(°)까지만 바꿈
+    "swing_vel": 5.0, "fast_vel": 30.0, "back_vel": 30.0, "near_vel": 3.0,   # °/s. 12-14 저녁 사용자: 0<->115° 왕복 15 -> 30 (한 번에 23 초 중 16 초가 왕복)
+    "chunk": 20.0,                        # 한 번에 안전장치(아래) 넘게 늘면 멈춤, 최소값
+    "chunk_k": 0.667,                      # 안전장치 = max(chunk, 남은 양 x chunk_k). 12-14 저녁 사용자: 남은 양 50 %, 최소 30 g -> "초반엔 확 쏟아져도 됨" 70 %, 최소 30 -> 20 g -> 처음 1~2 번에 받는 병 밖으로 흘러 50 % -> 2/3
     "tol": 5.0,                           # 목표까지 이만큼 이하 남으면 끝
-    "j5_g": 0.34,                         # 빠진 양(g) = j5_g x J5 변화(mNm) (12-14: 회차마다 0.32~0.37)
+    "rest_deg": 10.0,                     # 재기 전에 이만큼 기울였다 0° 로 (기준 잴 때와 같게). 0 이면 안 함 (12-14 저녁)
+    "j5_g": 0.355,                        # 빠진 양(g) = j5_g x J5 변화(mNm). 12-14 저녁 0.34 -> 0.355 (저울 입력 71 번 맞춤: 0.34 는 평균 3.5 g 적게 봄)
 }
-IGNORED = ("mode", "meas_at", "max_hold")                             # 예전 명령 그대로 쳐도 되게 (무시)
-HI_START_BY_G = [(400.0, 122.0), (500.0, 121.0), (600.0, 119.5)]   # 들 때 병 무게 -> 처음 깊이 (12-14 실제)
+IGNORED = ("first_extra", "mode", "meas_at", "max_hold", "flow_g", "flow_k", "win", "hi_step", "gain_g", "far_g", "want_k", "extra_max", "extra_k", "far_step", "far_extra")                             # 예전 명령 그대로 쳐도 되게 (무시)
+HI_START_BY_G = [(350.0, 124.0), (400.0, 123.0), (500.0, 121.5), (600.0, 119.5)]   # 들 때 병 무게 -> 처음 깊이
+# (12-14 실제. 저녁 사용자: 가벼울 때 더 깊게. 400 g 병이 123.8~124° 에서 첫 회 29~34 g -> 400 g 122 -> 123, 350 g 124 추가, 500 g 121 -> 121.5)
+
+
+LO_MIN, LO_MAX = 105.0, 116.0   # lo 자동 범위
+
+
+def lo_for(hi_start, P):
+    """천천히 내려가기 시작할 각도: 옵션 lo 가 있으면 그것, 없으면 처음 깊이 - lo_gap (LO_MIN~LO_MAX)"""
+    if P["lo"] is not None:
+        return P["lo"]
+    return round(min(LO_MAX, max(LO_MIN, hi_start - P["lo_gap"])), 2)
+
+
+# 나오는 양 식 (12-14 19:40~21:02 실제 A·B, 끝까지 간 55 번 최소제곱): g = D x 깊이 + W x 병 무게 + C, 잔차 sd 약 12 g
+MODEL_D, MODEL_W, MODEL_C = 12.03, 0.328, -1591.5
+
+
+def model_g(deg, w):
+    return MODEL_D * deg + MODEL_W * w + MODEL_C
+
+
+def depth_for(g, w):
+    """병 무게 w 일 때 g 가 나오는 깊이 (식을 거꾸로)"""
+    return (g - MODEL_W * w - MODEL_C) / MODEL_D
+
+
+def trim_mean(xs, cut=0.2):
+    """위아래 cut 비율씩 버린 평균 (값이 5 개 미만이면 그냥 평균)"""
+    xs = sorted(xs)
+    k = int(len(xs) * cut) if len(xs) >= 5 else 0
+    xs = xs[k:len(xs) - k] if k else xs
+    return sum(xs) / len(xs)
 
 
 def hi_start_for(w):
@@ -80,13 +119,14 @@ def parse_params(opts):
         if k in DEFAULTS:
             P[k] = float(opts.pop(k))
     hs = P["hi_start"]
-    if not (90 <= P["lo"] < P["hi"] <= 140 and (hs is None or P["lo"] + 3 < hs <= P["hi"])):
-        raise ValueError("90 <= lo < hi <= 140, lo+3 < hi_start <= hi")
+    lo = P["lo"] if P["lo"] is not None else LO_MIN
+    if not (90 <= lo < P["hi"] <= 140 and (hs is None or lo + 3 < hs <= P["hi"]) and 3 <= P["lo_gap"] <= 15):
+        raise ValueError("90 <= lo < hi <= 140, lo+3 < hi_start <= hi, lo_gap 3~15")
     if P["hi"] > TILT_DEG + 1e-6 and P["dz"] < 10:
         raise ValueError(f"hi 가 {TILT_DEG:g}° 보다 크면 입구가 받는 쪽에 닿을 수 있어 dz=10 이상으로 띄워야 함")
     if not (0.5 <= P["settle"] <= 5 and 0.2 <= P["meas"] <= 3 and 0 <= P["dz"] <= 30 and 0 <= P["tol"] <= 50
-            and 0.05 <= P["j5_g"] <= 2 and all(1 <= P[v] <= 30 for v in ("swing_vel", "fast_vel", "back_vel", "near_vel"))):
-        raise ValueError("settle 0.5~5, meas 0.2~3, dz 0~30, tol 0~50, j5_g 0.05~2, 속도 1~30")
+            and 0.05 <= P["j5_g"] <= 2 and 0 <= P["chunk_k"] <= 1 and 0 <= P["step_max"] <= 4 and 0.1 <= P["want_far"] <= 1 and 0.1 <= P["want_near"] <= 1 and 0 <= P["rest_deg"] <= 30 and all(1 <= P[v] <= 30 for v in ("swing_vel", "fast_vel", "back_vel", "near_vel"))):
+        raise ValueError("settle 0.5~5, meas 0.2~3, dz 0~30, tol 0~50, j5_g 0.05~2, step_max 0~4, want_far·want_near 0.1~1, rest_deg 0~30, chunk_k 0~1, 속도 1~30")
     return P
 
 
@@ -127,9 +167,10 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
         prev = res.get(name) or {}
         resume = prev.get("tq_ref") is not None
         hi_n = prev["hi_n"] if resume else (P["hi_start"] or hi_start_for(lift))
-        out = res[name] = prev if resume else {"est": None, "angle": None, "why": "", "steps": 0, "goal": goal, "hi_start": hi_n}
-        if P["hi_start"] is None and not resume:
-            print(f"   처음 깊이 {hi_n:g}° (들 때 {'-' if lift is None else f'{lift:.0f}'} g)", flush=True)
+        out = res[name] = prev if resume else {"est": None, "angle": None, "why": "", "steps": 0, "goal": goal, "hi_start": hi_n,
+                                               "lo": lo_for(hi_n, P)}
+        if not resume:
+            print(f"   처음 깊이 {hi_n:g}°, {out['lo']:g}° 부터 천천히 (들 때 {'-' if lift is None else f'{lift:.0f}'} g)", flush=True)
         t0, k = time.monotonic(), [0]
         j6_0 = prev["j6_0"] if resume else float(dr.get_current_posj()[5])
         state = {}
@@ -218,10 +259,11 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                 time.sleep(READ_DT)
             if not vals:
                 raise RuntimeError("힘을 못 읽음")
-            state["tq_mean"] = [sum(t[i] for t in tqs) / len(tqs) for i in range(6)] if tqs else None
-            return sum(vals) / len(vals)
+            # 튀는 값에 덜 흔들리게 위아래 20 % 씩 버린 평균 (12-14 저녁 사용자: 흔들림 줄이기)
+            state["tq_mean"] = [trim_mean([t[i] for t in tqs]) for i in range(6)] if tqs else None
+            return trim_mean(vals)
 
-        lo, hi, hi_step = P["lo"], P["hi"], P["hi_step"]
+        lo, hi = out["lo"], P["hi"]
         last_sc = None                                         # 지난번 넣은 저울 값 (잘못 친 값 막기)
         if resume:
             tq_ref, lo_ref, adj, n = prev["tq_ref"], prev["lo_ref"], prev["adj"], prev["steps"]
@@ -233,33 +275,54 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
             out["est"] = est
         else:
             est, adj, n = 0.0, 0.0, 0                          # adj: 저울 값을 넣으면 로봇 추정을 저울에 맞춘 차이 (12-14 15:23)
-            go(10.0, "기준 10")
+            go(P["rest_deg"] or 10.0, "기준 10")
             go(0.0, "기준 0", P["back_vel"])
             lo_ref = mean_fz("0° 기준")                      # 재는 기준: 10° 에서 돌아와 0° 에 멈춤 (매번 돌아오는 방향과 같음)
             tq_ref = state.get("tq_mean")
-            say("   0° 기준 잼" if tq_ref else "   0° 기준 잼 (손목 토크 못 읽음 -> Fz 로)")
+            if not tq_ref:
+                say("   !! 0° 기준: 손목 토크 못 읽음 -> Fz 로")
             out.update(tq_ref=tq_ref, lo_ref=lo_ref, j6_0=j6_0, adj=adj, hi_n=hi_n)
         est_prev, keep_depth = est, resume                    # 이어서 할 때 첫 번은 멈추기 전 깊이 그대로
+        w0 = lift if lift else 430.0                          # 들 때 병 무게 (못 쟀으면 오늘 A 병 평균)
+        bias, prev_cut, prev_d = (out.get("bias", 0.0), True, hi_n)
         while est < goal - tol:
             n += 1
             out["steps"] = n
             near = n > 1 and goal - est <= P["near_g"]
+            notes = []                                        # 이번 깊이를 정한 까닭 (회차 끝 한 줄에 같이 찍음)
+            # 깊이 = 오늘 데이터로 맞춘 식 (12-14 21 시 사용자: "많이 필요하면 많이, 적게 필요하면 적게", 이전 데이터 분석해서)
+            #   나오는 양(g) ≈ MODEL_D x 깊이 + MODEL_W x 지금 병 무게 + MODEL_C + bias   (끝까지 간 55 번, 잔차 약 12 g)
+            #   -> 바라는 양이 나오는 깊이를 거꾸로 풀어 씀. bias 는 이번 병에서 식과 실제의 차이 (회차마다 반씩 따라감)
+            #   바라는 양 = 남은 양 x want_far (near_g 넘게 남음) / 남은 양 x want_near (근처)
+            rem = goal - est
+            want = rem * (P["want_near"] if near else P["want_far"])
             if n > 1 and not keep_depth:
-                gain, rem = est - est_prev, goal - est
-                if near and gain > rem:
-                    hi_n = max(lo + 4.0, hi_n - hi_step)        # 조금 남았는데 지난번에 그보다 많이 나옴 -> 얕게
-                    say(f"   남은 {rem:.0f} g < 지난번 {gain:.0f} g -> {hi_step:g}° 얕게, {P['near_vel']:g}°/s 로 천천히")
-                elif gain < P["gain_g"]:
-                    hi_n = min(hi, hi_n + (2 * hi_step if rem > P["far_g"] else hi_step / 2 if near else hi_step))   # 거의 안 나옴 -> 더 깊게
+                gain = est - est_prev
+                if not prev_cut:                               # 끝까지 간 회차만 식과 비교 (도중에 멈췄으면 그 깊이 값을 못 씀)
+                    bias = 0.5 * bias + 0.5 * (gain - model_g(prev_d, w0 - est_prev))
+            if not keep_depth and not (n == 1 and P["hi_start"]):   # hi_start 를 주면 첫 회는 그 깊이
+                w_now = w0 - est
+                d_new = depth_for(want - bias, w_now)
+                if n > 1:
+                    d_new = min(hi_n + P["step_max"], max(hi_n - P["step_max"], d_new))   # 한 번에 너무 크게 안 바꿈
+                hi_n = round(min(hi, max(lo + 4.0, d_new)), 2)
+                notes.append(f"바라는 {want:.0f} g (병 {w_now:.0f} g, 보정 {bias:+.0f} g)")
             est_prev, keep_depth = est, False
-            out["hi_n"] = hi_n
+            out["hi_n"], out["bias"] = hi_n, bias
             v_down = min(P["swing_vel"], P["near_vel"]) if near else P["swing_vel"]
             go(lo, f"기울이기 {n} 0->{lo:g}", P["fast_vel"])
-            say(f"   {n:2d} 번째: {lo:g}° -> {hi_n:g}° 까지 내려가기")
-            if dr.amovel(posx(pos[:5] + [pos[5] + hi_n]), vel=[POUR_SLOW, v_down],
+            d_n = hi_n
+            prev_d = d_n
+            if dr.amovel(posx(pos[:5] + [pos[5] + d_n]), vel=[POUR_SLOW, v_down],
                          acc=[POUR_SLOW, v_down * 3], ref=dr.DR_BASE) != 0:
                 raise RuntimeError("내려가기 명령 실패")
-            ts, hist, trig, k_loop = time.monotonic(), [], None, 0
+            ts, trig, k_loop = time.monotonic(), None, 0
+            chunk = max(P["chunk"], P["chunk_k"] * (goal - est)) if P["chunk"] else 0.0   # 이번 회차 안전장치 (g)
+            if chunk and near:
+                # 정밀할 때는 정밀하게 (12-14 저녁 사용자): 근처(near_g 이하)에선 안전장치가 남은 양을 넘지 않게 (최소 8 g)
+                chunk = min(chunk, max(8.0, goal - est))
+            # (쏟아짐 규칙 '0.3 초에 flow_g 넘게 늘면 멈춤' 은 12-14 저녁 사용자 요청으로 없앰. 21:02 실제: 깊은 각도에선
+            #  진짜로 흐르기 시작하자마자 걸려 2 회 126.5° 목표가 123.7° 에서 멈춤 +5 g. 이제 안전장치만 봄)
             base_c, base_vals = None, []
             while True:
                 k_loop += 1
@@ -276,15 +339,10 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                             base_c = sum(base_vals) / len(base_vals) if base_vals else fz
                     if base_c is not None:
                         d = fz - base_c
-                        e_live = est + d
-                        hist.append((now, e_live))
-                        low = min(h[1] for h in hist if now - h[0] <= P["win"])
                         # 움직이는 중 Fz 로는 목표 판단 안 함 (12-14 14:40: 119.7° 에서 "260 g >= 목표" 로 잘못 멈춤)
-                        if P["chunk"] and d >= P["chunk"]:
-                            trig = f"이번에 +{d:.0f} g >= {P['chunk']:g} g"
-                        elif e_live - low >= P["flow_g"]:
-                            trig = f"쏟아짐 {P['win']:g} 초에 +{e_live - low:.0f} g"
-                    if trig or a_now >= hi_n - 0.05:
+                        if chunk and d >= chunk:              # 도중 멈춤은 안전장치 하나만
+                            trig = f"이번에 +{d:.0f} g >= {chunk:.0f} g"
+                    if trig or a_now >= d_n - 0.05:
                         break
                 if k_loop % 5 == 0 and dr.check_motion() == 0:
                     break
@@ -296,7 +354,13 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                 read(f"멈춤 {n}")
                 time.sleep(READ_DT)
             a_stop = float(dr.get_current_posj()[5]) - j6_0
+            prev_cut = bool(trig)
             go(0.0, f"돌아오기 {n}", P["back_vel"])
+            if P["rest_deg"]:
+                # 기준(0° 기준 잼)과 같은 자세 이력으로 재기: rest_deg 기울였다 0° (12-14 저녁: 깊이 기울였다 바로 세운 채 재면
+                # 자갈이 입구 쪽에 남아 판단이 저울보다 평균 13 % 많고 회차마다 ±10 g 흔들림, 흘림 없음 사용자 확인)
+                go(P["rest_deg"], f"고르기 {n}", P["back_vel"])
+                go(0.0, f"고르기 0 {n}", P["back_vel"])
             est_fz = mean_fz(f"0° {n}") - lo_ref
             tq = state.get("tq_mean")
             d5 = 1000 * (tq[4] - tq_ref[4]) if (tq and tq_ref) else None
@@ -305,10 +369,11 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
             if not used_j5:
                 say("   !! 손목 토크를 못 읽어 이번엔 Fz 로 판단")
             est = (est_j5 if used_j5 else est_fz) + adj
-            say(f"   {n:2d} 번째 {a_stop:5.1f}°" + (f" ({trig})" if trig else "") + f" | 자갈 {est:4.0f} g"
-                + (f" (저울 약 {est + EMPTY_G:.0f} g)" if scale else f" / 목표 {goal:.0f} g")
-                + ("" if used_j5 else " | J5 못 읽음 -> Fz 로 판단"))
-            srow = {"실행ID": log.id, "단계": n, "끝 각도(deg)": r2(hi_n), "멈춘 각도(deg)": r2(a_stop),
+            why = "" if not trig else " 안전장치" if trig.startswith("이번에") else " 쏟아짐"
+            say(f"   {n:2d}번 {d_n:5.1f}°" + (f" -> {a_stop:5.1f}° 에서 멈춤({why.strip()})" if trig else "             ")
+                + f" | {est - est_prev:+4.0f} g, 자갈 {est:4.0f} / {goal:.0f} g"
+                + (" | " + ", ".join(notes) if notes else "") + ("" if used_j5 else " | J5 못 읽음 -> Fz"))
+            srow = {"실행ID": log.id, "단계": n, "끝 각도(deg)": r2(d_n), "멈춘 각도(deg)": r2(a_stop),
                     "판단(g)": r2(est), "판단 기준": "j5" if used_j5 else "fz",
                     "손목 추정(g)": r2(est_j5), "Fz 빠진 양(g)": r2(est_fz), "Fz 변화(N)": round(est_fz * G / 1000, 4)}
             for j in (4, 5, 6):
@@ -385,7 +450,7 @@ def save_bottle(log, name, r, P, started_at, auto, result, error, bottle_g=None,
             lrow[f"J{j + 1} 변화(mNm)"] = r2(dtq[j]) if dtq else ""
         append_csv("pour_target_lift.csv", lrow)
     recv, est = after.get("recv"), r.get("est")
-    label = (f"{r.get('goal', '-')}g +{P['dz']:g}mm swing{P['lo']:g}-{P['hi']:g} v{P['swing_vel']:g} chunk{P['chunk']:g} "
+    label = (f"{r.get('goal', '-')}g +{P['dz']:g}mm swing{r.get('lo') or P['lo'] or 0:g}-{P['hi']:g} v{P['swing_vel']:g} chunk{P['chunk']:g} "
              f"deep{r.get('hi_start', '-')}")
     total = (datetime.datetime.now() - datetime.datetime.strptime(started_at, "%Y-%m-%d %H:%M:%S")).total_seconds()
     motion = sum(x[2] for x in log.rows if not multi or x[0] == name)
@@ -399,7 +464,7 @@ def save_bottle(log, name, r, P, started_at, auto, result, error, bottle_g=None,
     print(f"   {name} 무게 기록: {path}" if path else f"   {name} 무게 기록 실패: {saved}", flush=True)
     append_csv("pour_target_runs.csv", {
         "실행ID": log.id, "날짜": started_at, "결과": result, "오류": error, "목표(g)": r.get("goal"), "lead(g)": 0,
-        "start(deg)": r.get("hi_start", ""), "step(deg)": P["hi_step"],
+        "start(deg)": r.get("hi_start", ""), "step(deg)": P["step_max"],
         "settle(s)": P["settle"], "meas(s)": P["meas"], "dz(mm)": P["dz"], "병 무게(g)": r2(bottle_g),
         "세운 각도(deg)": r2(r.get("angle")), "계단 수": r.get("steps", 0), "세울 때 빠진 양(g)": r2(est), "세운 이유": r.get("why", ""),
         "받는 병(g)": r2(recv), "저울 부은 양(g)": r2(None if recv is None else recv - EMPTY_G)})

@@ -80,6 +80,10 @@ def bottle_gap(p, xy):
     return rho if dz <= 0 else math.hypot(max(rho, 0.0), dz)
 
 
+RISE_OK = 15.0       # 올라가기가 이만큼(mm) 안으로 모자라 멈추면 그 자리에서 다음으로 감
+RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이만큼(mm) 덜 올라감 (12-14 19:51 끝에서 3.3 mm 못 감)
+
+
 def run(node, auto, log, from_here=False, check=None):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
     check["통"] = 잡혔으면 True"""
@@ -224,17 +228,21 @@ def run(node, auto, log, from_here=False, check=None):
         here_x = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
         here_sp = int(dr.get_solution_space(posj(here_j)))
         here_up, here_up_j = here_x, here_j
-        z = here_x[2]
+        z, q, ups = here_x[2], here_j, []
         while z < HIGH_Z:                                      # 10 mm 씩 올려 보며 닿는 데까지 (풀린 관절값을 이어 감)
             z = min(HIGH_Z, z + 10.0)
             tgt = here_x[:2] + [z] + here_x[3:]
             try:
-                here_up_j = solve(tgt, here_up_j, f"지금 자리 -> 위로 (Z {z:.0f})", STEP_JUMP, here_sp)
+                q = solve(tgt, q, f"지금 자리 -> 위로 (Z {z:.0f})", STEP_JUMP, here_sp)
             except RuntimeError:
                 break
-            here_up = tgt
-        if here_up[2] < here_x[2] + 10.0:                      # 10 mm 도 못 올라가면 올라가기는 건너뜀
-            here_up, here_up_j = here_x, here_j
+            ups.append((tgt, q))
+        # 끝까지 가면 팔이 다 펴져 직선 이동이 못 따라감 (12-14 19:51 실제: Z 294 에서 3.3 mm 모자라 멈춤)
+        # -> 닿는 높이보다 RISE_MARGIN 낮은 곳까지만 올라감. HIGH_Z 까지 다 풀리면(팔 여유 있음) 그대로
+        if ups and ups[-1][0][2] < HIGH_Z:
+            ups = [u for u in ups if u[0][2] <= ups[-1][0][2] - RISE_MARGIN]
+        if ups and ups[-1][0][2] >= here_x[2] + 10.0:          # 10 mm 도 못 올라가면 올라가기는 건너뜀
+            here_up, here_up_j = ups[-1]
         if here_up is not here_x:
             gaps.append(check_clear(line_poses(here_x, here_up), OPEN_WIDTH, True, "지금 자리 -> 위로 (빈 통 빼고, 똑바로 위)"))
         try:
@@ -321,6 +329,18 @@ def run(node, auto, log, from_here=False, check=None):
              lambda: gap_to(target), ptol, "직선 이동")
         record(target)
 
+    def rise(target):
+        """닫기 끝에서 똑바로 올라가기. 팔 끝자리라 몇 mm 모자라 멈춰도(12-14 19:51 3.3 mm) 로봇이 정상이고
+        RISE_OK mm 안이면 그 자리에서 다음(관절 이동)으로 감. 다음 관절 이동 길은 경로 검사를 했고 시작점이 몇 mm 다를 뿐"""
+        try:
+            line(target, FAST)
+        except RuntimeError as e:
+            g = gap_to(target)
+            if dr.get_robot_state() != 1 or g > RISE_OK:
+                raise
+            print(f"   !! 올라가기 {g:.1f} mm 모자라 멈춤 ({e}) -> 로봇 정상, 이 자리에서 다음으로 감", flush=True)
+            record(target)
+
     rg, held = Gripper(), [0.0]
 
     def open_first():
@@ -377,7 +397,7 @@ def run(node, auto, log, from_here=False, check=None):
         start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
         if here_up is not here_x:
             start.append(("통", "접근", f"지금 자리에서 똑바로 Z {here_up[2]:.0f} 까지 올라가기 (팔이 닿는 데까지)",
-                          lambda: line(here_up, FAST)))
+                          lambda: rise(here_up)))
         if via_start:
             start.append(("통", "접근", f"시작좌표 위(Z {START_UP_Z:g})로 관절 이동", lambda: joint(start_up_j)))
     else:

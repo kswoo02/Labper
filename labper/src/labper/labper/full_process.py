@@ -85,6 +85,7 @@ def check_bottles(node, auto, chosen, goals):
         print("!" * 60, flush=True)
         raise Missing("통이 없음: " + ", ".join(WHERE[b] for b in missing))
     print("통 확인: 모두 있음 -> 작업 시작", flush=True)
+WORDS = ("auto", "nonstop", "nocheck")   # = 없이 쓰는 옵션
 NONSTOP_WAIT = 5      # nonstop: 출발 전에 세는 초 (이때 Ctrl+C 로 취소)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
 
@@ -105,7 +106,11 @@ def skip_step_asks():
 
 
 def main():
-    args = sys.argv[1:]
+    args = [{"non_stop": "nonstop", "non-stop": "nonstop"}.get(a.lower(), a.lower() if a.lower() in WORDS else a)
+            for a in sys.argv[1:]]   # non_stop 처럼 써도 됨 (12-14 사용자가 non_stop 으로 쳐서 Enter 단계 실행이 됨)
+    bad = [a for a in args if "=" not in a and a not in WORDS and not a.startswith("-")]
+    if bad:   # 모르는 말은 조용히 무시하지 않고 멈춤 (잘못 쳐서 auto 가 꺼진 채 도는 일 막기)
+        sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, part=...)")
     nonstop = "nonstop" in args      # 시작 Enter 도 없이 5초 세고 출발
     auto = "auto" in args or nonstop
     chosen = ORDER
