@@ -36,6 +36,7 @@ SOURCES = [
     ("labter_run",           "토픽",   "/labter/run",                           "(화면에서 안 씀, labter 실행 신호 확인용)"),
     ("state",                "서비스", "system/get_robot_state",                "로봇 상태, 지연, 손실률"),
     ("get_mode",             "서비스", "system/get_robot_mode",                 "수동/자동 모드"),
+    ("speed_mode",           "서비스", "system/get_robot_speed_mode",           "속도 제한 상태"),
     ("posj",                 "서비스", "aux_control/get_current_posj",          "관절각, 각속도"),
     ("posx",                 "서비스", "aux_control/get_current_posx",          "TCP 위치, 선속도"),
     ("force",                "서비스", "aux_control/get_tool_force",            "TCP 외력"),

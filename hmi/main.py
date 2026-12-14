@@ -133,6 +133,7 @@ class MainWindow(QMainWindow):
         self._logs = []
         self._alarm_unseen = 0
         self._collision = False
+        self._speed_mode = None                  # 마지막으로 본 로봇 속도 모드
         self._soft_estop = False         # 비상정지 버튼을 눌렀고 아직 해제하지 않음 (STO 뒤에도 로봇 상태는 STANDBY 로 남기 때문)
         self._recent_store, self._recent_busy, self._recent_jobs, self._job_was_running = None, False, [], False
         self._alarm_count = 0
@@ -573,9 +574,10 @@ class MainWindow(QMainWindow):
         head("안전")
         self.led_estop, self.t_estop = led_row("비상정지")
         self.led_coll, self.t_coll = led_row("충돌 감지")
-        self.t_limit = val_row("속도 제한", rule=False)
-        self.t_limit.setStyleSheet("font-size:13px;")
-        self.t_limit.setText(f"조그 {JOG_SPEED_MAX}% · 이동 {MOVE_SPEED_MAX}% 이하")
+        self.led_limit, self.t_limit = led_row("속도 제한")        # 로봇이 알려 주는 속도 모드 (일반 / 감속)
+        t_cap = val_row("HMI 속도 상한", rule=False)
+        t_cap.setStyleSheet("font-size:13px;")
+        t_cap.setText(f"조그 {JOG_SPEED_MAX}% · 이동 {MOVE_SPEED_MAX}%")
         self.status_panel = f
         col = QVBoxLayout(); col.addWidget(f); col.addStretch()
         lay.addLayout(col)
@@ -917,7 +919,7 @@ class MainWindow(QMainWindow):
         if stale:
             self._jog_release()
             for led, txt in ((self.led_ros, self.t_ros), (self.led_ctrl, self.t_ctrl), (self.led_grip, self.t_grip),
-                             (self.led_estop, self.t_estop), (self.led_coll, self.t_coll)):
+                             (self.led_estop, self.t_estop), (self.led_coll, self.t_coll), (self.led_limit, self.t_limit)):
                 led.set_color(OFF); txt.setText("--"); txt.setStyleSheet("")
         if prev is not None:
             level = "ERROR" if key in ALARM_STATES else ("WARN" if key == "PAUSED" else "INFO")
@@ -958,6 +960,20 @@ class MainWindow(QMainWindow):
         led.set_color(GREEN if good else RED)
         txt.setText(good_text if good else bad_text)
         txt.setStyleSheet(f"color: {GREEN if good else RED}; font-weight: 700;")
+
+    def _update_speed_mode(self, mode):
+        """속도 제한 칸. mode = "NORMAL" / "REDUCED" / None(아직 모름). 바뀌는 순간만 로그에 남긴다."""
+        if mode is None:
+            self.led_limit.set_color(OFF); self.t_limit.setText("--"); self.t_limit.setStyleSheet("")
+            return
+        reduced = mode == "REDUCED"
+        self._set_led(self.led_limit, self.t_limit, not reduced, "일반 속도", "감속 중")
+        if mode != self._speed_mode:
+            if reduced:
+                self.add_log("WARN", "속도 제한: 로봇이 감속 모드입니다")
+            elif self._speed_mode == "REDUCED":
+                self.add_log("INFO", "속도 제한 해제: 일반 속도")
+            self._speed_mode = mode
 
     def _on_data(self, d):
         now = time.monotonic()
@@ -1036,6 +1052,7 @@ class MainWindow(QMainWindow):
         # 안전
         self._set_led(self.led_estop, self.t_estop, key != "EMERGENCY_STOP", "정상", "발동")
         self._set_led(self.led_coll, self.t_coll, not coll, "정상", "감지")
+        self._update_speed_mode(d.get("speed_mode"))
 
         # 그래프: 값이 있을 때만 그린다
         if d["force"] is not None:

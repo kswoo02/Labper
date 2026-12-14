@@ -24,7 +24,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 
 from dsr_msgs2.msg import RobotDisconnection, RobotError
-from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, GetJointTorque, GetRobotMode, GetRobotState, GetToolForce, Jog,
+from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, GetJointTorque, GetRobotMode, GetRobotSpeedMode, GetRobotState, GetToolForce, Jog,
                            JogMulti, MoveJoint, MoveLine, MovePause, MoveResume, MoveStop,
                            SetRobotControl, SetRobotMode)
 
@@ -35,6 +35,7 @@ ROBOT_ID = "dsr01"
 PERIOD_MS = 200
 POS_QUERY_S = 0.25                 # 움직이는 동안 관절·TCP 위치 조회 간격 (응답이 5~15ms 라 부담이 적다). 멈춰 있을 때는 SLOW_QUERY_S
 SLOW_QUERY_S = 1.0                 # 위치·힘·모드 조회 간격 (로봇에 묻는 서비스는 느리게)
+SPEED_MODE_S = 3.0                  # 속도 모드(일반/감속) 조회 간격
 CTRL_TIMEOUT_S = 3.0                # 컨트롤러 응답이 이만큼 없으면 '끊김'
 CLIENT_RESET_S = 4.0               # 끊김이 이만큼 이어지면 서비스 클라이언트를 새로 만든다
 SPIN_MS = 10                       # 수신 처리 주기
@@ -80,6 +81,7 @@ class RosWorker(QObject):
         self._state_ok = False
         self._state_stamp = 0.0
         self._mode = "MANUAL"
+        self._speed_mode = None           # "NORMAL" / "REDUCED". 응답을 받기 전에는 None
         self._paused = False
         self._tcp = None                  # 실제 TCP [x,y,z,rx,ry,rz]. 응답을 받기 전에는 None
         self._force = None
@@ -103,6 +105,7 @@ class RosWorker(QObject):
     _CLIENT_SPECS = (
             ("state", GetRobotState, "system/get_robot_state"),
             ("get_mode", GetRobotMode, "system/get_robot_mode"),
+            ("speed_mode", GetRobotSpeedMode, "system/get_robot_speed_mode"),
             ("posx", GetCurrentPosx, "aux_control/get_current_posx"),
             ("posj", GetCurrentPosj, "aux_control/get_current_posj"),
             ("force", GetToolForce, "aux_control/get_tool_force"),
@@ -495,6 +498,10 @@ class RosWorker(QObject):
         def on_mode(res):
             self._mode = "AUTO" if res.robot_mode == 1 else "MANUAL"
 
+        def on_speed_mode(res):
+            if res.success:
+                self._speed_mode = {0: "NORMAL", 1: "REDUCED"}.get(res.speed_mode)
+
         def on_posx(res):
             if res.success and res.task_pos_info:
                 tcp = list(res.task_pos_info[0].data[:6])
@@ -534,6 +541,9 @@ class RosWorker(QObject):
             if now - self._slow_stamp.get("mode", 0.0) >= SLOW_QUERY_S:
                 self._slow_stamp["mode"] = now
                 self._query("get_mode", GetRobotMode.Request(), on_mode)
+            if now - self._slow_stamp.get("speed_mode", 0.0) >= SPEED_MODE_S:
+                self._slow_stamp["speed_mode"] = now
+                self._query("speed_mode", GetRobotSpeedMode.Request(), on_speed_mode)
             pos_s = POS_QUERY_S if self._state == "MOVING" else SLOW_QUERY_S   # 움직일 때만 빠르게
             if now - self._slow_stamp.get("posx", 0.0) >= pos_s:
                 self._slow_stamp["posx"] = now
@@ -584,6 +594,7 @@ class RosWorker(QObject):
             self._state_ok = ctrl_ok
             return                                          # 수신 끊김은 화면이 타임아웃으로 판단한다
         if not ctrl_ok:
+            self._speed_mode = None                         # 끊긴 동안 옛 값을 보여 주지 않는다
             self._state_ok = False
             self._state = "NOT_READY"
             # 시작 직후에는 서비스를 찾는 데 잠깐 걸리므로, 3초 넘게 응답이 없을 때만 알린다
@@ -599,7 +610,7 @@ class RosWorker(QObject):
         self._seq += 1
         loss = (100.0 * (1 - sum(self._results) / len(self._results))) if self._results else None
         self.data_received.emit({
-            "state": self._state, "paused": self._paused, "mode": self._mode,
+            "state": self._state, "paused": self._paused, "mode": self._mode, "speed_mode": self._speed_mode,
             "joints": list(self._q), "tcp": list(self._tcp),
             "tcp_speed": self._lin, "ang_speed": self._ang,
             "force": list(self._force) if self._force is not None else None,
