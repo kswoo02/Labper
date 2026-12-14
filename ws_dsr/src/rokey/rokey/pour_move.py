@@ -302,9 +302,20 @@ def pour_poses():
     return [tcp[0], tcp[1], tcp[2], a, b, c], [tcp[0], tcp[1], tcp[2], a, b, c + TILT_DEG]
 
 
-def run(node, auto, log, bottles="AB", tilt_probe=None):
+def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
+        check=None):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
-    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로"""
+    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
+    weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
+                바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
+    lift_zero: True 면 빈손 힘을 병을 든 자세(자리 위 LIFT mm)에서 잼 (2026-12-14, pour_target). 12-14 오후부터는 그 자리에서
+               똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
+               놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
+    from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process2, 열기 다음).
+    to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process2 닫기 앞).
+    check: dict 를 주면 병이 있는지만 봄 (full_process2 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
+           (들지 않음) 올라옴. check[병] = 잡혔으면 True. 붓기와 같은 길 (lift_zero) 아래 옛 설명: 잡기 전에 빈손으로 그 자세에 갔다가
+               자리 뒤 위쪽으로 돌아온 뒤 원래대로 잡음. 빈손·든 뒤 모두 1.5 초 기다리고 2 초(10 번) 평균. 같은 자세라 보정식 안 씀"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -395,18 +406,24 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
     # 붓기: POUR_POS = 세운 채 도착하는 자세, POUR_TILT = 같은 TCP 에서 TILT_DEG 기울인 자세
     # 툴 Z축 기준 회전 = ZYZ 의 마지막 각(C)에 더한 자세, 수평 회전 = 첫 각(A)에 더한 자세
     POUR_POS, POUR_TILT = pour_poses()
+    if check is not None:
+        lift_zero = True                                    # 병 확인은 붓기 때와 같은 길 (위에서 똑바로)
 
     # 움직이기 전에 모든 목표 지점과 직선 경로의 중간 지점까지 검사
     # (관절 한계, 손목 특이점, 팔 모양 바뀜). 되돌아오는 경로는 같은 길이라 한 방향만 검사
     print("경로 검사 중...", flush=True)
     t_check = time.monotonic()
-    turn_j = {}
+    turn_j, up_j = {}, {}
     for name, P_X, P_J in (("A", A_X, A_J), ("B", B_X, B_J)):
         turn = at(P_X, -TURN_X, 0, TURN_Z)
         front, up = at(P_X, -BACK), at(P_X, 0, 0, LIFT)
         turn_j[name] = solve(turn, P_J, f"{name} 자리 뒤 위쪽")   # 관절 이동 목표
-        q = path(turn, front, turn_j[name], f"{name} 뒤 위쪽 -> 앞")
-        q = path(front, P_X, q, f"{name} 앞 -> 자리")
+        if lift_zero:                                           # 위에서 똑바로 내려가 잡는 길 (12-14)
+            q = up_j[name] = path(turn, up, turn_j[name], f"{name} 뒤 위쪽 -> 위 {LIFT:g} mm")   # 병 위 자세 관절값 (관절 이동 목표)
+            q = path(up, P_X, q, f"{name} 위 {LIFT:g} mm -> 자리 (내려가기)")
+        else:
+            q = path(turn, front, turn_j[name], f"{name} 뒤 위쪽 -> 앞")
+            q = path(front, P_X, q, f"{name} 앞 -> 자리")
         q = path(P_X, up, q, f"{name} 자리 -> 위 {LIFT:g} mm")
         q = path(up, POUR_ABOVE, q, f"{name} 위 -> 붓기 위치 위")
         q = path(POUR_ABOVE, POUR_POS, q, "붓기 위치 위 -> 붓기 위치")
@@ -515,22 +532,32 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
 
     def tool_force():
         """멈춘 상태에서 WEIGH_N 번 읽은 베이스 기준 힘 [Fx, Fy, Fz] 평균 (N). 못 읽으면 None"""
-        time.sleep(WEIGH_SETTLE)
-        fs = []
-        for _ in range(WEIGH_N):
+        time.sleep(1.5 if lift_zero else WEIGH_SETTLE)
+        fs, ts = [], []
+        for _ in range(10 if lift_zero else WEIGH_N):
             try:
                 f = dr.get_tool_force(dr.DR_BASE)
                 if isinstance(f, (list, tuple)) and len(f) >= 3:
                     fs.append([float(v) for v in f[:3]])
+                if lift_zero:                                  # 관절 토크도 같이 (J5 로 무게 재기 비교용, 12-14)
+                    t = dr.get_joint_torque()
+                    if isinstance(t, (list, tuple)) and len(t) >= 6:
+                        ts.append([float(v) for v in t[:6]])
             except Exception:
                 pass
             time.sleep(WEIGH_DT)
+        tq_last[0] = [sum(v) / len(ts) for v in zip(*ts)] if ts else None
+        tq_last[1] = (sum((t[4] - tq_last[0][4]) ** 2 for t in ts) / (len(ts) - 1)) ** 0.5 if len(ts) > 1 else None
         return [sum(v) / len(fs) for v in zip(*fs)] if fs else None
+
+    tq_last = [None, None]     # tool_force 가 같이 읽은 관절 토크 평균 (lift_zero 때만), J5 sd
 
     def weigh_zero(name):
         """잡기 직전 (병을 감싼 채 아직 안 잡음): 빈손 힘을 기억"""
         if real:
             log._zero[name] = tool_force()
+            log._zero_tq = getattr(log, "_zero_tq", {})
+            log._zero_tq[name] = tq_last[0]
 
     def weigh(name):
         """든 직후 멈춘 상태에서 힘을 읽어, 빈손 때와의 차이로 무게를 어림. 실패해도 동작은 계속"""
@@ -543,7 +570,23 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
         g = math.dist(now, zero) / 9.80665 * 1000.0          # X·Y·Z 차이를 합친 크기 (예전부터 쓰던 값)
         gz = abs(now[2] - zero[2]) / 9.80665 * 1000.0        # 위아래(Z) 차이만: 병 무게는 아래로만 걸림
         log.robot_g[name], log.robot_gz[name] = round(g, 1), round(gz, 1)
-        print(f"   로봇이 잰 {name} 병 무게: 약 {g:.0f} g (XYZ), {gz:.0f} g (Z만) (힘 센서라 ±100~200 g 틀릴 수 있음)", flush=True)
+        # 보정식 (backend/app/weight.py 와 같음, 12-12~13 저울 74 건으로 맞춤): 무게(g) = (Z - 174) / 1.126. 맞춘 날은 ±15 g,
+        # 12-14 은 +26~+105 g 틀림 (값이 날·시간에 따라 흘러감). db 에는 예전처럼 보정 전 값을 남김 (weight.py 가 그 값을 씀)
+        # 보정식은 자리마다 다름 (12-14). A: (Z-174)/1.126 (12-14 14:40 같은 자세 빈손에도 Z 737 g -> 500 g).
+        # B: 같은 자세 빈손이면 Z 그대로 (12-14 15:46 B 500 g 병 Z 495 g, A 식이면 285 g 로 틀림). B 는 한 번만 본 값
+        fixed = gz if (name == "B" and lift_zero) else (gz - 174.0) / 1.126
+        log.robot_fixed = getattr(log, "robot_fixed", {})
+        log.robot_fixed[name] = round(fixed, 1)
+        log.pouring = name                                     # 지금 든 병 (pour_target 이 A·B 를 이어 부을 때 씀)
+        print(f"   로봇이 잰 {name} 병 무게: 약 {fixed:.0f} g", flush=True)
+        z_tq = getattr(log, "_zero_tq", {}).get(name)
+        if lift_zero and z_tq and tq_last[0]:
+            d = [1000 * (a - b) for a, b in zip(tq_last[0], z_tq)]
+            log.robot_dtq = getattr(log, "robot_dtq", {})
+            log.robot_dtq[name] = d
+            log.robot_j5sd = getattr(log, "robot_j5sd", {})
+            log.robot_j5sd[name] = None if tq_last[1] is None else 1000 * tq_last[1]
+            # 관절 토크 변화·J5 흔들림은 화면에 안 띄움 (12-14 사용자: 무게만 관심). log.robot_dtq / robot_j5sd 로 csv 에 남음
 
     def tilt():
         # 붓기 위치에서 그 자리(잡은 점 고정)에서 천천히 TILT_DEG 까지 기울이기 -> 유지 -> 세우기
@@ -557,12 +600,39 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
 
     def pick_and_pour(name, P_X):
         """자리 P 에서 잡기 -> 붓는 곳에서 기울였다 되돌리기 -> 같은 자리에 다시 놓기"""
+        if lift_zero:
+            # 12-14 저녁 사용자: 쓸데없는 궤적 빼기. 병 위(들 자세)로 바로 관절 이동 -> 빈손 재기 -> 똑바로 내려가 잡기 ... 놓기 -> 다 벌리고 똑바로 위로
+            # (예전: 뒤 위쪽에서 방향 맞추기 -> 병 위 / 놓은 뒤 -X 50 mm -> 뒤 위쪽. 백업 backup_20261214_1740)
+            kinds = ["접근", "접근", "잡기", "옮기기", "옮기기", "옮기기", "붓기", "옮기기", "옮기기", "내려놓기", "놓기", "물러나기"]
+            steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
+                (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기",
+                 lambda: (joint(up_j[name]), weigh_zero(name))),
+                (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
+                (f"{name} 잡기", grip),
+                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), CARRY), weigh(name))),
+                ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
+                (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
+                (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
+                ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, SLOW)),
+                (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(at(P_X, 0, 0, LIFT), CARRY)),
+                (f"{name} 자리로 내려놓기", lambda: line(at(P_X), SLOW)),
+                (f"{name} 그리퍼 놓기", release),
+                (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), line(at(P_X, 0, 0, LIFT), SLOW))),
+            ])]
+            if weigh_only:                                  # 들기(무게 재기) 바로 다음 5 단계(붓기 쪽)를 뺌 -> 든 자리에서 바로 내려놓기
+                k = next(i for i, st in enumerate(steps_p) if "무게 재기" in st[2] and "들기" in st[2])
+                steps_p = steps_p[:k + 1] + steps_p[k + 6:]
+                assert "내려놓기" in steps_p[k + 1][2], "weigh_only: 단계 순서가 예상과 다름"
+            return steps_p
         kinds = ["접근", "접근", "접근", "잡기", "옮기기", "옮기기", "옮기기", "붓기",
                  "옮기기", "옮기기", "내려놓기", "놓기", "물러나기", "물러나기"]
-        return [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
-            (f"{name} 자리 뒤 위쪽에서 그리퍼 방향 맞추기", lambda: joint(turn_j[name])),
+        approach = [                                        # 예전 길 (lift_zero 아님: pour_unit 등)
             (f"{name} 자리 앞으로 다가가기 (-X {BACK:g} mm)", lambda: line(at(P_X, -BACK), FAST)),
             (f"{name} 자리로 들어가기 (+X), 빈손 힘 재기", lambda: (line(at(P_X), SLOW), weigh_zero(name))),
+        ]
+        steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
+            (f"{name} 자리 뒤 위쪽에서 그리퍼 방향 맞추기", lambda: joint(turn_j[name])),
+            *approach,
             (f"{name} 잡기", grip),
             (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), CARRY), weigh(name))),
             ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
@@ -575,12 +645,32 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
             (f"빈손으로 {BACK:g} mm 빠지기 (-X)", lambda: line(at(P_X, -BACK), SLOW)),
             (f"{name} 자리 뒤 위쪽으로 물러나기", lambda: line(at(P_X, -TURN_X, 0, TURN_Z), FAST)),
         ])]
+        return steps_p
 
+    def try_grip(name):
+        """잡아 보고 바로 다 벌림. 잡힌 폭이 10 mm 넘으면 병이 있음 (빈손이면 손가락끼리 맞닿음)"""
+        if real:
+            got = rg.move(0.0, GRIP_FORCE)
+            w = rg.width()
+            check[name] = bool(got and w > 10.0)
+            print(f"   {name}: {'있음' if check[name] else '없음'} (잡힌 폭 {w:.1f} mm)", flush=True)
+            open_first()
+        else:
+            check[name] = True
+            print("   (가상 로봇: 그리퍼 건너뜀, 있다고 봄)", flush=True)
+
+    def check_steps(name, P_X):
+        return [(name, "확인", f"{name} 자리 위 {LIFT:g} mm 로 관절 이동", lambda: joint(up_j[name])),
+                (name, "확인", f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
+                (name, "확인", f"{name} 병이 있는지 잡아 보고 바로 놓기 (들지 않음)", lambda: try_grip(name)),
+                (name, "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: line(at(P_X, 0, 0, LIFT), SLOW))]
+
+    per_bottle = check_steps if check is not None else pick_and_pour
     steps = (
-        [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
-         ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
-        + sum([pick_and_pour(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
-        + [("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))]
+        ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J))])
+        + [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
+        + sum([per_bottle(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
+        + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))] if to_home else [])
     )
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "
           f"A Y {A_X[1]:.1f}, B Y {B_X[1]:.1f} | "

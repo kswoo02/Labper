@@ -93,7 +93,7 @@ def same_pose(j):
     return [j[0], j[1], j[2], j[3] - turn, -j[4], j6]
 
 
-def run(node, auto, log, speed=1.0):
+def run(node, auto, log, speed=1.0, from_here=False):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -619,7 +619,10 @@ def run(node, auto, log, speed=1.0):
         time.sleep(0.3)
 
     # lid_open 의 go=close 와 같은 순서 (이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀)
-    steps = [("", "준비", "위로 빠진 뒤 시작좌표로 이동", to_start)]
+    # from_here (full_process2, 붓기 다음 12-14 저녁 사용자): 시작좌표에 안 들름. 그리퍼가 누운 채(병 위)라 먼저 똑바로 SAFE_Z 까지
+    # 올라간 뒤 뚜껑 쪽으로 관절 이동 (to_start 가 누운 그리퍼에서 하는 것과 같은 올라가기, 시작좌표만 뺌)
+    steps = [("", "준비", f"똑바로 위로 올라가기 (Z {SAFE_Z:g})", lambda: rise_to(SAFE_Z)) if from_here and not holding
+             else ("", "준비", "위로 빠진 뒤 시작좌표로 이동", to_start)]
     if holding:
         held[0] = rg.width()
         print(f"이미 뚜껑을 잡고 있음 (폭 {held[0]:.1f} mm): 잡는 동작은 건너뜀", flush=True)

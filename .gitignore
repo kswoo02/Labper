@@ -33,3 +33,8 @@ backend/data/
 
 # HMI 알람·로그 파일
 hmi/logs/
+
+# 비밀 값·실행 로그는 올리지 않는다
+ws_dsr/src/rokey/env.txt
+ws_dsr/src/rokey/logs/
+.env

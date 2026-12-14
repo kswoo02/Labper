@@ -34,7 +34,34 @@ COLUMNS = """
     a_poured_g  REAL,               -- A 병 전 - 후
     b_poured_g  REAL,               -- B 병 전 - 후
     recv_gain_g REAL,               -- 받는 병 후 - 전 (전 무게가 없으면 비어 있음)
-    note        TEXT
+    note        TEXT,
+    est_src     TEXT,               -- pour_target: 빠진 양 판단 기준 (j5 / fz) (2026-12-14 추가)
+    j5_g        REAL,               -- J5 1 mNm 당 g
+    j5_off      REAL,               -- J5 추정에 더한 g
+    est_g       REAL,               -- 세울 때 로봇이 판단한 빠진 양 g (저울 값으로 맞춘 것 포함)
+    est_j5_g    REAL,               -- 마지막 단계 J5 만으로 추정한 양 g (j5_g x J5 변화 + j5_off)
+    j5_mnm      REAL,               -- 마지막 단계 J5 변화 mNm (0° 기준 대비)
+    lift_j5_mnm REAL                -- 병 들 때 J5 변화 mNm (든 뒤 - 빈손)
+"""
+
+EXTRA = {"est_src": "TEXT", "j5_g": "REAL", "j5_off": "REAL", "est_g": "REAL", "est_j5_g": "REAL", "j5_mnm": "REAL",
+         "lift_j5_mnm": "REAL"}
+
+# pour_target swing 단계마다 1줄 (2026-12-14 추가): 손목 J5 로 잰 양과 저울 값 비교용
+STEP_COLUMNS = """
+    run_id      TEXT,               -- pour_runs.run_id 와 같음 (target_...)
+    step        INTEGER,            -- 몇 번째 붓기
+    at          TEXT,
+    end_deg     REAL,               -- 이번 단계 끝 각도
+    stop_deg    REAL,               -- 실제 멈춘 각도
+    est_g       REAL,               -- 판단한 빠진 양 g (저울 맞춤 포함)
+    est_src     TEXT,               -- j5 / fz
+    est_j5_g    REAL,               -- J5 로 추정한 양 g
+    est_fz_g    REAL,               -- Fz 로 추정한 양 g
+    j4_mnm      REAL, j5_mnm REAL, j6_mnm REAL,   -- 0° 기준 대비 관절 토크 변화
+    scale_g     REAL,               -- 입력한 받는 병 저울 값 (병 포함), 없으면 비어 있음
+    scale_poured_g REAL,            -- 저울 - 빈 병 80 g
+    PRIMARY KEY (run_id, step)
 """
 
 
@@ -74,7 +101,7 @@ def _diff(a, b):
 
 
 def save(run_id, started_at, auto, result, error, total_s, motion_s, before, after, note, tilt_deg=None, pour_speed=None, hold_s=None,
-         a_robot_g=None, b_robot_g=None, carry_speed=None, a_robot_gz=None, b_robot_gz=None):
+         a_robot_g=None, b_robot_g=None, carry_speed=None, a_robot_gz=None, b_robot_gz=None, extra=None):
     """한 줄 저장. 저장한 파일 경로를 돌려주고, 실패하면 (None, 오류 내용)"""
     before, after = before or {}, after or {}
     g = lambda d, k: d.get(k)
@@ -94,6 +121,9 @@ def save(run_id, started_at, auto, result, error, total_s, motion_s, before, aft
         "recv_gain_g": _diff(g(after, "recv"), g(before, "recv")),
         "note": note,
     }
+    for k, v in (extra or {}).items():          # pour_target 의 J5 값 등 (EXTRA 에 있는 칸만)
+        if k in EXTRA:
+            row[k] = None if v == "" else v
     path = db_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -103,9 +133,29 @@ def save(run_id, started_at, auto, result, error, total_s, motion_s, before, aft
             for col in ("tilt_deg", "pour_speed", "hold_s", "a_robot_g", "b_robot_g", "carry_speed", "a_robot_gz", "b_robot_gz"):      # 예전에 만든 파일에 칸 추가
                 if col not in have:
                     db.execute(f"ALTER TABLE pour_runs ADD COLUMN {col} REAL")
+            for col, typ in EXTRA.items():
+                if col not in have:
+                    db.execute(f"ALTER TABLE pour_runs ADD COLUMN {col} {typ}")
             names = ", ".join(row)
             db.execute(f"INSERT OR REPLACE INTO pour_runs ({names}) VALUES ({', '.join('?' * len(row))})",
                        list(row.values()))
         return path, row
+    except (sqlite3.Error, OSError) as e:
+        return None, str(e)
+
+
+def save_step(run_id, step):
+    """pour_target 단계 1줄 저장 (step: STEP_COLUMNS 이름의 dict). 실패해도 로봇은 계속 -> (경로 또는 None, 오류)"""
+    row = {"run_id": run_id, "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    row.update({k: (None if v == "" else v) for k, v in step.items()})
+    path = db_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with sqlite3.connect(path, timeout=5) as db:
+            db.execute(f"CREATE TABLE IF NOT EXISTS pour_target_steps ({STEP_COLUMNS})")
+            names = ", ".join(row)
+            db.execute(f"INSERT OR REPLACE INTO pour_target_steps ({names}) VALUES ({', '.join('?' * len(row))})",
+                       list(row.values()))
+        return path, None
     except (sqlite3.Error, OSError) as e:
         return None, str(e)

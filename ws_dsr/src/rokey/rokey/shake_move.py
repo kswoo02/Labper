@@ -80,7 +80,9 @@ def bottle_gap(p, xy):
     return rho if dz <= 0 else math.hypot(max(rho, 0.0), dz)
 
 
-def run(node, auto, log):
+def run(node, auto, log, from_here=False, check=None):
+    """check: dict 를 주면 통이 있는지만 봄 (full_process2 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
+    check["통"] = 잡혔으면 True"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -213,6 +215,15 @@ def run(node, auto, log):
         check_clear(line_poses(up, high) + line_poses(high, mix), 2 * BOTTLE_R, True, "통 들고 섞는 곳으로"),
         check_clear(joint_poses(high_j, start_up_j), OPEN_WIDTH, False, "통 위 높은 곳 -> 시작좌표 위"),
     ]
+    if from_here:
+        # full_process2 닫기 다음 (12-14 저녁 사용자): 시작좌표에 안 들름. 지금(통 위, 뚜껑 닫은 자세)에서 똑바로 HIGH_Z 까지
+        # 올라간 뒤 그 높이에서 통 위 높은 곳 자세로 관절 이동 (손목은 높은 곳에서만 돌림)
+        here_j = [float(v) for v in dr.get_current_posj()]
+        here_x = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
+        here_up = here_x[:2] + [max(here_x[2], HIGH_Z)] + here_x[3:]
+        here_up_j = path(here_x, here_up, here_j, "지금 자리 -> 위로", int(dr.get_solution_space(posj(here_j))))
+        gaps += [check_clear(line_poses(here_x, here_up), OPEN_WIDTH, True, "지금 자리 -> 위로 (빈 통 빼고, 똑바로 위)"),
+                 check_clear(joint_poses(here_up_j, high_j), OPEN_WIDTH, False, "지금 자리 위 -> 통 위 높은 곳")]
     log.check_s = time.monotonic() - t_check
     print(f"경로 검사 통과 | 병과 최소 간격 {min(gaps):.0f} mm (기준 {CLEAR:g}) | 섞는 곳 J {[round(v, 1) for v in mix_j]}",
           flush=True)
@@ -337,10 +348,38 @@ def run(node, auto, log):
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] J6 반시계방향 {TWIST_DEG:g}°", lambda: twist(twist2_j)),
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] 세운 자세로", lambda: twist(mix_j)),
         ]
-    steps = [
-        ("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
-        ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-        ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FAST)),
+    def try_grip():
+        """잡아 보고 바로 다 벌림. 잡힌 폭이 10 mm 넘으면 통이 있음 (빈손이면 손가락끼리 맞닿음)"""
+        if real:
+            got = rg.move(0.0, GRIP_FORCE)
+            w = rg.width()
+            check["통"] = bool(got and w > 10.0)
+            print(f"   통: {'있음' if check['통'] else '없음'} (잡힌 폭 {w:.1f} mm)", flush=True)
+            open_first()
+        else:
+            check["통"] = True
+            print("   (가상 로봇: 그리퍼 건너뜀, 있다고 봄)", flush=True)
+
+    if from_here:
+        start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
+                 ("통", "접근", f"지금 자리에서 똑바로 Z {here_up[2]:.0f} 까지 올라가기", lambda: line(here_up, FAST))]
+    else:
+        start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
+                 ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
+                 ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FAST))]
+    if check is not None:
+        steps = start + [
+            ("통", "확인", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
+            ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
+            ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
+            ("통", "확인", "통이 있는지 잡아 보고 바로 놓기 (들지 않음)", try_grip),
+            ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: line(up, SLOW)),
+            ("통", "확인", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FAST)),
+            ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j)),
+            ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FAST)),
+        ]
+    else:
+        steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
         ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
