@@ -14,6 +14,7 @@
     progress    -> None (이동 진행률 없음)
     link.gripper -> gripper_joint_states 토픽이 1초 안에 들어오는지 (그리퍼 노드 동작 여부이며, 실제 그리퍼 하드웨어까지 확인하지는 않는다)
 """
+import json
 import math
 import os
 import time
@@ -29,6 +30,7 @@ from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, Ge
                            SetRobotControl, SetRobotMode)
 
 from run_tracker import RunTracker
+from task_control import CMD_TOPIC, RUNNER_TOPIC
 from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, MOVE_REQUIRES_AUTO
 
 ROBOT_ID = "dsr01"
@@ -51,6 +53,7 @@ STATE_NAMES = {0: "INITIALIZING", 1: "STANDBY", 2: "MOVING", 3: "SAFE_OFF", 4: "
 class RosWorker(QObject):
     connection_changed = pyqtSignal(bool)
     data_received = pyqtSignal(dict)
+    task_status = pyqtSignal(dict)        # 로봇 노트북 web_runner 의 상태
     log = pyqtSignal(str, str, str)       # (레벨 INFO/WARN/ERROR, 종류 event/command, 내용)
 
     def __init__(self):
@@ -149,6 +152,8 @@ class RosWorker(QObject):
         self._node.create_subscription(RobotError, "error", self._on_error, 100)
         self._node.create_subscription(RobotDisconnection, "robot_disconnection", self._on_disconnection, 10)
         self._node.create_subscription(String, "/labter/run", self._on_run, 10)
+        self._cmd_pub = self._node.create_publisher(String, CMD_TOPIC, 10)
+        self._node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         self._make_clients()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
@@ -210,6 +215,21 @@ class RosWorker(QObject):
     def _on_run(self, msg):
         self._note("labter_run")
         self._runs.on_message(msg.data)
+
+    def _on_runner(self, msg):
+        try:
+            status = json.loads(msg.data)
+        except ValueError:
+            return
+        if isinstance(status, dict):
+            self.task_status.emit(status)
+
+    @pyqtSlot(dict)
+    def send_task(self, cmd):
+        """작업 시작·중단·이어서를 web_runner 에 보낸다. 동작 자체는 로봇 노트북의 프로그램이 한다."""
+        if self._node is None:
+            return
+        self._cmd_pub.publish(String(data=json.dumps(cmd, ensure_ascii=False)))
 
     def _on_error(self, msg):
         self._note("error")

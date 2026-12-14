@@ -1,0 +1,91 @@
+"""작업 제어(시작·중단·이어서)와 HMI 로그 파일. ROS·Qt 없이 돈다."""
+import os
+from datetime import datetime
+
+from log_store import LogFile
+from task_control import TaskState
+
+IDLE = {"state": "idle", "id": "", "result": "", "message": "", "phase": "", "waiting": False, "wait_what": ""}
+RUN = dict(IDLE, state="running", id="a")
+WAIT = dict(RUN, waiting=True, wait_what="관절 이동")
+
+
+def state(status, now=100.0):
+    t = TaskState()
+    t.on_status(status, now)
+    return t
+
+
+def test_nothing_enabled_without_runner():
+    t = TaskState()
+    assert t.buttons(100.0, True, "STANDBY", ["pour"]) == {"start": False, "stop": False, "resume": False}
+    assert "실행 노드" in t.line(100.0)
+    assert not any(state(RUN).buttons(200.0, True, "STANDBY", ["pour"]).values())   # 상태가 끊기면 다시 끔
+
+
+def test_start_needs_unlock_standby_idle_and_parts():
+    t = state(IDLE)
+    assert t.buttons(100.0, True, "STANDBY", ["pour"])["start"]
+    assert not t.buttons(100.0, False, "STANDBY", ["pour"])["start"]
+    assert not t.buttons(100.0, True, "SAFE_STOP", ["pour"])["start"]
+    assert not t.buttons(100.0, True, "STANDBY", [])["start"]
+    assert not state(RUN).buttons(100.0, True, "STANDBY", ["pour"])["start"]
+
+
+def test_stop_does_not_need_unlock():
+    assert state(RUN).buttons(100.0, False, "MOVING", ["pour"])["stop"]
+
+
+def test_resume_only_while_waiting_and_unlocked():
+    assert not state(RUN).buttons(100.0, True, "SAFE_STOP", [])["resume"]
+    assert state(WAIT).buttons(100.0, True, "SAFE_STOP", [])["resume"]
+    assert not state(WAIT).buttons(100.0, False, "SAFE_STOP", [])["resume"]
+    assert "관절 이동" in state(WAIT).line(100.0)
+
+
+def test_events_on_change_only():
+    t = state(IDLE)
+    assert t.on_status(RUN, 101.0) == []
+    ev = t.on_status(WAIT, 102.0)
+    assert ev[0][0] == "ERROR" and "관절 이동" in ev[0][1]
+    assert t.on_status(WAIT, 103.0) == []
+    t.on_status(RUN, 104.0)
+    done = t.on_status(dict(IDLE, id="a", result="완료"), 105.0)
+    assert done == [("INFO", "작업 완료")]
+    refused = t.on_status(dict(IDLE, id="b", result="거부", message="다른 작업이 도는 중"), 106.0)
+    assert refused[0][0] == "WARN" and "다른 작업" in refused[0][1]
+
+
+def test_first_status_reports_waiting_but_not_old_result():
+    assert TaskState().on_status(dict(IDLE, id="x", result="오류"), 1.0) == []
+    assert TaskState().on_status(WAIT, 1.0)[0][0] == "ERROR"
+
+
+class Store:
+    enabled, cfg = True, {"bucket": "rd2-runs"}
+
+    def __init__(self, fail=False):
+        self.calls, self.fail = [], fail
+
+    def _call(self, *args, timeout=30):
+        if self.fail:
+            raise RuntimeError("접속 실패")
+        self.calls.append(args)
+
+
+def test_log_file_appends_and_uploads_only_when_changed(tmp_path):
+    f = LogFile(str(tmp_path), now=datetime(2026, 12, 14, 9, 0, 0))
+    s = Store()
+    assert f.upload(s) is False and not os.listdir(tmp_path)      # 쓴 것이 없으면 파일도 업로드도 없음
+    f.write("WARN", "command", "서보 켜기", when=datetime(2026, 12, 14, 9, 1, 2))
+    assert open(f.path, encoding="utf-8").read() == "2026-12-14 09:01:02\tWARN\tcommand\t서보 켜기\n"
+    assert f.upload(s) is True
+    assert s.calls == [("cp", "--quiet", f.path, "rd2/rd2-runs/hmi_logs/hmi_20261214_090000.log")]
+    assert f.upload(s) is False and len(s.calls) == 1
+
+
+def test_log_upload_failure_is_retried(tmp_path):
+    f = LogFile(str(tmp_path))
+    f.write("INFO", "event", "a")
+    assert f.upload(Store(fail=True)) is False and f.error
+    assert f.upload(Store()) is True and not f.error

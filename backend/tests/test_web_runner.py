@@ -94,3 +94,67 @@ def test_bad_parts_are_refused_and_phase_is_forwarded(tmp_path):
     r.on_run({"run": "q", "event": "alive", "name": "full_process2", "phase": "lid_3 이동"})
     assert r.status()["phase"] == "lid_3 이동"
     wait_idle(r)
+
+
+FAKE_WAIT = """
+import os, sys, time
+path = os.environ.get("LABTER_RESUME_FILE")
+if not path:
+    print("복구 답을 받을 길 없음", flush=True); sys.exit(1)
+try:
+    print("[RESUME_WAIT] 관절 이동", flush=True)
+    while not os.path.exists(path):
+        time.sleep(0.05)
+    os.remove(path)
+    print("복구됨", flush=True)
+except KeyboardInterrupt:
+    sys.exit(1)
+"""
+
+
+def waiting_runner(tmp_path, resume=True):
+    script = tmp_path / "wait.py"
+    script.write_text(FAKE_WAIT, encoding="utf-8")
+    r = Runner([sys.executable, "-u", str(script)])
+    r.on_command({"type": "start", "id": "w", "parts": ["pour"], "resume": resume})
+    return r
+
+
+def wait_waiting(r, seconds=5.0):
+    end = time.time() + seconds
+    while time.time() < end:
+        r.poll()
+        if r.status()["waiting"]:
+            return r.status()
+        time.sleep(0.05)
+    raise AssertionError("대기 신호 없음")
+
+
+def test_resume_answers_a_waiting_program(tmp_path):
+    r = waiting_runner(tmp_path)
+    assert wait_waiting(r)["wait_what"] == "관절 이동"
+    r.on_command({"type": "resume"})
+    assert not r.status()["waiting"]
+    assert wait_idle(r)["result"] == "완료"
+
+
+def test_stop_while_waiting(tmp_path):
+    r = waiting_runner(tmp_path)
+    wait_waiting(r)
+    r.on_command({"type": "stop"})
+    s = wait_idle(r)
+    assert s["result"] == "중단" and not s["waiting"]
+
+
+def test_start_without_resume_keeps_old_behaviour(tmp_path, monkeypatch):
+    monkeypatch.delenv("LABTER_RESUME_FILE", raising=False)
+    r = waiting_runner(tmp_path, resume=False)
+    assert wait_idle(r)["result"] == "오류"
+
+
+def test_resume_ignored_when_not_waiting(tmp_path, monkeypatch):
+    r = make(tmp_path, ticks=5, monkeypatch=monkeypatch)
+    start(r)
+    r.on_command({"type": "resume"})
+    assert not r.resume_path or not os.path.exists(r.resume_path)
+    assert wait_idle(r)["result"] == "완료"

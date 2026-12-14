@@ -10,6 +10,7 @@
 #       finish() 에서 멈춘 것을 알면 recover() 후 같은 목표를 다시 보냄 (이동 1개만 다시)
 #       step() 은 이동이 아닌 동작(그리퍼, 힘 제어 등) 중에 멈춘 경우 그 단계를 처음부터 다시 함
 # ============================================================
+import os
 import time
 
 import rclpy
@@ -25,6 +26,20 @@ ALARMS = {7060: "충돌 감지"}
 ASK = "   주변을 확인했으면 Enter: 로봇을 복구하고 멈춘 동작을 이어서 함  (그만두려면 Ctrl+C, 잡은 채 멈춤)"
 
 count = [0]   # 이번 실행에서 복구한 횟수
+
+
+def wait_answer(what):
+    """계속하라는 답을 기다림. 터미널에서는 Enter. 화면(web_runner)에서 시작했으면 LABTER_RESUME_FILE 이 생길 때까지"""
+    path = os.environ.get("LABTER_RESUME_FILE")
+    if not path:
+        input(ASK)
+        return
+    if os.path.exists(path):
+        os.remove(path)                  # 기다리기 전에 남아 있던 답은 치지 않음
+    print(f"[RESUME_WAIT] {what}", flush=True)
+    while not os.path.exists(path):
+        time.sleep(0.2)
+    os.remove(path)
 
 
 def _call(node, cli, req, timeout=3.0):
@@ -58,7 +73,7 @@ def recover(node, dr, what):
     print(f"\n!! {what} 중 로봇이 멈춤: {STATES.get(st, st)}  {last_alarm(node)} !!\n"
           f"   충돌이면 사람·물건을 로봇에서 떼어 내세요. 그리퍼는 잡은 채 그대로 둠", flush=True)
     while True:
-        input(ASK)
+        wait_answer(what)
         for _ in range(4):
             st = dr.get_robot_state()
             if st == 1 or st not in FIX:
