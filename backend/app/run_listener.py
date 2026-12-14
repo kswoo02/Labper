@@ -11,7 +11,7 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
  서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
  "mt"(모터 토크)/"gt"(중력 토크)/"temp"(관절 온도) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
  켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
- "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(rokey tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
+ "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(labper tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
 import math

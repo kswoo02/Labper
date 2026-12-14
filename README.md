@@ -9,8 +9,8 @@
 
 | 폴더 | 내용 |
 |---|---|
-| `ws_dsr/src/rokey` | 로봇 동작 (붓기, 닫기, 섞기, 통합 실행) |
-| `labper` | 뚜껑 열기, 실행·작업 기록 |
+| `labper/src/labper` | 로봇 동작 (뚜껑 열기·닫기, 붓기, 섞기, 통합 실행). 12-14 rokey 를 합침 |
+| `labper` | 실행·작업 기록 (work.log, run_logs, logs) |
 | `hmi` | 조작 화면 (PyQt5) |
 | `backend`, `frontend` | 웹 서버와 웹 화면 |
 | `docs` | 측정 기록, 접속 방법 |

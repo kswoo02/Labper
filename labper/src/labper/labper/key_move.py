@@ -1130,7 +1130,7 @@ def main():
         print("터미널에서 직접 실행해야 함")
         return
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C 때도 정지 명령을 보내기 위해
-    node = rclpy.create_node("rokey_key_move", namespace=ROBOT_ID)
+    node = rclpy.create_node("labper_key_move", namespace=ROBOT_ID)
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     app = KeyMove(node, fd)

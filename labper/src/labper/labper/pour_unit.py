@@ -10,11 +10,11 @@
 #
 # [준비] pour_move 와 같음 (터미널 2 는 sodreal 과 같은 디스커버리 설정, key_move 는 Q 로 끄기)
 # [실행]
-#   ros2 run rokey pour_unit            A(0,0) 병, 동작마다 Enter
-#   ros2 run rokey pour_unit B          B(1,0) 병
-#   ros2 run rokey pour_unit A auto     Enter 없이 끝까지
+#   ros2 run labper pour_unit            A(0,0) 병, 동작마다 Enter
+#   ros2 run labper pour_unit B          B(1,0) 병
+#   ros2 run labper pour_unit A auto     Enter 없이 끝까지
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 병은 놓지 않음)
-# [기록] rokey/logs/unit_steps.csv 에 단계마다 1줄 (pour_move 의 runs.csv 와 섞이지 않음)
+# [기록] labper/logs/unit_steps.csv 에 단계마다 1줄 (pour_move 의 runs.csv 와 섞이지 않음)
 # ============================================================
 import datetime
 import sys
@@ -23,8 +23,8 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import pour_db, pour_move, run_signal
-from rokey.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, RunLog, r2, stop_robot
+from labper import pour_db, pour_move, run_signal
+from labper.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, RunLog, r2, stop_robot
 
 
 def main():

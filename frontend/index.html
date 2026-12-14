@@ -49,9 +49,14 @@
     </section>
 
     <aside class="side">
-      <section class="panel controls" aria-label="섞기 설정">
-        <h2>섞는 방식</h2>
-        <div id="modes" class="modes"></div>
+      <section class="panel controls" aria-label="붓는 양 설정">
+        <h2>붓는 양</h2>
+        <div class="goals">
+          <label class="goal"><span>A 병</span><input id="goal-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <label class="goal"><span>B 병</span><input id="goal-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <p id="goal-hint" class="goal-hint"></p>
+        </div>
+        <p class="flow">통 확인 → 뚜껑 열기 → 붓기 → 뚜껑 닫기 → 흔들어 섞기</p>
 
         <div class="actions">
           <button id="start" class="primary" type="button">

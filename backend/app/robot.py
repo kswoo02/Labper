@@ -1,13 +1,13 @@
-"""랩퍼 로봇 연결. DsrDriver 는 실제 M0609: 관절값 구독, 정지, 로봇 노트북의 실행 노드(rokey web_runner)에 시작/중단 전달.
+"""랩퍼 로봇 연결. DsrDriver 는 실제 M0609: 관절값 구독, 정지, 로봇 노트북의 실행 노드(labper web_runner)에 시작/중단 전달.
 
-동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_process2 가 한다).
+동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_process 가 한다).
 DsrDriver 는 ROS2 환경(sod)이 적용된 터미널에서만 import 가 된다.
 """
 import json
 import threading
 import time
 
-CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"    # rokey/web_runner.py 와 같은 이름
+CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"    # labper/web_runner.py 와 같은 이름
 RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
 
@@ -113,8 +113,9 @@ class DsrDriver:
     def _send(self, cmd):
         self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
 
-    def start_process(self, rid, parts):
-        self._send({"type": "start", "id": rid, "parts": parts})
+    def start_process(self, rid, parts, goals):
+        """goals: {"a": g, "b": g} 병마다 부을 자갈 g (full_process a= b=)"""
+        self._send({"type": "start", "id": rid, "parts": parts, **goals})
 
     def stop(self):
         if not self._connected:               # 연결 전에는 보낼 통로가 없다

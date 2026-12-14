@@ -80,10 +80,6 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; pa
 h2 { font-size: 17px; font-weight: 700; color: var(--muted); margin-top: 6px; }
 h2:first-child { margin-top: 0; }
 
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.modes button { font-size: 18px; min-height: 52px; }
-.modes button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 800; }
-.modes button[aria-pressed="true"]:hover:not(:disabled) { background: var(--ink); }
 .actions { display: grid; gap: 10px; margin-top: 8px; }
 .primary, .danger { color: #fff; border: 0; font-weight: 800; min-height: 62px; border-radius: 10px; }
 .primary { background: var(--ok); font-size: 22px; }
@@ -128,14 +124,12 @@ main { padding: 16px var(--pad); gap: 16px; }
 .controls { gap: 0; }
 .controls > h2 { margin: 0; padding: 12px 18px 8px; background: #f3f6f9; border-bottom: 1px solid var(--hair); border-top: 1px solid var(--hair); font-size: 16px; font-weight: 800; color: var(--ink); }
 .controls > h2:first-child { border-top: 0; border-radius: 12px 12px 0 0; }
-.modes { padding: 14px 18px 16px; }
 .actions { margin: 0; padding: 16px 18px 6px; border-top: 1px solid var(--line); background: #fff; }
 .notice { margin: 0; padding: 4px 18px 16px; }
 .sequence { margin: 0 var(--pad) 16px; padding: 4px 14px 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
 .pt i { background: #fff; }
 .hero[data-s="ready"] .chip { background: var(--ok); }
 
-.modes button { border-color: var(--line); }
 .plain { background: #f3f6f9; }
 
 /* ===== 남색 테마 (케이웨더 분위기: 짙은 남색 + 하늘색, 노랑 한 점) ===== */
@@ -160,9 +154,6 @@ button:focus-visible { outline-color: #4cc9f0; }
 .controls > h2 { background: #14224a; color: #cfe0ff; border-color: var(--hair); }
 .controls > h2:first-child { border-radius: 18px 18px 0 0; }
 .actions { background: transparent; border-top-color: var(--line); }
-.modes button { background: #14224a; border-color: var(--line); color: #fff; border-radius: 99px; }
-.modes button[aria-pressed="true"] { background: #4cc9f0; border-color: #4cc9f0; color: #06122e; font-weight: 800; }
-.modes button[aria-pressed="true"]:hover:not(:disabled) { background: #4cc9f0; }
 .primary { background: #2f6bff; color: #fff; border-radius: 99px; }
 .primary:hover:not(:disabled) { background: #4a80ff; }
 .danger { background: #d63a3f; color: #fff; border-radius: 99px; }
@@ -201,8 +192,6 @@ h1 { font-family: var(--ui); font-size: 26px; font-weight: 900; letter-spacing: 
 .controls > h2 { font-size: 16px; font-weight: 800; letter-spacing: .01em; }
 
 button { font-weight: 500; letter-spacing: 0; }
-.modes button { font-size: 18px; font-weight: 500; }
-.modes button[aria-pressed="true"] { font-weight: 800; }
 .primary, .danger { font-weight: 800; letter-spacing: .01em; }
 .notice { font-weight: 400; }
 .tag { font-weight: 700; font-size: 16px; }
@@ -237,10 +226,6 @@ button:focus-visible { outline-color: #12307a; }
 .controls > h2 { background: #0a1a44; color: #fff; border: 0; }
 .controls > h2:first-child { border-radius: 18px 18px 0 0; }
 
-.modes button { background: #fff; color: #0a1736; border: 1.5px solid #b8c6e4; }
-.modes button:hover:not(:disabled) { background: #eaf0fc; }
-.modes button[aria-pressed="true"] { background: #0a1a44; border-color: #0a1a44; color: #fff; }
-.modes button[aria-pressed="true"]:hover:not(:disabled) { background: #0a1a44; }
 .actions { border-top-color: #d5def0; }
 .primary { background: #1f56e0; color: #fff; }
 .primary:hover:not(:disabled) { background: #2f68f0; }
@@ -316,3 +301,15 @@ body { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .weight[hidden] { display: none; }
 .weight #weight-value { display: block; font-size: 18px; font-weight: 700; }
 .weight #weight-note { font-size: 12px; opacity: .72; }
+
+/* 붓는 양: A·B 병마다 부을 g (예전 '섞는 방식' 버튼 자리). 붓기·섞기는 full_process 한 번에 다 들어 있다 */
+.goals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; padding: 14px 18px 8px; }
+.goal { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 12px; border: 1.5px solid #b8c6e4; border-radius: 10px; background: #fff; }
+.goal:focus-within { border-color: #1f56e0; box-shadow: 0 0 0 3px rgba(31,86,224,.18); }
+.goal span { font-size: 16px; font-weight: 700; color: #51607f; flex: none; }
+.goal input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; text-align: right;
+  font: 800 24px var(--ui); color: #0a1736; font-variant-numeric: tabular-nums; }
+.goal input:disabled { color: #8a96b0; }
+.goal em { font-style: normal; font-size: 16px; color: #51607f; flex: none; }
+.goal-hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: #51607f; }
+.flow { margin: 0; padding: 0 18px 14px; font-size: 14px; font-weight: 700; color: #0a1736; }

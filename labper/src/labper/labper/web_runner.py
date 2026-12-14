@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_process2 를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
-#   /labper/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake"],"resume":true} / {"type":"stop"} / {"type":"resume"}
+# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_process 를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
+#   /labper/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake"],"a":120,"b":120,"resume":true} / {"type":"stop"} / {"type":"resume"}
+#                  붓기(pour)가 있으면 a·b(병마다 부을 자갈 g, 10~320) 중 하나 이상 있어야 함 -> full_process a= b= 로 넘김
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
 #   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
-# 실행은 `ros2 run rokey full_process2 nonstop part=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
-# 중단은 Ctrl+C(SIGINT): full_process2 가 로봇을 멈추고 끝낸다.
+# 실행은 `ros2 run labper full_process nonstop part=.. a=.. b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
+# 중단은 Ctrl+C(SIGINT): full_process 가 로봇을 멈추고 끝낸다.
 # 터미널 입력을 닫아 두므로, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
 # !! 이 노드가 켜져 있으면 웹에서 로봇을 움직일 수 있다. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
 #
-# [실행] (full_process2 와 같은 준비. labper 도 source 할 것)
-#   ros2 run rokey web_runner
+# [실행] (full_process 와 같은 준비. labper 도 source 할 것)
+#   ros2 run labper web_runner
 # ============================================================
 import collections
 import json
@@ -21,8 +22,9 @@ import tempfile
 import threading
 import time
 
-COMMAND = ["ros2", "run", "rokey", "full_process2"]
+COMMAND = ["ros2", "run", "labper", "full_process"]
 PARTS = ("open", "pour", "lid", "shake")
+GOAL_MIN, GOAL_MAX = 10, 320     # full_process 가 받는 병마다 붓는 양 (g)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
@@ -67,6 +69,17 @@ class Runner:
             return                                        # 실행 중에는 새 시작을 받지 않음
         if not isinstance(parts, list) or not parts or any(p not in PARTS for p in parts):
             return self._refuse(rid, f"알 수 없는 부분: {parts}")
+        goals = []
+        if "pour" in parts:
+            for k in ("a", "b"):
+                g = cmd.get(k)
+                if g is None:
+                    continue
+                if isinstance(g, bool) or not isinstance(g, (int, float)) or not GOAL_MIN <= g <= GOAL_MAX:
+                    return self._refuse(rid, f"{k.upper()} 병 붓는 양이 잘못됨: {g} ({GOAL_MIN}~{GOAL_MAX} g)")
+                goals.append(f"{k}={g:g}")
+            if not goals:
+                return self._refuse(rid, "붓기에 필요한 붓는 양(a, b)이 없습니다")
         name, at = self.other
         if name and time.monotonic() - at < OTHER_RUN_S:
             return self._refuse(rid, f"다른 작업({name})이 도는 중입니다")
@@ -78,7 +91,7 @@ class Runner:
             self.resume_path = env["LABPER_RESUME_FILE"] = os.path.join(tempfile.mkdtemp(prefix="labper_"), "resume")
         try:
             self.proc = subprocess.Popen(
-                self.command + ["nonstop", "part=" + ",".join(parts)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                self.command + ["nonstop", "part=" + ",".join(parts)] + goals, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, errors="replace", env=env,
                 start_new_session=True,                   # 중단 신호를 ros2 run 과 그 아래 프로그램에 함께 보내려고
                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))

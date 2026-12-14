@@ -12,14 +12,14 @@
 #   hi_start 를 안 주면 들 때 잰 병 무게로 정함 (12-14 사용자): 400 g 122°, 500 g 121°, 600 g 119.5° (사이는 이어서)
 #   혼자 실행: target 은 받는 병 저울 총 무게 (빈 병 80 g 포함). target_is=gravel 이면 자갈 무게
 #     ask: 매번 잰 뒤 저울 값(병 포함)을 넣으면 그 값으로 맞춤 / Enter = 다음 / q = 끝
-#   full_process2 에서: run_full() 로 A·B 를 차례로, 병마다 자갈 목표(g). 묻는 것 없음 (12-14 사용자)
+#   full_process 에서: run_full() 로 A·B 를 차례로, 병마다 자갈 목표(g). 묻는 것 없음 (12-14 사용자)
 #   지운 것: 예전 방식(step·shake·bump·rock·wave·live 등) -> ../backup_20261214/pour_target.py,
 #            12-14 저녁 lead·cycles·j5_off·lift_zero 옵션 (늘 기본값이라)
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
 # [실행]
-#   ros2 run rokey pour_target target=200 auto ask            A 병, 저울 총 200 g
-#   ros2 run rokey pour_target target=200 auto bottle=B       B 병
+#   ros2 run labper pour_target target=200 auto ask            A 병, 저울 총 200 g
+#   ros2 run labper pour_target target=200 auto bottle=B       B 병
 # [기록] logs/pour_target.csv (읽은 값마다), pour_target_torque.csv (관절 토크), pour_target_steps2.csv (단계마다),
 #        pour_target_lift.csv (들 때), pour_target_runs.csv (병마다)
 #        pour.db: pour_runs (병마다, J5 값 포함), pour_target_steps (단계마다)
@@ -35,10 +35,10 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import pour_db, pour_move, run_signal
-from rokey.pour_move import POS_TOL, ROT_TOL, pos_gap, rot_gap
-from rokey.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, LOG_DIR, RunLog, append_csv, r2, stop_robot
-from rokey.tilt_probe import G, READ_DT
+from labper import pour_db, pour_move, run_signal
+from labper.pour_move import POS_TOL, ROT_TOL, pos_gap, rot_gap
+from labper.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, LOG_DIR, RunLog, append_csv, r2, stop_robot
+from labper.tilt_probe import G, READ_DT
 
 EMPTY_G = 80.0          # 받는 병(빈 병) 무게, 혼자 실행할 때 저울 값에서 뺌
 
@@ -406,7 +406,7 @@ def save_bottle(log, name, r, P, started_at, auto, result, error, bottle_g=None,
 
 
 def run_full(node, auto, log, goals, P, sig_id="", **move_kw):
-    """full_process2 의 붓기: goals = {"A": 자갈 g, "B": 자갈 g} 순서대로 붓기. 묻는 것 없음. 끝나면(오류여도) 병마다 기록"""
+    """full_process 의 붓기: goals = {"A": 자갈 g, "B": 자갈 g} 순서대로 붓기. 묻는 것 없음. 끝나면(오류여도) 병마다 기록"""
     started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     bottles, result, error = "".join(goals), "오류", ""
     try:

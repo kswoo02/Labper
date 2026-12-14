@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# full_fast: full_process2 를 최대 속도로 돌려 보는 시험 (2026-12-14 사용자: "붓는 거 빼고 다 100")
-#   원래 코드(full_process2, pour_move, pour_target, lid_close, shake_move, labper lid_open)는 고치지 않음.
-#   실행할 때만 각 모듈의 속도 값을 아래 값으로 바꾼 뒤 full_process2.main() 을 그대로 부름.
+# full_fast: full_process 를 최대 속도로 돌려 보는 시험 (2026-12-14 사용자: "붓는 거 빼고 다 100")
+#   원래 코드(full_process, pour_move, pour_target, lid_close, shake_move, labper lid_open)는 고치지 않음.
+#   실행할 때만 각 모듈의 속도 값을 아래 값으로 바꾼 뒤 full_process.main() 을 그대로 부름.
 #   그대로 둔 것 (붓기): 붓기 위치로 내려가기(40 mm/s), 기울이기·돌아오기·재기 전부 (pour_target 값 그대로)
 #   뚜껑 SLOW 도 최대 (12-14 사용자: 붓기 빼고 전부). 돌리며 올라가는 동작은 회전 속도(20°/s, TURN_VEL)가 따로라
 #     직선 값을 올려도 돌리는 빠르기는 같음
@@ -12,14 +12,14 @@
 #   제어기 안전 설정(속도 제한)이 더 낮으면 제어기가 그 값으로 줄임. 충돌 감지가 걸리면 collision.py 가 멈추고 Enter 로 이어 감
 # !! 로봇이 아주 빠르게 움직임. 사람은 로봇 반경 밖, 비상정지 버튼에 손을 두고 실행할 것 !!
 #
-# [실행] (full_process2 와 같은 옵션)
-#   ros2 run rokey full_fast a=120 b=120            단계마다 Enter
-#   ros2 run rokey full_fast a=120 b=120 auto
-#   ros2 run rokey full_fast part=lid,shake speed=90    최대의 90 % (관절 135°/s, 직선 900 mm/s). 기본 100
+# [실행] (full_process 와 같은 옵션)
+#   ros2 run labper full_fast a=120 b=120            단계마다 Enter
+#   ros2 run labper full_fast a=120 b=120 auto
+#   ros2 run labper full_fast part=lid,shake speed=90    최대의 90 % (관절 135°/s, 직선 900 mm/s). 기본 100
 # ============================================================
 import sys
 
-from rokey import full_process2, lid_close, pour_move, shake_move
+from labper import full_process, lid_close, pour_move, shake_move
 
 JOINT_V, JOINT_A = 150.0, 300.0     # 관절 이동 (deg/s, deg/s^2). M0609 J1·J2 최대 150°/s
 LINE = 1000.0                       # 직선 이동 전부 (빈손, 병 들고, 잡으러 내려가기, 내려놓기) (mm/s)
@@ -50,18 +50,18 @@ def apply(k=1.0):
 def main():
     pct = 100.0
     for a in [a for a in sys.argv[1:] if a.startswith("speed=")]:
-        sys.argv.remove(a)                                 # full_process2 는 모르는 옵션이라 빼고 넘김
+        sys.argv.remove(a)                                 # full_process 는 모르는 옵션이라 빼고 넘김
         try:
             pct = float(a[6:])
         except ValueError:
             sys.exit("speed= 는 숫자 (최대의 %, 1~100)")
     if not 1 <= pct <= 100:
         sys.exit("speed= 는 1~100 (최대의 %)")
-    print(f"빠른 시험: 최대의 {pct:g} % (full_process2 + 속도만 바꿈)", flush=True)
+    print(f"빠른 시험: 최대의 {pct:g} % (full_process + 속도만 바꿈)", flush=True)
     apply(pct / 100.0)
     print("  붓기(붓기 위치로 내려가기·기울이기·재기)는 원래 속도", flush=True)
     print("!! 아주 빠르게 움직임. 사람은 로봇 반경 밖, 비상정지 버튼에 손을 둘 것 !!", flush=True)
-    full_process2.main()
+    full_process.main()
 
 
 if __name__ == "__main__":

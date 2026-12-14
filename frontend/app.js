@@ -30,26 +30,24 @@ function setHero(state, now, sub) {
 }
 
 // ---------- 컨트롤 ----------
-let built = "";
-function buildControls() {
-  const key = JSON.stringify(snap.mode_options);
-  if (key === built) return;
-  built = key;
-  const modes = $("modes"); modes.textContent = "";
-  for (const m of snap.mode_options) {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = m.name; b.dataset.v = m.key;
-    b.onclick = () => send({ type: "set", mode: m.key });
-    modes.append(b);
-  }
+// 붓는 양: 고치는 중(포커스)에는 서버 값으로 덮지 않는다. 바꾸면(change) 서버에 보내고, 잘못된 값이면 서버 값으로 돌아온다
+const GOAL_IN = { a: $("goal-a"), b: $("goal-b") };
+for (const [k, input] of Object.entries(GOAL_IN)) {
+  input.onchange = () => {
+    const g = Number(input.value), [lo, hi] = snap.goal_range;
+    if (input.value === "" || !(g >= lo && g <= hi)) { input.value = snap.goals[k]; return; }
+    send({ type: "set", goals: { [k]: g } });
+  };
 }
 
 function renderControls() {
-  buildControls();
   const editable = snap.state === "ready" || snap.state === "error";
-  for (const b of $("modes").children) {
-    b.setAttribute("aria-pressed", String(snap.mode === b.dataset.v));
-    b.disabled = !editable;
+  const [lo, hi] = snap.goal_range;
+  for (const [k, input] of Object.entries(GOAL_IN)) {
+    input.min = lo; input.max = hi; input.disabled = !editable;
+    if (document.activeElement !== input) input.value = snap.goals[k];
   }
+  $("goal-hint").textContent = `병마다 부을 자갈 무게 (${lo}~${hi} g)`;
   $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
     : snap.runner ? "" : "로봇 노트북에서 실행 노드(web_runner)를 켜야 시작할 수 있습니다";
@@ -92,7 +90,7 @@ function renderHero() {
     case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = `${snap.message}. 다시 연결을 눌러 주세요`; break;
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
-      else { now = "대기 중"; sub = snap.runner ? "섞는 방식을 정하고 혼합 시작을 누르세요" : "로봇 노트북의 실행 노드가 꺼져 있습니다 (ros2 run rokey web_runner)"; }
+      else { now = "대기 중"; sub = snap.runner ? `A ${snap.goals.a} g · B ${snap.goals.b} g 붓습니다. 맞으면 혼합 시작을 누르세요` : "로봇 노트북의 실행 노드가 꺼져 있습니다 (ros2 run labper web_runner)"; }
       break;
     case "running": now = cur ? cur.label : "시작하는 중"; sub = cur ? `${cur.id}/${total}단계` : ""; break;
     case "estop": now = "비상정지"; sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요"; break;
@@ -138,7 +136,7 @@ function render() {
 }
 
 $("start").onclick = () => {
-  if (confirm("로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?")) send({ type: "start" });
+  if (confirm(`A 병 ${GOAL_IN.a.value} g, B 병 ${GOAL_IN.b.value} g 을 붓고 섞습니다.\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("reset").onclick = () => send({ type: "reset" });
 $("estop").onclick = () => send({ type: "estop" });

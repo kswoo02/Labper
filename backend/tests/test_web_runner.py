@@ -1,10 +1,10 @@
-"""로봇 노트북의 실행 노드(rokey.web_runner) 로직. 진짜 프로세스를 띄우되 로봇 대신 가짜 스크립트를 쓴다."""
+"""로봇 노트북의 실행 노드(labper.web_runner) 로직. 진짜 프로세스를 띄우되 로봇 대신 가짜 스크립트를 쓴다."""
 import os
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "ws_dsr", "src", "rokey"))
-from rokey.web_runner import Runner  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "labper", "src", "labper"))
+from labper.web_runner import Runner  # noqa: E402
 
 FAKE = """
 import sys, time
@@ -39,8 +39,8 @@ def wait_idle(r, seconds=5.0):
     raise AssertionError("끝나지 않음")
 
 
-def start(r, parts=("open", "pour"), rid="a"):
-    r.on_command({"type": "start", "id": rid, "parts": list(parts)})
+def start(r, parts=("open", "pour"), rid="a", **goals):
+    r.on_command({"type": "start", "id": rid, "parts": list(parts), **({"a": 120, "b": 80} if goals == {} else goals)})
 
 
 def test_start_passes_parts_and_reports_done(tmp_path):
@@ -48,7 +48,17 @@ def test_start_passes_parts_and_reports_done(tmp_path):
     start(r)
     assert r.status()["state"] == "running" and r.status()["id"] == "a"
     s = wait_idle(r)
-    assert s["result"] == "완료" and "args nonstop part=open,pour" in s["message"]
+    assert s["result"] == "완료" and "args nonstop part=open,pour a=120 b=80" in s["message"]
+
+
+def test_pour_needs_goals_in_range(tmp_path):
+    r = make(tmp_path)
+    for goals in ({"a": None}, {"a": 5}, {"a": 400}, {"a": "120"}, {"a": True}):
+        start(r, rid="g", **goals)
+        assert r.status()["state"] == "idle" and r.status()["result"] == "거부"
+    start(r, parts=("open", "shake"), rid="n", a=None)         # 붓기가 없으면 붓는 양이 필요 없음
+    s = wait_idle(r)
+    assert s["result"] == "완료" and s["message"].endswith("args nonstop part=open,shake")
 
 
 def test_stop_interrupts_so_program_can_stop_robot(tmp_path, monkeypatch):
@@ -116,7 +126,7 @@ def waiting_runner(tmp_path, resume=True):
     script = tmp_path / "wait.py"
     script.write_text(FAKE_WAIT, encoding="utf-8")
     r = Runner([sys.executable, "-u", str(script)])
-    r.on_command({"type": "start", "id": "w", "parts": ["pour"], "resume": resume})
+    r.on_command({"type": "start", "id": "w", "parts": ["pour"], "a": 100, "resume": resume})
     return r
 
 

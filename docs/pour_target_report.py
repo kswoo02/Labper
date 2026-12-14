@@ -1,6 +1,6 @@
 """pour_target 기록 정리 (읽기만): 실행별 요약 + 단계별 J5·Fz·저울 표를 마크다운으로 만든다.
 쓰는 법: python3 docs/pour_target_report.py [날짜 예: 20261214] [출력 파일]
-읽는 것: install/.../logs/pour_target_runs.csv, pour_target_steps2.csv, src/rokey/logs/screen_*.log (들 때 무게)"""
+읽는 것: labper/logs/pour_target_runs.csv, pour_target_steps2.csv, labper/logs/screen/screen_*.log (들 때 무게)"""
 import csv
 import datetime
 import glob
@@ -9,8 +9,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOGS = os.path.join(ROOT, "ws_dsr/install/rokey/lib/python3.12/site-packages/logs")
-SCREENS = os.path.join(ROOT, "ws_dsr/src/rokey/logs")
+LOGS = os.path.join(ROOT, "labper/logs")
+SCREENS = os.path.join(ROOT, "labper/logs/screen")
 EMPTY = 80.0
 
 

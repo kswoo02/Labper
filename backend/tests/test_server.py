@@ -17,8 +17,8 @@ class Fake:
     def joints(self):
         return None
 
-    def start_process(self, rid, parts):
-        self.sent.append((rid, parts))
+    def start_process(self, rid, parts, goals):
+        self.sent.append((rid, parts, dict(goals)))
 
     def runner_status(self):
         return self.runner
@@ -42,13 +42,32 @@ def report(app, state, result="", phase="", message="", rid=None):
 
 def test_start_sends_parts_and_follows_progress(app):
     app.handle({"type": "start"})
-    assert app.state == "running" and app.driver.sent == [(app.run_id, ["open", "pour", "lid"])]
-    report(app, "running", phase="open 뚜껑 열고 내려놓기")
+    assert app.state == "running"
+    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake"], {"a": 120, "b": 120})]
+    report(app, "running", phase="check_2 A 위로")
     assert (app.current, app.done) == (0, 0)
-    report(app, "running", phase="lid_3 이동")
+    report(app, "running", phase="open 뚜껑 열고 내려놓기")
+    assert (app.current, app.done) == (1, 1)
+    report(app, "running", phase="9 붓기 위치로")
     assert (app.current, app.done) == (2, 2)
+    report(app, "running", phase="lid_3 이동")
+    assert (app.current, app.done) == (3, 3)
+    report(app, "running", phase="shake_2 흔들기")
+    assert (app.current, app.done) == (4, 4)
     report(app, "idle", result="완료")
-    assert (app.state, app.current, app.done) == ("ready", -1, 3)
+    assert (app.state, app.current, app.done) == ("ready", -1, 5)
+
+
+def test_goals_are_set_from_screen_and_bad_values_ignored(app):
+    app.handle({"type": "set", "goals": {"a": 90}})
+    assert app.goals == {"a": 90.0, "b": 120}
+    app.handle({"type": "set", "goals": {"b": 999}})
+    app.handle({"type": "set", "goals": {"b": "abc"}})
+    assert app.goals == {"a": 90.0, "b": 120}
+    app.handle({"type": "start"})
+    assert app.driver.sent[-1][2] == {"a": 90.0, "b": 120}
+    app.handle({"type": "set", "goals": {"a": 50}})         # 동작 중에는 바꾸지 않음
+    assert app.goals["a"] == 90.0
 
 
 def test_start_needs_the_runner(app):

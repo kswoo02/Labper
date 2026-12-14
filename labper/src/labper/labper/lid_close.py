@@ -3,17 +3,17 @@
 # lid_close: 뚜껑 놓는 곳(PLACE_X)에 놓아 둔 뚜껑을 잡아 빈 통 위로 가져가 내려놓고,
 #            윗부분을 톡톡 눌러 바로 앉힌 뒤 다시 잡고, 순응제어로 살짝 누르며 오른쪽으로 돌려 잠금
 #            -> 그리퍼 열고 위로 올라감
-# (labter 의 lid_open go=close 를 그대로 옮긴 것. labter 에서 가져오던 시작좌표, TCP, 그리퍼, 정지 명령은
+# (labper 의 lid_open go=close 를 그대로 옮긴 것. labper 에서 가져오던 시작좌표, TCP, 그리퍼, 정지 명령은
 #  pour_move 것을 쓰고, 위로 빠질 때 팔꿈치 검사(key_move) 대신 ikin 으로 갈 수 있는지 확인함)
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
 # [실행] (준비는 pour_move 와 같음)
-#   ros2 run rokey lid_close            동작마다 Enter
-#   ros2 run rokey lid_close auto       처음 Enter 한 번만
-#   ros2 run rokey lid_close speed=1.5  빈 공간 이동 속도 배율 (0.3 ~ 3, 닿는 동작은 최대 1.5)
+#   ros2 run labper lid_close            동작마다 Enter
+#   ros2 run labper lid_close auto       처음 Enter 한 번만
+#   ros2 run labper lid_close speed=1.5  빈 공간 이동 속도 배율 (0.3 ~ 3, 닿는 동작은 최대 1.5)
 # [가상 로봇] 닿는 동작(닿으면 멈추며 내려가기, 윗부분 누르기, 누르며 돌려 잠그기)은 힘을 느낄 수 없어서
 #             건너뛰고 그 자리까지 이동만 함. 경로 확인용
-# [기록] rokey/logs/lid_runs.csv, lid_steps.csv
+# [기록] labper/logs/lid_runs.csv, lid_steps.csv
 # ============================================================
 import contextlib
 import datetime
@@ -25,9 +25,9 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import collision, run_signal
+from labper import collision, run_signal
 
-from rokey.pour_move import (
+from labper.pour_move import (
     OPEN_FORCE, ROBOT_ID, START_J, TCP, TCP_SIM, TCP_SIM_POS, TOOL, Gripper, RunLog, append_csv, r2, stop_robot,
     dsr_set_mode, dsr_set_tcp, dsr_set_tool)
 
@@ -93,7 +93,7 @@ def same_pose(j):
     return [j[0], j[1], j[2], j[3] - turn, -j[4], j6]
 
 
-def run(node, auto, log, speed=1.0):
+def run(node, auto, log, speed=1.0, from_here=False):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -619,7 +619,10 @@ def run(node, auto, log, speed=1.0):
         time.sleep(0.3)
 
     # lid_open 의 go=close 와 같은 순서 (이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀)
-    steps = [("", "준비", "위로 빠진 뒤 시작좌표로 이동", to_start)]
+    # from_here (full_process, 붓기 다음 12-14 저녁 사용자): 시작좌표에 안 들름. 그리퍼가 누운 채(병 위)라 먼저 똑바로 SAFE_Z 까지
+    # 올라간 뒤 뚜껑 쪽으로 관절 이동 (to_start 가 누운 그리퍼에서 하는 것과 같은 올라가기, 시작좌표만 뺌)
+    steps = [("", "준비", f"똑바로 위로 올라가기 (Z {SAFE_Z:g})", lambda: rise_to(SAFE_Z)) if from_here and not holding
+             else ("", "준비", "위로 빠진 뒤 시작좌표로 이동", to_start)]
     if holding:
         held[0] = rg.width()
         print(f"이미 뚜껑을 잡고 있음 (폭 {held[0]:.1f} mm): 잡는 동작은 건너뜀", flush=True)
@@ -686,7 +689,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in args, prefix="lid_")
-    sig = run_signal.RunSignal("lid_close").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("lid_close").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log, speed)

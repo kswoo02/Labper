@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
 from weight import read_weight
-from sequence import MODES, build_steps
+from sequence import DEFAULT_GOALS, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_goals
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,24 +37,20 @@ class Labper:
         self.lock = threading.Lock()          # 로봇 호출 직렬화
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
-        self.mode = "pour"
+        self.goals = dict(DEFAULT_GOALS)      # 병마다 부을 자갈 g (full_process a= b=)
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수
         self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)
         self.acked = False                    # 실행 노드가 시작 명령을 받았는가
         self.listeners = set()
         self.loop = None
-        self._rebuild()
-
-    def _rebuild(self):
-        self.steps = build_steps(self.mode)
+        self.steps = build_steps()
 
     def snapshot(self):
         return {
             "state": self.state, "message": self.message, "driver": getattr(self.driver, "name", ""),
-            "joints": self.joints(), "mode": self.mode,
+            "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
             "steps": self.steps, "current": self.current, "done": self.done,
-            "mode_options": [{"key": k, "name": n} for k, n in MODES.items()],
             "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
@@ -125,11 +121,12 @@ class Labper:
     def handle(self, cmd):
         t = cmd.get("type")
         if t == "set" and self.state in ("ready", "error"):
-            if cmd.get("mode") in MODES:
-                self.mode = cmd["mode"]
-            self._rebuild()
+            try:
+                self.goals = check_goals({**self.goals, **(cmd.get("goals") or {})})
+            except (ValueError, TypeError, KeyError) as e:
+                print(f"[server] 붓는 양을 바꾸지 않음: {e}", flush=True)
             self.current, self.done = -1, 0
-            self.publish()
+            self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
         elif t == "start" and self.state == "ready":
             self._start()
         elif t == "estop":
@@ -147,7 +144,7 @@ class Labper:
             return                             # 둘이 동시에 명령하면 위험
         self.current, self.done = -1, 0
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
-        self.driver.start_process(self.run_id, [s["action"] for s in self.steps])
+        self.driver.start_process(self.run_id, list(PARTS), self.goals)
         self._set("running", "동작 중")
 
     def follow_run(self):
@@ -175,8 +172,8 @@ class Labper:
             self._set("error", f"{st.get('result') or '끝남'}: {st.get('message', '')}")
 
     def _step_of(self, phase):
-        """full_process2 의 단계 이름('open ..', '9 ..', 'lid_3 ..', 'shake_2 ..') -> 화면 단계 번호."""
-        part = describe("full_process2", phase)["part"] if phase else None
+        """full_process 의 단계 이름('check_2 ..', 'open ..', '9 ..', 'lid_3 ..', 'shake_2 ..') -> 화면 단계 번호."""
+        part = describe("full_process", phase)["part"] if phase else None
         key = next((k for k, v in PART_LABEL.items() if v == part), None)
         return next((i for i, s in enumerate(self.steps) if s["action"] == (key or "pour")), None) if part else None
 

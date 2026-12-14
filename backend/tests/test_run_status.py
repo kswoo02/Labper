@@ -36,3 +36,8 @@ def test_full_process2_shows_parts_like_full_process():
                         ("lid_3 뚜껑 쪽으로 이동", "뚜껑 닫기"), ("shake_11 돌리기", "섞기")):
         d = rs.describe("full_process2", phase)
         assert (d["label"], d["part"]) == ("전체 과정", part)
+
+
+def test_full_process2_bottle_check_before_start():
+    d = rs.describe("full_process2", "check_2 A 위로")
+    assert (d["part"], d["step"], d["text"]) == ("통 확인", 2, "A 위로")

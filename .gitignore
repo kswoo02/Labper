@@ -35,6 +35,5 @@ backend/data/
 hmi/logs/
 
 # 비밀 값·실행 로그는 올리지 않는다
-ws_dsr/src/rokey/env.txt
-ws_dsr/src/rokey/logs/
+labper/logs/
 .env

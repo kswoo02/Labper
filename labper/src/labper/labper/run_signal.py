@@ -66,7 +66,7 @@ class RunSignal:
             ctx = Context()
             rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
                        signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C 는 건드리지 않음
-            node = rclpy.create_node("rokey_run_signal", context=ctx)
+            node = rclpy.create_node("labper_run_signal", context=ctx)
             # 늦게 붙은 구독자도 받도록 transient_local
             pub = node.create_publisher(String, RUN_TOPIC, QoSProfile(
                 depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))

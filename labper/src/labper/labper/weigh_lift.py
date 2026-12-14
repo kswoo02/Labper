@@ -9,9 +9,9 @@
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
 # [실행]
-#   ros2 run rokey weigh_lift B              B 병, 동작마다 Enter
-#   ros2 run rokey weigh_lift B auto rep=3   Enter 없이 3 번
-# [기록] rokey/logs/weigh_lift.csv 에 들 때마다 1 줄
+#   ros2 run labper weigh_lift B              B 병, 동작마다 Enter
+#   ros2 run labper weigh_lift B auto rep=3   Enter 없이 3 번
+# [기록] labper/logs/weigh_lift.csv 에 들 때마다 1 줄
 # ============================================================
 import datetime
 import sys
@@ -20,8 +20,8 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 
 import DR_init
-from rokey import pour_db, pour_move, run_signal
-from rokey.pour_move import LOG_DIR, ROBOT_ID, RunLog, append_csv, r2, stop_robot
+from labper import pour_db, pour_move, run_signal
+from labper.pour_move import LOG_DIR, ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
 
 def main():

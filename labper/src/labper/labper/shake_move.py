@@ -13,10 +13,10 @@
 #
 # [준비] 터미널 1 : pour_move 와 같음 (sodreal / 가상 로봇은 sodvir, 이때 그리퍼는 움직이지 않음)
 # [실행] 터미널 2
-#   ros2 run rokey shake_move            동작마다 Enter 를 눌러야 진행 (처음에는 이걸로)
-#   ros2 run rokey shake_move auto       처음에 Enter 한 번만 누르고 끝까지 진행
+#   ros2 run labper shake_move            동작마다 Enter 를 눌러야 진행 (처음에는 이걸로)
+#   ros2 run labper shake_move auto       처음에 Enter 한 번만 누르고 끝까지 진행
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 물건은 놓지 않음)
-# [기록] rokey/logs/shake_runs.csv (실행 1번당 1줄), shake_steps.csv (단계 1개당 1줄)
+# [기록] labper/logs/shake_runs.csv (실행 1번당 1줄), shake_steps.csv (단계 1개당 1줄)
 #
 # [방향] 잡은 자세에서 그리퍼(툴 Z)는 +X(로봇 반대쪽)를 봄. J6 + 는 로봇 쪽에서 그리퍼 끝을 바라볼 때 시계방향
 #        통 축은 툴 Y, 손가락은 툴 X 방향으로 벌어짐
@@ -30,13 +30,13 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import collision, run_signal
+from labper import collision, run_signal
 
-from rokey.pour_move import (
+from labper.pour_move import (
     A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
     OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROBOT_ID, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL,
     B_X, MOUTH_Z, SLOW, START_J, STEP_JUMP, TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN,
-    Gripper, RunLog, append_csv, at, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
+    Gripper, RunLog, append_csv, at, feel, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
     dsr_set_mode, dsr_set_tcp, dsr_set_tool)
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
@@ -80,7 +80,9 @@ def bottle_gap(p, xy):
     return rho if dz <= 0 else math.hypot(max(rho, 0.0), dz)
 
 
-def run(node, auto, log):
+def run(node, auto, log, from_here=False, check=None):
+    """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
+    check["통"] = 잡혔으면 True"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -213,6 +215,37 @@ def run(node, auto, log):
         check_clear(line_poses(up, high) + line_poses(high, mix), 2 * BOTTLE_R, True, "통 들고 섞는 곳으로"),
         check_clear(joint_poses(high_j, start_up_j), OPEN_WIDTH, False, "통 위 높은 곳 -> 시작좌표 위"),
     ]
+    if from_here:
+        # full_process 닫기 다음 (12-14 저녁 사용자): 시작좌표에 안 들름. 지금(통 위, 뚜껑 닫은 자세)에서 똑바로 위로 올라간 뒤
+        # 관절 이동으로 통 위 높은 곳 자세로. 12-14 18:44 실제: 뚜껑 닫은 자세(J3 20°)는 팔이 거의 펴져 Z 323 도 못 감
+        # -> 닿는 데까지만 올라감 (HIGH_Z 부터 10 mm 씩 낮춰 봄). 그 높이에서 통 위 높은 곳으로 바로 가는 길이 부딪힘 검사에
+        #    걸리면 시작좌표 위(Z START_UP_Z)를 거쳐 감 (그 뒤는 원래 검사한 길)
+        here_j = [float(v) for v in dr.get_current_posj()]
+        here_x = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
+        here_sp = int(dr.get_solution_space(posj(here_j)))
+        here_up, here_up_j = here_x, here_j
+        z = here_x[2]
+        while z < HIGH_Z:                                      # 10 mm 씩 올려 보며 닿는 데까지 (풀린 관절값을 이어 감)
+            z = min(HIGH_Z, z + 10.0)
+            tgt = here_x[:2] + [z] + here_x[3:]
+            try:
+                here_up_j = solve(tgt, here_up_j, f"지금 자리 -> 위로 (Z {z:.0f})", STEP_JUMP, here_sp)
+            except RuntimeError:
+                break
+            here_up = tgt
+        if here_up[2] < here_x[2] + 10.0:                      # 10 mm 도 못 올라가면 올라가기는 건너뜀
+            here_up, here_up_j = here_x, here_j
+        if here_up is not here_x:
+            gaps.append(check_clear(line_poses(here_x, here_up), OPEN_WIDTH, True, "지금 자리 -> 위로 (빈 통 빼고, 똑바로 위)"))
+        try:
+            gaps.append(check_clear(joint_poses(here_up_j, high_j), OPEN_WIDTH, False, "지금 자리 위 -> 통 위 높은 곳"))
+            via_start = False
+        except RuntimeError as e:
+            print(f"   ({e}) -> 시작좌표 위(Z {START_UP_Z:g})를 거쳐 감", flush=True)
+            gaps.append(check_clear(joint_poses(here_up_j, start_up_j), OPEN_WIDTH, False, "지금 자리 위 -> 시작좌표 위"))
+            via_start = True
+        print(f"   닫기 끝 자리 Z {here_x[2]:.0f} -> 올라갈 수 있는 높이 Z {here_up[2]:.0f}"
+              + (f" -> 시작좌표 위(Z {START_UP_Z:g})" if via_start else "") + f" -> 통 위 높은 곳(Z {HIGH_Z:g})", flush=True)
     log.check_s = time.monotonic() - t_check
     print(f"경로 검사 통과 | 병과 최소 간격 {min(gaps):.0f} mm (기준 {CLEAR:g}) | 섞는 곳 J {[round(v, 1) for v in mix_j]}",
           flush=True)
@@ -337,10 +370,33 @@ def run(node, auto, log):
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] J6 반시계방향 {TWIST_DEG:g}°", lambda: twist(twist2_j)),
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] 세운 자세로", lambda: twist(mix_j)),
         ]
-    steps = [
-        ("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
-        ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-        ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FAST)),
+    def try_grip():
+        feel(rg, real, "통", check, log)
+
+    if from_here:
+        start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
+        if here_up is not here_x:
+            start.append(("통", "접근", f"지금 자리에서 똑바로 Z {here_up[2]:.0f} 까지 올라가기 (팔이 닿는 데까지)",
+                          lambda: line(here_up, FAST)))
+        if via_start:
+            start.append(("통", "접근", f"시작좌표 위(Z {START_UP_Z:g})로 관절 이동", lambda: joint(start_up_j)))
+    else:
+        start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
+                 ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
+                 ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FAST))]
+    if check is not None:
+        steps = start + [
+            ("통", "확인", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
+            ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
+            ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
+            ("통", "확인", "통이 있는지 잡아 보고 바로 놓기 (들지 않음)", try_grip),
+            ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: line(up, SLOW)),
+            ("통", "확인", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FAST)),
+            ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j)),
+            ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FAST)),
+        ]
+    else:
+        steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
         ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
@@ -394,7 +450,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in sys.argv[1:], prefix="shake_")
-    sig = run_signal.RunSignal("shake_move").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("shake_move").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log)

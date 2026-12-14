@@ -15,16 +15,16 @@
 #
 # [준비] pour_unit 과 같음 (터미널 2 는 sodreal 과 같은 디스커버리 설정, key_move 는 Q 로 끄기)
 # [실행]
-#   ros2 run rokey tilt_probe                    동작마다 Enter (재는 동작은 한 단계 안에서 자동)
-#   ros2 run rokey tilt_probe auto               Enter 없이 끝까지 (연속, 3 번)
-#   ros2 run rokey tilt_probe auto rep=5         반복 횟수
-#   ros2 run rokey tilt_probe auto mode=step step=10   계단 방식, 칸 크기(도)
-#   ros2 run rokey tilt_probe auto dz=0          붓기 위치 높이 (mm 위로). 기본 5 (2026-12-13 사용자 요청):
+#   ros2 run labper tilt_probe                    동작마다 Enter (재는 동작은 한 단계 안에서 자동)
+#   ros2 run labper tilt_probe auto               Enter 없이 끝까지 (연속, 3 번)
+#   ros2 run labper tilt_probe auto rep=5         반복 횟수
+#   ros2 run labper tilt_probe auto mode=step step=10   계단 방식, 칸 크기(도)
+#   ros2 run labper tilt_probe auto dz=0          붓기 위치 높이 (mm 위로). 기본 5 (2026-12-13 사용자 요청):
 #                                                원래 자세는 입구가 받는 병에 닿게 잡혀 있어 끝에서 받는 병이 병을 밀어 올림 -> 힘을 못 잼.
 #                                                이 프로그램에서만 붓기 위치 Z 를 올림 (pour_move 값은 그대로, 경로 검사는 올린 위치로)
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 병은 놓지 않음)
-# [기록] rokey/logs/tilt_probe.csv : 읽은 값마다 1줄 (방식, 반복, 방향, 시간, 기울기, J6, Fx Fy Fz, 세운 자세 대비 변화 g)
-#        rokey/logs/probe_steps.csv : 단계마다 1줄
+# [기록] labper/logs/tilt_probe.csv : 읽은 값마다 1줄 (방식, 반복, 방향, 시간, 기울기, J6, Fx Fy Fz, 세운 자세 대비 변화 g)
+#        labper/logs/probe_steps.csv : 단계마다 1줄
 #        pour.db : 끝난 뒤 받는 병 무게를 물음. 입력하면(뚜껑 연 병으로 실제 부은 경우) note "tilt_probe A cont" 로 한 줄 남김.
 #                  막은 병이면 그냥 Enter (남기지 않음)
 #        /labper/probe 토픽 : 읽은 값마다 JSON 하나 (이미 읽은 값을 알리기만 함). 관제 PC 수집기가 녹화 파일 줄에 "probe" 로 실어 MinIO 로 올림
@@ -41,9 +41,9 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from rokey import pour_db, pour_move, run_signal
-from rokey.pour_move import POS_TOL, ROT_TOL, pos_gap, rot_gap
-from rokey.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, LOG_DIR, RunLog, append_csv, r2, stop_robot
+from labper import pour_db, pour_move, run_signal
+from labper.pour_move import POS_TOL, ROT_TOL, pos_gap, rot_gap
+from labper.pour_move import CARRY, POUR_SLOW, ROBOT_ID, TILT_DEG, TILT_HOLD, LOG_DIR, RunLog, append_csv, r2, stop_robot
 
 G = 9.80665
 READ_DT = 0.1        # 연속 방식: 한 번 읽고(힘+관절값) 다음 읽기까지 쉬는 시간 (s). 응답 시간까지 합쳐 약 0.2 초마다

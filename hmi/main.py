@@ -306,7 +306,7 @@ class MainWindow(QMainWindow):
         return page
 
     def _task_row(self, lay):
-        """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process2 를 실행한다."""
+        """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process 를 실행한다."""
         lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
         row = QHBoxLayout(); row.setSpacing(10)
         self.chk_parts = {}

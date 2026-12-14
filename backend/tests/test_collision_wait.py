@@ -1,4 +1,4 @@
-"""충돌 복구의 '계속하라는 답' 기다리기. rokey 와 labper 의 복사본 둘 다."""
+"""충돌 복구의 '계속하라는 답' 기다리기 (labper/collision.py, 12-14 rokey 를 labper 로 합침)."""
 import builtins
 import importlib.util
 import os
@@ -7,7 +7,7 @@ import threading
 import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-PATHS = {"rokey": "ws_dsr/src/rokey/rokey/collision.py", "labper": "labper/src/labper/labper/collision.py"}
+PATHS = {"labper": "labper/src/labper/labper/collision.py"}
 
 
 def load(name):
