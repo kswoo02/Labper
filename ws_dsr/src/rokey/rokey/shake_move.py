@@ -36,7 +36,7 @@ from rokey.pour_move import (
     A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
     OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROBOT_ID, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL,
     B_X, MOUTH_Z, SLOW, START_J, STEP_JUMP, TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN,
-    Gripper, RunLog, append_csv, at, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
+    Gripper, RunLog, append_csv, at, feel, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
     dsr_set_mode, dsr_set_tcp, dsr_set_tool)
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
@@ -80,7 +80,8 @@ def bottle_gap(p, xy):
     return rho if dz <= 0 else math.hypot(max(rho, 0.0), dz)
 
 
-def run(node, auto, log):
+def run(node, auto, log, check=None):
+    """check: dict 를 주면 섞지 않고 통 확인만 함 (통 자리에 내려가 잡았다 바로 놓고 올라옴). 결과는 check["통"] = True/False"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -358,6 +359,11 @@ def run(node, auto, log):
         ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j)),
         ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FAST)),
     ]
+    if check is not None:
+        # 통 확인 (2026-12-14): 위와 같은 길로 내려가 잡았다 바로 놓고 같은 길로 돌아옴 (들지 않음)
+        steps = steps[:6] + [
+            ("통", "확인", "통 있는지 확인: 그리퍼를 닫아 보고 바로 벌림 (들지 않음)", lambda: feel(rg, real, "통", check, log)),
+        ] + steps[-4:]
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | 섞는 곳 {MIX_XYZ} | Ctrl+C = 멈춤")
     for i, (bottle, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()

@@ -20,6 +20,10 @@
 #   ros2 run rokey full_process2 nonstop         Enter 없이 바로: 5초 세고 출발해 끝까지 (auto 와 같고 시작 Enter 만 없음)
 #                                               (위의 확인 질문은 안전 때문에 그대로 남음)
 #   ros2 run rokey full_process2 part=lid,shake  고른 부분만 (open, pour, lid, shake 중에서, 순서는 항상 열기->붓기->닫기->섞기)
+#   ... nocheck                                  시작 전 통 확인을 건너뜀
+# [통 확인] (2026-12-14) 맨 처음에 쓸 통 자리마다 그리퍼를 닫아 보고(들지 않음, 바로 벌림) 통이 있는지 봄.
+#   A, B 는 붓기(pour)를 할 때만, 빈 통(섞는 통)은 늘 확인. 하나라도 없으면 아무 부분도 시작하지 않고 끝냄
+#   가상 로봇은 그리퍼가 없어 늘 "있음". 시험할 때는 RD2_SIM_MISSING=B,통 처럼 없는 자리를 줌
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] 부분별 기록(runs/steps, lid_*, shake_*)에 더해 full_runs.csv 에 통합 실행 1번당 1줄
 #        (열기는 단계별 csv 가 없고, full_runs.csv 의 "한 부분" 에 open 으로만 남음)
@@ -48,7 +52,36 @@ def open_lid(node, auto, log):
     lid_open.run(node, 1, auto, None, 1.0, None)
 
 
+class Missing(RuntimeError):
+    """시작 전 통 확인에서 통이 없음"""
+
+
+NEED = {"pour": ["A", "B", "통"], "open": ["통"], "lid": ["통"], "shake": ["통"]}   # 부분마다 있어야 하는 통
+WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 1,0)", "통": "섞는 통 자리 (격자 3,1)"}
+chosen_parts = []     # main 에서 정함: 확인할 통을 고를 때 씀
+
+
+def check_bottles(node, auto, log):
+    """시작 전 통 확인: 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 Missing 을 내서 아무것도 시작하지 않음"""
+    need = {b for n in chosen_parts for b in NEED.get(n, [])}
+    found = {}
+    if "A" in need:
+        pour_move.run(node, auto, log, check=found)      # A, B: 붓기 때와 같은 길
+    if "통" in need:
+        shake_move.run(node, auto, log, check=found)     # 섞는 통: 섞기 때와 같은 길 (위에서 내려감)
+    missing = [b for b in ("A", "B", "통") if b in found and not found[b]]
+    if missing:
+        print("\n" + "!" * 60, flush=True)
+        for b in missing:
+            print(f"!! 통이 없음: {WHERE[b]}", flush=True)
+        print("!! 통을 넣고 처음부터 다시 실행하세요. 작업을 시작하지 않고 끝냄", flush=True)
+        print("!" * 60, flush=True)
+        raise Missing("통이 없음: " + ", ".join(WHERE[b] for b in missing))
+    print("통 확인: 모두 있음 -> 작업 시작", flush=True)
+
+
 PARTS = {
+    "check": ("시작 전 통 확인 (잡았다 바로 놓기)", "check_", check_bottles, lambda log, res, err: None),
     "open": ("뚜껑 열고 내려놓기 (빈 통)", "open_", open_lid, lambda log, res, err: None),
     "pour": ("붓기 (A, B -> 빈 통)", "", pour_move.run, lambda log, res, err: log.finish(res, err, "통합 실행")),
     "lid": ("뚜껑 닫기", "lid_", lid_close.run, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
@@ -85,6 +118,9 @@ def main():
         if not names or any(n not in PARTS for n in names):
             sys.exit("쓰는 법: part=open,pour,lid,shake 중에서 고르기 (예: part=lid,shake)")
         chosen = [n for n in ORDER if n in names]
+    if "nocheck" not in args:
+        chosen = ["check"] + chosen      # 시작 전 통 확인은 맨 앞에 늘 (nocheck 이면 건너뜀)
+    chosen_parts[:] = chosen
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("full_process2", namespace=ROBOT_ID)
@@ -141,6 +177,8 @@ def main():
         print("\n중단", flush=True)
         result, error = "중단", "Ctrl+C"
         stop_robot(node)
+    except Missing as e:
+        result, error = "통 없음", str(e)          # 로봇은 확인을 마치고 시작좌표에 돌아와 있음
     except Exception as e:
         print(f"\n오류로 멈춤: {e}", flush=True)
         error = str(e)
@@ -153,7 +191,7 @@ def main():
                 note = input("메모 (예: 부은 양, 뚜껑 상태, 섞인 정도. 없으면 Enter): ").strip()
             except (KeyboardInterrupt, EOFError):
                 pass
-        left = [n for n in chosen if n not in done]
+        left = [n for n in chosen if n not in done and n != "check"]
         row = {"실행ID": run_id, "날짜": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "로봇": mode,
                "auto": int(auto), "결과": result, "오류/중단 내용": error,
                "한 부분": ",".join(done), "못 한 부분": ",".join(left),

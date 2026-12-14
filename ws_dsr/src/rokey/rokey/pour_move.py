@@ -302,9 +302,30 @@ def pour_poses():
     return [tcp[0], tcp[1], tcp[2], a, b, c], [tcp[0], tcp[1], tcp[2], a, b, c + TILT_DEG]
 
 
-def run(node, auto, log, bottles="AB", tilt_probe=None):
+SIM_MISSING = "RD2_SIM_MISSING"   # 가상 로봇 시험용: 이 환경변수에 적은 자리(A,B,통)는 통이 없는 것으로 봄
+
+
+def feel(rg, real, name, found, log):
+    """통 확인 (2026-12-14): 잡는 자리에서 그리퍼를 닫아 보고 잡혔는지만 found[name] 에 적음. 들지 않고 바로 다시 벌림.
+    가상 로봇은 그리퍼가 없어서 SIM_MISSING 환경변수로 '없음' 을 흉내 냄"""
+    w = None
+    if real:
+        ok = rg.move(0.0, GRIP_FORCE)
+        w = rg.width()
+        rg.move(OPEN_WIDTH, OPEN_FORCE)
+    else:
+        ok = name not in [s.strip() for s in os.environ.get(SIM_MISSING, "").split(",")]
+    found[name] = ok
+    print(f"   {name}: " + ("있음" if ok else "!! 없음 (그리퍼가 빈손으로 닫힘)")
+          + ("" if w is None else f"  폭 {w:.1f} mm") + ("" if real else " (가상 로봇: 흉내)"), flush=True)
+    if log.cur:
+        log.cur["width"] = w
+
+
+def run(node, auto, log, bottles="AB", tilt_probe=None, check=None):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
-    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로"""
+    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
+    check: dict 를 주면 붓지 않고 통 확인만 함 (자리에 들어가 잡았다 바로 놓고 빠짐). 결과는 check[병] = True/False"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
 
@@ -576,10 +597,23 @@ def run(node, auto, log, bottles="AB", tilt_probe=None):
             (f"{name} 자리 뒤 위쪽으로 물러나기", lambda: line(at(P_X, -TURN_X, 0, TURN_Z), FAST)),
         ])]
 
+    def check_one(name, P_X):
+        """통 확인: pick_and_pour 와 같은 길로 자리에 들어가 잡았다 바로 놓고 빠짐 (들지 않음)"""
+        kinds = ["접근", "접근", "접근", "확인", "물러나기", "물러나기"]
+        return [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
+            (f"{name} 자리 뒤 위쪽에서 그리퍼 방향 맞추기", lambda: joint(turn_j[name])),
+            (f"{name} 자리 앞으로 다가가기 (-X {BACK:g} mm)", lambda: line(at(P_X, -BACK), FAST)),
+            (f"{name} 자리로 들어가기 (+X)", lambda: line(at(P_X), SLOW)),
+            (f"{name} 있는지 확인: 그리퍼를 닫아 보고 바로 벌림 (들지 않음)", lambda: feel(rg, real, name, check, log)),
+            (f"빈손으로 {BACK:g} mm 빠지기 (-X)", lambda: line(at(P_X, -BACK), SLOW)),
+            (f"{name} 자리 뒤 위쪽으로 물러나기", lambda: line(at(P_X, -TURN_X, 0, TURN_Z), FAST)),
+        ])]
+
+    each = pick_and_pour if check is None else check_one
     steps = (
         [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
          ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
-        + sum([pick_and_pour(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
+        + sum([each(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
         + [("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))]
     )
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "
