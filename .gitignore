@@ -37,3 +37,4 @@ hmi/logs/
 # 비밀 값·실행 로그는 올리지 않는다
 labper/logs/
 .env
+labper/env.txt

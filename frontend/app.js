@@ -17,7 +17,7 @@ function connect() {
   ws.onclose = () => {
     snap = null; ws = null;
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
-    for (const id of ["start", "reset"]) $(id).disabled = true;
+    for (const id of ["start", "reset", "goal-a", "goal-b"]) $(id).disabled = true;
     setTimeout(connect, 1500);
   };
 }
@@ -34,6 +34,7 @@ function setHero(state, now, sub) {
 const GOAL_IN = { a: $("goal-a"), b: $("goal-b") };
 for (const [k, input] of Object.entries(GOAL_IN)) {
   input.onchange = () => {
+    if (!snap) return;
     const g = Number(input.value), [lo, hi] = snap.goal_range;
     if (input.value === "" || !(g >= lo && g <= hi)) { input.value = snap.goals[k]; return; }
     send({ type: "set", goals: { [k]: g } });

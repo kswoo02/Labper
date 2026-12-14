@@ -491,3 +491,5 @@
 2026-12-14 19:40 | 변경 | (사용자: 붓기·흔들어 섞기가 한 과정에 다 들어감) 웹 화면: '섞는 방식(그냥 붓기/흔들어서 섞기)' 고르기 없앰 -> 'A 병·B 병 붓는 양(g, 10~320, 기본 120)' 입력. 진행 단계 통 확인->뚜껑 열기->붓기->뚜껑 닫기->섞기 5 칸(통 확인 = full_process2 의 check_ 단계). server: goals 저장·검사, 늘 part=open,pour,lid,shake + a,b 로 시작. web_runner: start 의 a·b 를 a= b= 로 넘김, 붓기가 있는데 붓는 양이 없거나 범위 밖이면 거부(HMI 는 아직 a·b 를 안 보내 붓기 포함 시작은 거부됨). run_status 에 check_ -> '통 확인'. backend 테스트 55 개 통과(test_server 는 이 PC 에 fastapi 가 없어 가짜 모듈로), labper 빌드. 브라우저·실제 로봇 확인 전 | 빌드
 2026-12-14 19:14 | 변경 | (사용자: full_process 로 이름 바꾸기) full_process2 -> full_process (명령 ros2 run labper full_process, web_runner 가 부르는 이름, backend 화면 단계 이름도). 예전 기록 이름 full_process2 는 backend·hmi 에서 계속 '전체 과정' 으로 읽음 | 빌드·테스트
 2026-12-14 19:14 | 변경 | (사용자: 지금 코드로 push) rokey->labper 합치기, full_process 이름 바꾸기 커밋·푸시 | 확인
+2026-12-14 19:50 | 변경 | 웹 화면: 서버 연결이 끊기면 붓는 양 입력도 막음(끊긴 중 고치면 오류 나던 것). app.js 문법 확인(gjs) | 확인
+2026-12-14 19:16 | 변경 | (사용자: 같이 push) 웹 붓는 양 입력·연결 끊김 처리·기록 커밋·푸시 (나머지는 1c8c7ba 에 이미 들어감) | 확인
