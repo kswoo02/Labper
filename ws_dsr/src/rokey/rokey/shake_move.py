@@ -36,7 +36,7 @@ from rokey.pour_move import (
     A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
     OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROBOT_ID, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL,
     B_X, MOUTH_Z, SLOW, START_J, STEP_JUMP, TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN,
-    Gripper, RunLog, append_csv, at, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
+    Gripper, RunLog, append_csv, at, feel, pos_gap, r2, rot_gap, rot_zyz, stop_robot,
     dsr_set_mode, dsr_set_tcp, dsr_set_tool)
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
@@ -349,16 +349,7 @@ def run(node, auto, log, from_here=False, check=None):
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] 세운 자세로", lambda: twist(mix_j)),
         ]
     def try_grip():
-        """잡아 보고 바로 다 벌림. 잡힌 폭이 10 mm 넘으면 통이 있음 (빈손이면 손가락끼리 맞닿음)"""
-        if real:
-            got = rg.move(0.0, GRIP_FORCE)
-            w = rg.width()
-            check["통"] = bool(got and w > 10.0)
-            print(f"   통: {'있음' if check['통'] else '없음'} (잡힌 폭 {w:.1f} mm)", flush=True)
-            open_first()
-        else:
-            check["통"] = True
-            print("   (가상 로봇: 그리퍼 건너뜀, 있다고 봄)", flush=True)
+        feel(rg, real, "통", check, log)
 
     if from_here:
         start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
@@ -433,7 +424,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in sys.argv[1:], prefix="shake_")
-    sig = run_signal.RunSignal("shake_move").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("shake_move").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log)

@@ -13,30 +13,30 @@
 #   (디스커버리 서버를 쓰는 설정으로 sodreal 을 켰다면 터미널 2 도 그 설정과 똑같이 할 것. 다르면 "기다리는 중" 만 나옴)
 #
 # [실행] 터미널 2 (위의 unset, export, source 세 줄을 먼저 입력)
-#   ros2 run labter lid_open         동작마다 Enter 를 눌러야 진행 (처음에는 이걸로)
-#   ros2 run labter lid_open auto    처음에 Enter 한 번만 누르고 끝까지 진행
+#   ros2 run labper lid_open         동작마다 Enter 를 눌러야 진행 (처음에는 이걸로)
+#   ros2 run labper lid_open auto    처음에 Enter 한 번만 누르고 끝까지 진행
 #   뒤에 번호를 붙이면 그 자리의 뚜껑 (lid_open 2, lid_open 2 auto). 안 붙이면 1번
 # [놓는 곳만] 뚜껑 놓는 위치로 가기만 함. 그리퍼는 건드리지 않음. 실제 로봇에서도 되고, 동작마다 Enter
-#   ros2 run labter lid_open go=place
+#   ros2 run labper lid_open go=place
 # [뚜껑 다시 잡기] 놓아 둔 뚜껑을 같은 자리에서 잡아 들고 물러남 (뚜껑을 잡은 채 끝남)
-#   ros2 run labter lid_open go=pick
+#   ros2 run labper lid_open go=pick
 # [뚜껑 닫기] 놓아 둔 뚜껑을 잡아 통 위로 가져가 내려놓고, 순응제어로 살짝 누르면서
 #              왼쪽으로 돌려 나사산이 맞는 곳을 찾고(뚜껑이 툭 내려앉음) 오른쪽으로 돌려 잠근 뒤
 #              그리퍼를 열고 위로 올라감. 덜 잠긴 것 같으면 놓기 전에 물어봄
-#   ros2 run labter lid_open go=close    이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀
+#   ros2 run labper lid_open go=close    이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀
 # [한 번에] 뚜껑 열기 -> 내려놓기 -> 다시 잡기 -> 닫고 잠그기 -> 그리퍼 열고 위로 (통은 잡지 않음)
-#   ros2 run labter lid_open go=all      뒤에 auto 를 붙이면 처음 Enter 한 번만
+#   ros2 run labper lid_open go=all      뒤에 auto 를 붙이면 처음 Enter 한 번만
 # [속도] speed=1 이 기본, speed=1.5, speed=2 처럼 배율로 올림 (0.3 ~ 3). 뚜껑/통에 닿는 동작은 최대 1.5배까지만
-#   ros2 run labter lid_open 1 speed=1.5
+#   ros2 run labper lid_open 1 speed=1.5
 # [일부만] 가상 로봇(sodvir)에서만 됨. 고른 단계의 시작 자세로 바로 간 뒤 그 단계만 실행
-#   ros2 run labter lid_open step=7          7번 단계만
-#   ros2 run labter lid_open step=5-8 auto   5~8번 단계를 이어서
+#   ros2 run labper lid_open step=7          7번 단계만
+#   ros2 run labper lid_open step=5-8 auto   5~8번 단계를 이어서
 #   뚜껑 열기     1 시작좌표  2 벌리기  3 물러난 위쪽  4 뚜껑 위  5 내려가기  6 잡기  7 돌리기  8 올리기
 #   내려놓기      9 뒤로 물러나기  10 놓을 자리 쪽으로  11 놓을 자리 위  12 내려놓기  13 놓기
 #                14 빈손으로 올라와 물러나기  15 그리퍼 다 벌리기
 #   통 잡기      16 시작좌표  17 통 위로 이동  18 그리퍼 벌리기  19 내려가기  20 통 잡기  21 위로 들기
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 것은 놓지 않음)
-# [기록] 실행할 때마다 화면 내용이 ~/ws_cobot_pjt/R_D2/labter/run_logs 에 저장됨 (파일 이름 끝: 완료 / 중단 / 오류, 전체 목록은 all_runs.log)
+# [기록] 실행할 때마다 화면 내용이 ~/ws_cobot_pjt/R_D2/labper/run_logs 에 저장됨 (파일 이름 끝: 완료 / 중단 / 오류, 전체 목록은 all_runs.log)
 # [끝난 뒤] 통을 손으로 받치고 key_move 의 H 로 놓기. 놓기 전에는 다시 실행되지 않음
 # ============================================================
 import contextlib
@@ -50,11 +50,11 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 
 # 로봇 설정(DR_init), 그리퍼, 정지 명령은 slot_move 것을 그대로 씀
-from labter import collision
-from labter.key_move import ELBOW_MAX, ELBOW_MIN, KeyMove, posx_to_tf
-from labter.run_log import Log, phase
-from labter.slot_move import GRIP_FORCE as BODY_FORCE
-from labter.slot_move import OPEN_FORCE, ROBOT_ID, START_J, TCP, TOOL, Gripper, stop_robot
+from labper import collision
+from labper.key_move import ELBOW_MAX, ELBOW_MIN, KeyMove, posx_to_tf
+from labper.run_log import Log, phase
+from labper.slot_move import GRIP_FORCE as BODY_FORCE
+from labper.slot_move import OPEN_FORCE, ROBOT_ID, START_J, TCP, TOOL, Gripper, stop_robot
 
 # --- 뚜껑 자리 (key_move 에서 딴 "내려와서 잡는 곳" 의 좌표와 관절값) ---
 # 다른 뚜껑은 여기에 번호와 잡는 곳만 추가하면 됨. 위에서 대기하는 곳은 WAIT_UP 으로 자동 계산

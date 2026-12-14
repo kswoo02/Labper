@@ -1,7 +1,7 @@
 // pm2 설정: 실행 구간 수집기 상시 실행 (이 PC)
 //   처음 한 번: pm2 start ecosystem.config.js && pm2 save       (pm2 는 ~/.cn7/node/bin 에 있음: export PATH=$HOME/.cn7/node/bin:$PATH)
 //   확인: pm2 ls / pm2 logs rd2-collector            코드를 고친 뒤: pm2 restart rd2-collector
-// 다른 PC 에서 labter 프로그램(lid_open 등)을 실행하면 /labter/run 신호로 시작·끝을 받아 그동안만 녹화한다.
+// 다른 PC 에서 labper 프로그램(lid_open 등)을 실행하면 /labper/run 신호로 시작·끝을 받아 그동안만 녹화한다.
 module.exports = {
   apps: [{
     // R_D2 전용 MinIO(silo) 서버: S3 API 9100, 콘솔 9101. 설치·설정은 bash backend/minio/setup.sh (cn7-minio 와 별개)

@@ -23,7 +23,7 @@
 # [기록] logs/pour_target.csv (읽은 값마다), pour_target_torque.csv (관절 토크), pour_target_steps2.csv (단계마다),
 #        pour_target_lift.csv (들 때), pour_target_runs.csv (병마다)
 #        pour.db: pour_runs (병마다, J5 값 포함), pour_target_steps (단계마다)
-#        /labter/probe : 읽은 값마다 JSON (관제 PC 수집기가 MinIO 녹화에 실음)
+#        /labper/probe : 읽은 값마다 JSON (관제 PC 수집기가 MinIO 녹화에 실음)
 # ============================================================
 import datetime
 import json
@@ -110,9 +110,9 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
     오류가 나도 그때까지 결과는 log.target_res 에 남음. move_kw 는 pour_move.run 으로 (from_here, to_home)"""
     res = log.target_res = {}
     pub = None
-    if os.environ.get("LABTER_RECORD", "1") != "0":
+    if os.environ.get("LABPER_RECORD", "1") != "0":
         from std_msgs.msg import String
-        pub = node.create_publisher(String, "/labter/probe", 100)
+        pub = node.create_publisher(String, "/labper/probe", 100)
     S, tol = P["settle"], P["tol"]
 
     def probe(dr, line, force, pos, tilted, real, log):

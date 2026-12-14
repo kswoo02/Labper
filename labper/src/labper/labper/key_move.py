@@ -14,7 +14,7 @@
 #   unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 #   export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 #   source ~/ws_cobot_pjt/ws_dsr/install/setup.bash
-#   ros2 run labter key_move
+#   ros2 run labper key_move
 #
 # [키] 톡 누르면 조금만 이동하고 멈춤. 누르고 있으면 부드럽게 계속 가고, 손을 떼면 멈춤
 #   스페이스 : 급정지 + 잠금 (Enter 를 눌러야 다시 움직임)
@@ -81,7 +81,7 @@ from dsr_msgs2.srv import (CheckMotion, GetCurrentPosx, GetLastAlarm, GetRobotSt
                            MoveJoint, MoveLine, MoveStop, SetCtrlBoxDigitalOutput, SetCurrentTcp, SetCurrentTool,
                            SetRobotControl, SetRobotMode)
 
-from labter.run_log import Log
+from labper.run_log import Log
 
 # ===== 설정 =====
 ROBOT_ID = "dsr01"

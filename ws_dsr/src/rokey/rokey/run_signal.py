@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""실행 신호: 프로그램이 도는 동안 /labter/run 토픽으로 시작·진행·끝을 알림.
+"""실행 신호: 프로그램이 도는 동안 /labper/run 토픽으로 시작·진행·끝을 알림.
 관제 PC 의 수집기(pm2 rd2-collector)가 이 신호를 듣고 그동안의 /dsr01/joint_states 를 저장해 MinIO 로 올림.
-이 파일은 신호만 냄 (관절값 파일은 만들지 않음). labter/run_log.py 의 JointRecorder 와 같은 형식이라 수집기는 그대로 씀.
+이 파일은 신호만 냄 (관절값 파일은 만들지 않음). labper/run_log.py 의 JointRecorder 와 같은 형식이라 수집기는 그대로 씀.
 제어 노드와 따로 자기 ROS 컨텍스트·스레드를 써서 제어 spin 에 끼지 않음. 어떤 오류도 예외로 내지 않음 (로봇 동작이 막히면 안 됨).
-끄려면 환경변수 LABTER_RECORD=0.
+끄려면 환경변수 LABPER_RECORD=0.
 
 신호 (std_msgs/String, JSON): {"run": 실행 id, "event": "start"|"alive"|"end", "name": 프로그램, "phase": 단계, "result": 완료/중단/오류}
 """
@@ -12,7 +12,7 @@ import os
 import threading
 import time
 
-RUN_TOPIC = "/labter/run"
+RUN_TOPIC = "/labper/run"
 ALIVE_S = 1.0               # 실행 중 이 주기로 진행 신호를 보냄
 DEFAULT_DOMAIN = 60         # 이 프로젝트의 ROS 도메인. 환경변수 ROS_DOMAIN_ID 가 없을 때만 씀
 
@@ -47,7 +47,7 @@ class RunSignal:
 
     def start(self):
         global _current
-        if os.environ.get("LABTER_RECORD", "1") == "0":
+        if os.environ.get("LABPER_RECORD", "1") == "0":
             return self
         _current = self
         self._thread = threading.Thread(target=self._run, daemon=True)

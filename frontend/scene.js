@@ -9,7 +9,7 @@ const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리�
 const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중" };
 
 // ---- 작업대 배치 (미터, z 위쪽, 로봇 베이스가 원점) ----
-// 맵 좌표는 labter/grid_coordinates.json (15cm 격자, mm, 베이스 기준). 백엔드가 /api/grid 로 내준다.
+// 맵 좌표는 labper/grid_coordinates.json (15cm 격자, mm, 베이스 기준). 백엔드가 /api/grid 로 내준다.
 // 행,열 = "0,0" (slot_move 1번), "0,1", "1,3" (lid_open 통). 파일이 바뀌면 새로고침만으로 따라온다.
 const GRID = await fetch("/api/grid").then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!GRID) console.error("격자 좌표(/api/grid)를 읽지 못했다. 맵의 통 위치가 기본값으로 그려진다.");

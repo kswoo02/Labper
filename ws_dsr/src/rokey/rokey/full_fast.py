@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # full_fast: full_process2 를 최대 속도로 돌려 보는 시험 (2026-12-14 사용자: "붓는 거 빼고 다 100")
-#   원래 코드(full_process2, pour_move, pour_target, lid_close, shake_move, labter lid_open)는 고치지 않음.
+#   원래 코드(full_process2, pour_move, pour_target, lid_close, shake_move, labper lid_open)는 고치지 않음.
 #   실행할 때만 각 모듈의 속도 값을 아래 값으로 바꾼 뒤 full_process2.main() 을 그대로 부름.
 #   그대로 둔 것 (붓기): 붓기 위치로 내려가기(40 mm/s), 기울이기·돌아오기·재기 전부 (pour_target 값 그대로)
 #   뚜껑(열기·닫기)의 SLOW 는 그대로: 순응제어로 뚜껑을 돌리며 올라가는 동작·뚜껑 잡으러 내려가기에 같이 쓰여서
@@ -32,10 +32,10 @@ def apply():
     """각 모듈의 속도 값을 바꿈 (이 실행에서만)"""
     mods = list(FAST_VALUES)
     try:
-        from labter import lid_open
+        from labper import lid_open
         mods.append((lid_open, {"VEL_J": JOINT_V, "ACC_J": JOINT_A, "FAST": LINE}))
     except ImportError:
-        print("!! labter 를 못 찾음 (열기는 원래 속도): source ~/ws_cobot_pjt/R_D2/labter/install/setup.bash", flush=True)
+        print("!! labper 를 못 찾음 (열기는 원래 속도): source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash", flush=True)
     for mod, vals in mods:
         old = {k: getattr(mod, k) for k in vals}
         for k, v in vals.items():

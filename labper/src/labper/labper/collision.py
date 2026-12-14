@@ -3,10 +3,10 @@
 # collision: 충돌로 로봇이 멈췄을 때 사람이 확인하고 Enter 를 누르면 복구해서 이어서 함
 #   - 충돌 감지는 제어기가 함 (알람 7060 등). 제어기가 로봇을 세우면 상태가 서보 꺼짐(3)이나 안전 정지(5)가 됨
 #   - 이 파일은 그 상태를 알아채고, Enter 를 받으면 서보 켜기/안전 정지 해제 -> 자동 모드로 되돌림
-#     (labter key_move 의 복구 순서와 같음. 한계 위반(9, 10)은 관절을 되돌려야 해서 여기서 하지 않음)
+#     (labper key_move 의 복구 순서와 같음. 한계 위반(9, 10)은 관절을 되돌려야 해서 여기서 하지 않음)
 #   - 그리퍼는 건드리지 않음 (잡은 병·뚜껑은 잡은 채 그대로)
-#   - (labter 는 rokey 에 의존하지 않아서 rokey/rokey/collision.py 를 그대로 복사해 둠. 고칠 때 둘 다 고칠 것)
-#   - pour_move, lid_close, shake_move, labter lid_open 이 같이 씀:
+#   - (labper 는 rokey 에 의존하지 않아서 rokey/rokey/collision.py 를 그대로 복사해 둠. 고칠 때 둘 다 고칠 것)
+#   - pour_move, lid_close, shake_move, labper lid_open 이 같이 씀:
 #       finish() 에서 멈춘 것을 알면 recover() 후 같은 목표를 다시 보냄 (이동 1개만 다시)
 #       step() 은 이동이 아닌 동작(그리퍼, 힘 제어 등) 중에 멈춘 경우 그 단계를 처음부터 다시 함
 # ============================================================
@@ -29,8 +29,8 @@ count = [0]   # 이번 실행에서 복구한 횟수
 
 
 def wait_answer(what):
-    """계속하라는 답을 기다림. 터미널에서는 Enter. 화면(web_runner)에서 시작했으면 LABTER_RESUME_FILE 이 생길 때까지"""
-    path = os.environ.get("LABTER_RESUME_FILE")
+    """계속하라는 답을 기다림. 터미널에서는 Enter. 화면(web_runner)에서 시작했으면 LABPER_RESUME_FILE 이 생길 때까지"""
+    path = os.environ.get("LABPER_RESUME_FILE")
     if not path:
         input(ASK)
         return

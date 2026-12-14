@@ -21,7 +21,7 @@ MOVE_REQUIRES_AUTO = False    # True 면 홈/목표 이동은 자동 모드에�
 FORCE_PLOT_MAX_N = 120        # 외력 그래프 위쪽 끝 [N]
 LATENCY_PLOT_MAX_MS = 200     # 지연 그래프 위쪽 끝 [ms]
 
-# RG2 그리퍼 (Compute Box, 읽기 전용 모니터). labter/key_move.py 와 같은 값
+# RG2 그리퍼 (Compute Box, 읽기 전용 모니터). labper/key_move.py 와 같은 값
 RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
 RG_POLL_MS = 1000         # 그리퍼 상태를 읽는 주기 [ms]
 
@@ -33,7 +33,7 @@ SOURCES = [
     ("onrobot_joint_states", "토픽",   "/onrobot_joint_states",                 "(화면에서 안 씀, 수신 확인용)"),
     ("error",                "토픽",   "/dsr01/error",                          "알람·로그 (컨트롤러 오류)"),
     ("robot_disconnection",  "토픽",   "/dsr01/robot_disconnection",            "알람·로그 (로봇 연결 끊김)"),
-    ("labter_run",           "토픽",   "/labter/run",                           "(화면에서 안 씀, labter 실행 신호 확인용)"),
+    ("labper_run",           "토픽",   "/labper/run",                           "(화면에서 안 씀, labper 실행 신호 확인용)"),
     ("state",                "서비스", "system/get_robot_state",                "로봇 상태, 지연, 손실률"),
     ("get_mode",             "서비스", "system/get_robot_mode",                 "수동/자동 모드"),
     ("speed_mode",           "서비스", "system/get_robot_speed_mode",           "속도 제한 상태"),

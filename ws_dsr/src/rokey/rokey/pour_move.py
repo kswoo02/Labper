@@ -302,6 +302,27 @@ def pour_poses():
     return [tcp[0], tcp[1], tcp[2], a, b, c], [tcp[0], tcp[1], tcp[2], a, b, c + TILT_DEG]
 
 
+SIM_MISSING = "RD2_SIM_MISSING"   # 가상 로봇 시험용: 이 환경변수에 적은 자리(A,B,통)는 통이 없는 것으로 봄
+
+
+def feel(rg, real, name, found, log):
+    """통 확인 (2026-12-14): 잡는 자리에서 그리퍼를 닫아 보고 잡혔는지만 found[name] 에 적음. 들지 않고 바로 다시 벌림.
+    잡힌 폭이 10 mm 이하면 빈손으로 손가락끼리 맞닿은 것으로 봄. 가상 로봇은 SIM_MISSING 환경변수로 '없음' 을 흉내 냄"""
+    w = None
+    if real:
+        ok = rg.move(0.0, GRIP_FORCE)
+        w = rg.width()
+        ok = bool(ok and w > 10.0)
+        rg.move(OPEN_WIDTH, OPEN_FORCE)
+    else:
+        ok = name not in [s.strip() for s in os.environ.get(SIM_MISSING, "").split(",")]
+    found[name] = ok
+    print(f"   {name}: " + ("있음" if ok else "!! 없음 (그리퍼가 빈손으로 닫힘)")
+          + ("" if w is None else f"  폭 {w:.1f} mm") + ("" if real else " (가상 로봇: 흉내)"), flush=True)
+    if log.cur:
+        log.cur["width"] = w
+
+
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
         check=None):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
@@ -648,16 +669,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         return steps_p
 
     def try_grip(name):
-        """잡아 보고 바로 다 벌림. 잡힌 폭이 10 mm 넘으면 병이 있음 (빈손이면 손가락끼리 맞닿음)"""
-        if real:
-            got = rg.move(0.0, GRIP_FORCE)
-            w = rg.width()
-            check[name] = bool(got and w > 10.0)
-            print(f"   {name}: {'있음' if check[name] else '없음'} (잡힌 폭 {w:.1f} mm)", flush=True)
-            open_first()
-        else:
-            check[name] = True
-            print("   (가상 로봇: 그리퍼 건너뜀, 있다고 봄)", flush=True)
+        feel(rg, real, name, check, log)
 
     def check_steps(name, P_X):
         return [(name, "확인", f"{name} 자리 위 {LIFT:g} mm 로 관절 이동", lambda: joint(up_j[name])),
@@ -751,7 +763,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in sys.argv[1:])
-    sig = run_signal.RunSignal("pour_move").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("pour_move").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log)

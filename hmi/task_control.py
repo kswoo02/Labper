@@ -1,6 +1,6 @@
 """HMI 의 작업 시작·중단·이어서: 로봇 노트북 web_runner 의 상태를 보고 버튼과 문구를 정한다. ROS·Qt 를 모른다."""
 ALIVE_S = 3.5                                  # web_runner 는 1초마다 상태를 보낸다
-CMD_TOPIC, RUNNER_TOPIC = "/labter/cmd", "/labter/runner"      # rokey/web_runner.py 와 같은 이름
+CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # rokey/web_runner.py 와 같은 이름
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"))
 
 

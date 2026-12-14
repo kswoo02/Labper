@@ -98,7 +98,7 @@ def test_bad_parts_are_refused_and_phase_is_forwarded(tmp_path):
 
 FAKE_WAIT = """
 import os, sys, time
-path = os.environ.get("LABTER_RESUME_FILE")
+path = os.environ.get("LABPER_RESUME_FILE")
 if not path:
     print("복구 답을 받을 길 없음", flush=True); sys.exit(1)
 try:
@@ -147,7 +147,7 @@ def test_stop_while_waiting(tmp_path):
 
 
 def test_start_without_resume_keeps_old_behaviour(tmp_path, monkeypatch):
-    monkeypatch.delenv("LABTER_RESUME_FILE", raising=False)
+    monkeypatch.delenv("LABPER_RESUME_FILE", raising=False)
     r = waiting_runner(tmp_path, resume=False)
     assert wait_idle(r)["result"] == "오류"
 

@@ -1,4 +1,4 @@
-"""/labter/run 신호(JSON 문자열)로 지금 어떤 작업이 돌고 있는지 추적한다. ROS·Qt 를 모른다(시험하기 쉽게).
+"""/labper/run 신호(JSON 문자열)로 지금 어떤 작업이 돌고 있는지 추적한다. ROS·Qt 를 모른다(시험하기 쉽게).
 
 신호: {"run": 실행 id, "event": "start"|"alive"|"end", "name": 프로그램, "phase": 단계, "result": 완료/중단/오류}
  - alive 는 2초마다 온다. timeout_s 동안 신호가 없으면 '끊김'으로 닫는다. 다른 run 이 오면 앞의 것을 '끊김'으로 닫는다.

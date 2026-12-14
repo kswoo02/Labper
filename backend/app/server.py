@@ -23,7 +23,7 @@ from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 화면 파일은 저장소 루트의 frontend/ (환경변수 LABPER_FRONTEND 로 바꿀 수 있다)
-GRID_JSON = os.path.abspath(os.path.join(HERE, "..", "..", "labter", "grid_coordinates.json"))   # 15cm 격자 좌표 (mm)
+GRID_JSON = os.path.abspath(os.path.join(HERE, "..", "..", "labper", "grid_coordinates.json"))   # 15cm 격자 좌표 (mm)
 ACK_TIMEOUT_S = 5.0          # 시작 명령을 보낸 뒤 실행 노드가 답하기를 기다리는 시간
 FRONTEND = os.environ.get("LABPER_FRONTEND") or os.path.abspath(os.path.join(HERE, "..", "..", "frontend"))
 

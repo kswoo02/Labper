@@ -9,7 +9,7 @@ sodreal
 unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 sod
-ros2 run labter key_move
+ros2 run labper key_move
 
 
 정지 / 기본
@@ -51,7 +51,7 @@ ros2 run labter key_move
 unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 sod
-ros2 run labter key_move
+ros2 run labper key_move
 
 ========================================================
 상대좌표 따는 법

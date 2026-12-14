@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # full_process2: (시험용, 원본 full_process 는 그대로) 네 프로그램을 차례로 실행 (모두 격자 (3,1) 의 빈 통 하나를 다룸)
-#   1) 열기   (labter lid_open) : 빈 통의 닫힌 뚜껑을 돌려 열고 놓는 곳(PLACE_X)에 내려놓기 -> 그리퍼 벌리기
+#   1) 열기   (labper lid_open) : 빈 통의 닫힌 뚜껑을 돌려 열고 놓는 곳(PLACE_X)에 내려놓기 -> 그리퍼 벌리기
 #      (lid_open 1~14단계. 통 잡는 좌표만 비워서 부르므로 통은 잡지 않음. lid_open.py 는 고치지 않음)
 #   2) 붓기   (pour_target, 12-14 저녁부터) : A(0,0) 를 잡아(병 위에서 똑바로 내려가) 빈 통에 a g 붓고 제자리에 놓기 -> B(1,0) 은 b g
 #      목표량은 손목 J5 로 판단 (저울 입력 없음). 처음 깊이는 들 때 잰 병 무게로 -> 바로 뚜껑 닫기로 (깔때기 기다림 없음)
 #   3) 닫기   (lid_close)  : 놓아 둔 뚜껑을 잡아 빈 통에 닫고 잠그기
 #   4) 섞기   (shake_move) : 빈 통을 잡아 J6 으로 기울여 섞고 제자리에 놓기
 # 각 부분은 원래 프로그램의 run() 을 그대로 부름 (동작, 경로 검사, 기록 모두 원래 코드 그대로).
-# 열기는 labter 패키지를 쓰므로 터미널 2 에서 labter 도 source 할 것:
-#   source ~/ws_cobot_pjt/R_D2/labter/install/setup.bash
+# 열기는 labper 패키지를 쓰므로 터미널 2 에서 labper 도 source 할 것:
+#   source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash
 # 부분 사이에는 시작좌표에 들르지 않음 (12-14 저녁): 열기 끝 -> 바로 A 위 / B 위에서 끝 -> 위로 올라가 바로 뚜껑 쪽 /
 #   닫기 끝(통 위) -> 위로 올라가 바로 통 위 높은 곳. 부분만 따로 고르면(part=) 예전처럼 시작좌표에서 시작.
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
@@ -20,6 +20,8 @@
 #                                               (뚜껑이 목표보다 높게 걸렸을 때 등의 확인 질문만 그대로 남음)
 #   ros2 run rokey full_process2 a=120 b=120 nonstop         Enter 없이 바로: 5초 세고 출발해 끝까지 (auto 와 같고 시작 Enter 만 없음)
 #                                               (위의 확인 질문은 안전 때문에 그대로 남음)
+#   ... nocheck                                  시작 전 통 확인을 건너뜀
+#   가상 로봇은 그리퍼가 없어 늘 "있음". 시험할 때는 RD2_SIM_MISSING=B,통 처럼 없는 자리를 줌
 #   ros2 run rokey full_process2 part=lid,shake  고른 부분만 (붓기 없으면 a= b= 필요 없음) (open, pour, lid, shake 중에서, 순서는 항상 열기->붓기->닫기->섞기)
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] 부분별 기록(runs/steps, lid_*, shake_*)에 더해 full_runs.csv 에 통합 실행 1번당 1줄
@@ -38,12 +40,12 @@ from rokey import lid_close, pour_move, pour_target, run_signal, shake_move
 from rokey.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
 def open_lid(node, auto, log):
-    """labter 의 lid_open 을 고치지 않고 그대로 부름 (1번 뚜껑 = 격자 (3,1) 빈 통).
+    """labper 의 lid_open 을 고치지 않고 그대로 부름 (1번 뚜껑 = 격자 (3,1) 빈 통).
     통 잡는 좌표(BODIES)만 비워서, 뚜껑을 열어 놓는 곳에 내려놓고 그리퍼를 벌리는 데(1~14단계)까지만 함"""
     try:
-        from labter import lid_open
+        from labper import lid_open
     except ImportError:
-        raise RuntimeError("labter 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labter/install/setup.bash")
+        raise RuntimeError("labper 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash")
     lid_open.BODIES = {}
     run_signal.phase("open 뚜껑 열고 내려놓기")    # lid_open 은 자기 단계 신호를 내지 않음
     lid_open.run(node, 1, auto, None, 1.0, None)
@@ -152,10 +154,11 @@ def main():
             rclpy.shutdown()
             sys.exit(1)
         skip_step_asks()
-    sig = run_signal.RunSignal("full_process2").start()    # 통합 실행 전체를 한 번에 녹화 (/labter/run)
+    sig = run_signal.RunSignal("full_process2").start()    # 통합 실행 전체를 한 번에 녹화 (/labper/run)
     try:
-        print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
-        check_bottles(node, auto, chosen, goals)
+        if "nocheck" not in args:
+            print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
+            check_bottles(node, auto, chosen, goals)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":

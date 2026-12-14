@@ -43,7 +43,7 @@ cn7-map 의 수집 구조(요약은 DB, 고주파 원본은 MinIO 파일)를 R_D
 - 바이너리는 `~/.cn7/minio/current/` 의 silo·mcli 를 재사용하되, **cn7 의 서버·버킷·계정은 건드리지 않는다.** R_D2 전용 버킷 `rd2-runs`, 전용 업로드 계정을 만든다.
 - 접속 정보는 R_D2 루트 `.env`(`.gitignore` 에 추가, 커밋 제외)에 둔다.
 ### 기록 규칙
-- 새 코드와 설정 변경은 `labter/work.log`, 문제는 `lid_open_troubles.md` 에 적는다. 수집 데이터 자체는 `run_logs/` 와 별개다.
+- 새 코드와 설정 변경은 `labper/work.log`, 문제는 `lid_open_troubles.md` 에 적는다. 수집 데이터 자체는 `run_logs/` 와 별개다.
 
 ## 테스트
 - Recorder 단위 테스트(`backend/tests/`): 가짜 시간/큐로 실행·단계·이벤트 기록, 끝 안 적힌 실행 닫기, 업로드 실패 후 재시도.
