@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_process2 를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
-#   /labter/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake"],"resume":true} / {"type":"stop"} / {"type":"resume"}
+#   /labper/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake"],"resume":true} / {"type":"stop"} / {"type":"resume"}
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
-#   /labter/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
+#   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
 # 실행은 `ros2 run rokey full_process2 nonstop part=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
 # 중단은 Ctrl+C(SIGINT): full_process2 가 로봇을 멈추고 끝낸다.
 # 터미널 입력을 닫아 두므로, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
 # !! 이 노드가 켜져 있으면 웹에서 로봇을 움직일 수 있다. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
 #
-# [실행] (full_process2 와 같은 준비. labter 도 source 할 것)
+# [실행] (full_process2 와 같은 준비. labper 도 source 할 것)
 #   ros2 run rokey web_runner
 # ============================================================
 import collections
@@ -23,7 +23,7 @@ import time
 
 COMMAND = ["ros2", "run", "rokey", "full_process2"]
 PARTS = ("open", "pour", "lid", "shake")
-CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labter/cmd", "/labter/runner", "/labter/run"
+CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
 
@@ -50,7 +50,7 @@ class Runner:
             self.resume()
 
     def on_run(self, msg):
-        """/labter/run: 내가 띄운 실행이면 단계 이름을 전하고, 아니면 다른 프로그램이 도는 중으로 기억함."""
+        """/labper/run: 내가 띄운 실행이면 단계 이름을 전하고, 아니면 다른 프로그램이 도는 중으로 기억함."""
         if self.proc:
             self.phase = msg.get("phase") or self.phase
         elif msg.get("event") == "end":
@@ -72,10 +72,10 @@ class Runner:
             return self._refuse(rid, f"다른 작업({name})이 도는 중입니다")
         self.tail.clear()
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-        env.pop("LABTER_RESUME_FILE", None)
+        env.pop("LABPER_RESUME_FILE", None)
         self.resume_path, self.wait_what = "", None
         if cmd.get("resume") is True:
-            self.resume_path = env["LABTER_RESUME_FILE"] = os.path.join(tempfile.mkdtemp(prefix="labter_"), "resume")
+            self.resume_path = env["LABPER_RESUME_FILE"] = os.path.join(tempfile.mkdtemp(prefix="labper_"), "resume")
         try:
             self.proc = subprocess.Popen(
                 self.command + ["nonstop", "part=" + ",".join(parts)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -130,11 +130,11 @@ class Runner:
 
 
 def open_log():
-    """화면 내용(띄운 프로그램의 출력 포함)을 labter/run_logs 에 남김. labter 를 source 하지 않았으면 없이 돔."""
+    """화면 내용(띄운 프로그램의 출력 포함)을 labper/run_logs 에 남김. labper 를 source 하지 않았으면 없이 돔."""
     try:
-        from labter.run_log import Log
+        from labper.run_log import Log
     except ImportError:
-        print("labter 를 못 찾아 실행 기록(run_logs) 없이 시작함", flush=True)
+        print("labper 를 못 찾아 실행 기록(run_logs) 없이 시작함", flush=True)
         return None
     return Log("web_runner")
 
@@ -146,7 +146,7 @@ def main():
     from std_msgs.msg import String
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = rclpy.create_node("labter_web_runner")
+    node = rclpy.create_node("labper_web_runner")
     log = open_log()
     result = "오류"
     runner = Runner()

@@ -400,7 +400,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in sys.argv[1:], prefix="shake_")
-    sig = run_signal.RunSignal("shake_move").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("shake_move").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log)

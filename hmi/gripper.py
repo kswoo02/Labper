@@ -1,7 +1,7 @@
 """RG2 그리퍼 읽기 전용 모니터.
 
 Compute Box 에 Modbus TCP 로 접속해 상태와 폭만 읽는다 (함수 코드 3 = 읽기). 쓰기 명령은 어디에도 없다.
-1초에 한 번, 짧게 접속했다가 끊는다. labter 의 key_move/lid_open 이 쓰는 주소와 같다.
+1초에 한 번, 짧게 접속했다가 끊는다. labper 의 key_move/lid_open 이 쓰는 주소와 같다.
 """
 import socket
 import struct

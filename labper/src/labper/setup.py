@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = "labter"
+package_name = "labper"
 
 setup(
     name=package_name,
@@ -12,15 +12,15 @@ setup(
     ],
     install_requires=["setuptools"],
     zip_safe=True,
-    maintainer="labter",
+    maintainer="labper",
     maintainer_email="tastestar91@gmail.com",
     description="랩퍼 로봇 제어 (Doosan M0609 + RG2)",
     license="Apache-2.0",
     entry_points={
         "console_scripts": [
-            "key_move = labter.key_move:main",
-            "slot_move = labter.slot_move:main",
-            "lid_open = labter.lid_open:main",
+            "key_move = labper.key_move:main",
+            "slot_move = labper.slot_move:main",
+            "lid_open = labper.lid_open:main",
         ],
     },
 )

@@ -27,8 +27,8 @@
 #        rokey/logs/probe_steps.csv : 단계마다 1줄
 #        pour.db : 끝난 뒤 받는 병 무게를 물음. 입력하면(뚜껑 연 병으로 실제 부은 경우) note "tilt_probe A cont" 로 한 줄 남김.
 #                  막은 병이면 그냥 Enter (남기지 않음)
-#        /labter/probe 토픽 : 읽은 값마다 JSON 하나 (이미 읽은 값을 알리기만 함). 관제 PC 수집기가 녹화 파일 줄에 "probe" 로 실어 MinIO 로 올림
-#                             (LABTER_RECORD=0 이면 안 보냄)
+#        /labper/probe 토픽 : 읽은 값마다 JSON 하나 (이미 읽은 값을 알리기만 함). 관제 PC 수집기가 녹화 파일 줄에 "probe" 로 실어 MinIO 로 올림
+#                             (LABPER_RECORD=0 이면 안 보냄)
 # ============================================================
 import datetime
 import json
@@ -97,9 +97,9 @@ def main():
     log = RunLog(auto, prefix="probe_")
     sig = run_signal.RunSignal("tilt_probe").start()
     pub = None
-    if os.environ.get("LABTER_RECORD", "1") != "0":
+    if os.environ.get("LABPER_RECORD", "1") != "0":
         from std_msgs.msg import String
-        pub = node.create_publisher(String, "/labter/probe", 100)
+        pub = node.create_publisher(String, "/labper/probe", 100)
     points = []          # (반복, 방향, 기울기, Fz 를 g 로 바꾼 값). 요약은 반복마다의 기준이 아닌 그대로의 Fz 로 비교
     way_name = {"tilt": "기울이기", "hold": "유지", "back": "세우기"}
 

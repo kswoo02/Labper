@@ -1,4 +1,4 @@
-"""실행 구간 수집기 (이 PC, 상시). 다른 PC 의 labter 실행(/labter/run 신호)이 있는 동안만 관절값을 파일로 남긴다.
+"""실행 구간 수집기 (이 PC, 상시). 다른 PC 의 labper 실행(/labper/run 신호)이 있는 동안만 관절값을 파일로 남긴다.
 
   pm2 로 상시 실행: pm2 start ecosystem.config.js   (설정은 저장소 루트의 ecosystem.config.js)
   손으로: backend/run_collector.sh
@@ -53,7 +53,7 @@ def main():
     listener.start()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    print(f"[collector] 시작: /labter/run 을 기다림, 저장 폴더 {RUNS_DIR}, MinIO 업로드 {'켜짐' if up.enabled else '꺼짐(RD2_S3_* 없음)'}", flush=True)
+    print(f"[collector] 시작: /labper/run 을 기다림, 저장 폴더 {RUNS_DIR}, MinIO 업로드 {'켜짐' if up.enabled else '꺼짐(RD2_S3_* 없음)'}", flush=True)
     if up.enabled:
         threading.Thread(target=upload_worker, args=(up, q, stop), daemon=True).start()
         for p in up.pending():            # 꺼져 있던 동안 못 올린 것

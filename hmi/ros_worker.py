@@ -3,7 +3,7 @@
 !! 이 PC 에서는 실행해 본 적이 없다. 메인 노트북에서 먼저 `sodvir`(가상 모드)로 확인하고
 !! 그다음 `sodreal` 로 옮길 것. 처음에는 비상정지 버튼에 손을 둔다.
 
-서비스/토픽 이름은 labter(key_move.py)가 실제로 쓰는 것을 따랐다.
+서비스/토픽 이름은 labper(key_move.py)가 실제로 쓰는 것을 따랐다.
     네임스페이스 dsr01, 컨트롤러 접두어 dsr_controller2/
     상태 조회   system/get_robot_state, system/get_robot_mode, aux_control/get_current_posx,
                 aux_control/get_tool_force, 토픽 joint_states
@@ -151,7 +151,7 @@ class RosWorker(QObject):
         self._node.create_subscription(JointState, "/onrobot_joint_states", lambda m: self._note("onrobot_joint_states"), 10)
         self._node.create_subscription(RobotError, "error", self._on_error, 100)
         self._node.create_subscription(RobotDisconnection, "robot_disconnection", self._on_disconnection, 10)
-        self._node.create_subscription(String, "/labter/run", self._on_run, 10)
+        self._node.create_subscription(String, "/labper/run", self._on_run, 10)
         self._cmd_pub = self._node.create_publisher(String, CMD_TOPIC, 10)
         self._node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         self._make_clients()
@@ -213,7 +213,7 @@ class RosWorker(QObject):
             s["fail"] += 1
 
     def _on_run(self, msg):
-        self._note("labter_run")
+        self._note("labper_run")
         self._runs.on_message(msg.data)
 
     def _on_runner(self, msg):
@@ -643,6 +643,6 @@ class RosWorker(QObject):
             "sources": [{"key": k, "hz": s["hz"], "n": s["n"], "fail": s["fail"],
                          "age": None if s["last"] is None else now - s["last"]}
                         for k, s in self._src.items()],
-            "runs": self._runs.snapshot(),                 # 지금 도는 작업, 마지막 작업 (/labter/run 신호)
+            "runs": self._runs.snapshot(),                 # 지금 도는 작업, 마지막 작업 (/labper/run 신호)
             "stamp": now, "seq": self._seq,
         })

@@ -39,7 +39,7 @@
 #   옵션: start=116 (한 번에 가는 각도), step=1.5 (계단 도), settle=1.0, meas=0.5 (s), max_hold=8 (s), dz=5 (mm)
 # [기록] rokey/logs/pour_target.csv : 읽은 값마다 1줄 (단계, 각도, Fz, 그때의 빠진 양 추정)
 #        pour.db : 끝난 뒤 받는 병 무게를 물어 note "pour_target A 80g lead0 +5mm" 로 남김
-#        /labter/probe : 읽은 값마다 JSON (관제 PC 수집기가 MinIO 녹화에 실음)
+#        /labper/probe : 읽은 값마다 JSON (관제 PC 수집기가 MinIO 녹화에 실음)
 # ============================================================
 import datetime
 import json
@@ -132,9 +132,9 @@ def main():
     log = RunLog(auto, prefix="target_")
     sig = run_signal.RunSignal("pour_target").start()
     pub = None
-    if os.environ.get("LABTER_RECORD", "1") != "0":
+    if os.environ.get("LABPER_RECORD", "1") != "0":
         from std_msgs.msg import String
-        pub = node.create_publisher(String, "/labter/probe", 100)
+        pub = node.create_publisher(String, "/labper/probe", 100)
     out = {"est": None, "angle": None, "why": "", "steps": 0}     # 마지막으로 잰 빠진 양, 세운 각도, 세운 이유
 
     def probe(dr, line, force, pos, tilted, real, log):

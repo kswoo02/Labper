@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # full_process2: (시험용, 원본 full_process 는 그대로) 네 프로그램을 차례로 실행 (모두 격자 (3,1) 의 빈 통 하나를 다룸)
-#   1) 열기   (labter lid_open) : 빈 통의 닫힌 뚜껑을 돌려 열고 놓는 곳(PLACE_X)에 내려놓기 -> 그리퍼 벌리기
+#   1) 열기   (labper lid_open) : 빈 통의 닫힌 뚜껑을 돌려 열고 놓는 곳(PLACE_X)에 내려놓기 -> 그리퍼 벌리기
 #      (lid_open 1~14단계. 통 잡는 좌표만 비워서 부르므로 통은 잡지 않음. lid_open.py 는 고치지 않음)
 #   2) 붓기   (pour_move, 경유점 -> 내려가서 J6 로 기울여 붓기) : A(0,0) 를 빈 통에 붓고 제자리에 놓기 -> B(1,0) 도 같게
 #      -> 바로 뚜껑 닫기로 (깔때기 기다림 없음)
 #   3) 닫기   (lid_close)  : 놓아 둔 뚜껑을 잡아 빈 통에 닫고 잠그기
 #   4) 섞기   (shake_move) : 빈 통을 잡아 J6 으로 기울여 섞고 제자리에 놓기
 # 각 부분은 원래 프로그램의 run() 을 그대로 부름 (동작, 경로 검사, 기록 모두 원래 코드 그대로).
-# 열기는 labter 패키지를 쓰므로 터미널 2 에서 labter 도 source 할 것:
-#   source ~/ws_cobot_pjt/R_D2/labter/install/setup.bash
+# 열기는 labper 패키지를 쓰므로 터미널 2 에서 labper 도 source 할 것:
+#   source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash
 # 각 부분은 시작좌표에서 시작해 시작좌표 근처에서 끝남.
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
@@ -41,12 +41,12 @@ from rokey import lid_close, pour_move, run_signal, shake_move
 from rokey.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
 def open_lid(node, auto, log):
-    """labter 의 lid_open 을 고치지 않고 그대로 부름 (1번 뚜껑 = 격자 (3,1) 빈 통).
+    """labper 의 lid_open 을 고치지 않고 그대로 부름 (1번 뚜껑 = 격자 (3,1) 빈 통).
     통 잡는 좌표(BODIES)만 비워서, 뚜껑을 열어 놓는 곳에 내려놓고 그리퍼를 벌리는 데(1~14단계)까지만 함"""
     try:
-        from labter import lid_open
+        from labper import lid_open
     except ImportError:
-        raise RuntimeError("labter 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labter/install/setup.bash")
+        raise RuntimeError("labper 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash")
     lid_open.BODIES = {}
     run_signal.phase("open 뚜껑 열고 내려놓기")    # lid_open 은 자기 단계 신호를 내지 않음
     lid_open.run(node, 1, auto, None, 1.0, None)
@@ -146,7 +146,7 @@ def main():
             rclpy.shutdown()
             sys.exit(1)
         skip_step_asks()
-    sig = run_signal.RunSignal("full_process2").start()    # 통합 실행 전체를 한 번에 녹화 (/labter/run)
+    sig = run_signal.RunSignal("full_process2").start()    # 통합 실행 전체를 한 번에 녹화 (/labper/run)
     try:
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]

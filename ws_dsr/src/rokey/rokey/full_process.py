@@ -83,7 +83,7 @@ def main():
             rclpy.shutdown()
             sys.exit(1)
         skip_step_asks()
-    sig = run_signal.RunSignal("full_process").start()    # 통합 실행 전체를 한 번에 녹화 (/labter/run)
+    sig = run_signal.RunSignal("full_process").start()    # 통합 실행 전체를 한 번에 녹화 (/labper/run)
     try:
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]

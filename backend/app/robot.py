@@ -7,7 +7,7 @@ import json
 import threading
 import time
 
-CMD_TOPIC, RUNNER_TOPIC = "/labter/cmd", "/labter/runner"    # rokey/web_runner.py 와 같은 이름
+CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"    # rokey/web_runner.py 와 같은 이름
 RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
 

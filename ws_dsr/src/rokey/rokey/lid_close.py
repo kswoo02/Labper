@@ -3,7 +3,7 @@
 # lid_close: 뚜껑 놓는 곳(PLACE_X)에 놓아 둔 뚜껑을 잡아 빈 통 위로 가져가 내려놓고,
 #            윗부분을 톡톡 눌러 바로 앉힌 뒤 다시 잡고, 순응제어로 살짝 누르며 오른쪽으로 돌려 잠금
 #            -> 그리퍼 열고 위로 올라감
-# (labter 의 lid_open go=close 를 그대로 옮긴 것. labter 에서 가져오던 시작좌표, TCP, 그리퍼, 정지 명령은
+# (labper 의 lid_open go=close 를 그대로 옮긴 것. labper 에서 가져오던 시작좌표, TCP, 그리퍼, 정지 명령은
 #  pour_move 것을 쓰고, 위로 빠질 때 팔꿈치 검사(key_move) 대신 ikin 으로 갈 수 있는지 확인함)
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
@@ -686,7 +686,7 @@ def main():
     DR_init.__dsr__node = node
     code = 1
     log = RunLog("auto" in args, prefix="lid_")
-    sig = run_signal.RunSignal("lid_close").start()    # /labter/run 신호: 수집기가 그동안 녹화
+    sig = run_signal.RunSignal("lid_close").start()    # /labper/run 신호: 수집기가 그동안 녹화
     result, error = "오류", ""
     try:
         run(node, log.auto, log, speed)

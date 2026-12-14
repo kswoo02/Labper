@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
         page = QWidget(); lay = QHBoxLayout(page); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(16)
         left = QVBoxLayout(); left.setSpacing(16)
 
-        # 현재 작업: /labter/run 신호로 지금 어떤 프로그램의 몇 번째 단계인지 보여 준다
+        # 현재 작업: /labper/run 신호로 지금 어떤 프로그램의 몇 번째 단계인지 보여 준다
         prog, pl = paper(margins=(20, 12, 20, 14), spacing=4)
         top = QHBoxLayout()
         self.lbl_job = label("작업 없음", "pageTitle"); top.addWidget(self.lbl_job); top.addStretch()
@@ -708,7 +708,7 @@ class MainWindow(QMainWindow):
         self.btn_servo = button("서보 켜기")
         self.btn_pause = button("일시정지", "warn")
         self.btn_resume = button("재개", "go")
-        self.btn_stop = button("정지", tip="지금 하던 동작만 멈춥니다. 도는 작업(labter)이 있으면 그 작업도 함께 끄세요")
+        self.btn_stop = button("정지", tip="지금 하던 동작만 멈춥니다. 도는 작업(labper)이 있으면 그 작업도 함께 끄세요")
         self.btn_home = button("홈 위치로", "outline", tip="잠금을 풀고 대기 상태일 때 누를 수 있습니다")
         self.btn_estop = button("비상정지", "danger", "estop",
                                 tip="소프트웨어 정지입니다. 물리 비상정지 스위치를 대신하지 않습니다. 도는 작업이 다음 명령을 보내면 다시 움직일 수 있어 그 작업도 함께 끄세요")

@@ -1,4 +1,4 @@
-"""실행 녹화(이 PC). 다른 PC 에서 labter 프로그램을 실행하면 /labter/run 토픽으로 시작·진행·끝을 알려 옴.
+"""실행 녹화(이 PC). 다른 PC 에서 labper 프로그램을 실행하면 /labper/run 토픽으로 시작·진행·끝을 알려 옴.
 그동안만 /dsr01/joint_states 를 파일 하나에 쌓음: backend/data/runs/<run>_<이름>_<결과>.jsonl
 
 신호 (std_msgs/String, JSON): {"run": 실행 id, "event": "start"|"alive"|"end", "name": 프로그램, "phase": 단계, "result": 완료/중단/오류}
@@ -11,7 +11,7 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
  서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
  "mt"(모터 토크)/"gt"(중력 토크)/"temp"(관절 온도) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
  켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
- "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(rokey tilt_probe)이 /labter/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
+ "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(rokey tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
 import math
@@ -21,8 +21,8 @@ import time
 
 from weight import WeightEstimator
 
-RUN_TOPIC = "/labter/run"
-PROBE_TOPIC = "/labter/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
+RUN_TOPIC = "/labper/run"
+PROBE_TOPIC = "/labper/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
 WEIGH_NAMES = ("pour_unit", "full_process", "full_process2")    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)

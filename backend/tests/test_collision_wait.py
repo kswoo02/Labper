@@ -1,4 +1,4 @@
-"""충돌 복구의 '계속하라는 답' 기다리기. rokey 와 labter 의 복사본 둘 다."""
+"""충돌 복구의 '계속하라는 답' 기다리기. rokey 와 labper 의 복사본 둘 다."""
 import builtins
 import importlib.util
 import os
@@ -7,7 +7,7 @@ import threading
 import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-PATHS = {"rokey": "ws_dsr/src/rokey/rokey/collision.py", "labter": "labter/src/labter/labter/collision.py"}
+PATHS = {"rokey": "ws_dsr/src/rokey/rokey/collision.py", "labper": "labper/src/labper/labper/collision.py"}
 
 
 def load(name):
@@ -20,7 +20,7 @@ def load(name):
 @pytest.mark.parametrize("name", PATHS)
 def test_terminal_asks_for_enter(name, monkeypatch):
     asked = []
-    monkeypatch.delenv("LABTER_RESUME_FILE", raising=False)
+    monkeypatch.delenv("LABPER_RESUME_FILE", raising=False)
     monkeypatch.setattr(builtins, "input", lambda p="": asked.append(p))
     mod = load(name)
     mod.wait_answer("관절 이동")
@@ -31,7 +31,7 @@ def test_terminal_asks_for_enter(name, monkeypatch):
 def test_screen_waits_for_the_file(name, tmp_path, monkeypatch, capsys):
     path = tmp_path / "resume"
     path.write_text("")                                  # 기다리기 전에 남아 있던 답은 치지 않음
-    monkeypatch.setenv("LABTER_RESUME_FILE", str(path))
+    monkeypatch.setenv("LABPER_RESUME_FILE", str(path))
     t = threading.Timer(0.5, path.write_text, args=("",))
     t.start()
     mod = load(name)

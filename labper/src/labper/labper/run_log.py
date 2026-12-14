@@ -1,6 +1,6 @@
-"""실행 기록: 화면에 나오는 글을 시각과 함께 labter/run_logs 에 저장함.
+"""실행 기록: 화면에 나오는 글을 시각과 함께 labper/run_logs 에 저장함.
 실행마다 파일 하나 (이름 끝이 완료 / 중단 / 오류), all_runs.log 에는 실행마다 한 줄.
-같은 이름의 .joints.jsonl 에는 실행하는 동안의 관절값이 쌓임 (JointRecorder, 끄려면 환경변수 LABTER_RECORD=0).
+같은 이름의 .joints.jsonl 에는 실행하는 동안의 관절값이 쌓임 (JointRecorder, 끄려면 환경변수 LABPER_RECORD=0).
 파일을 못 써도 로봇 동작에는 영향이 없음"""
 import json
 import os
@@ -9,12 +9,12 @@ import threading
 import time
 import traceback
 
-LOG_DIR = os.path.expanduser("~/ws_cobot_pjt/R_D2/labter/run_logs")
+LOG_DIR = os.path.expanduser("~/ws_cobot_pjt/R_D2/labper/run_logs")
 
 
 RECORD_HZ = 10      # 관절값을 이 주기로 저장함 [Hz]
 JOINT_TOPIC = "/dsr01/joint_states"
-RUN_TOPIC = "/labter/run"     # 실행 시작·진행·끝 신호 (관제 PC 의 backend 가 듣고 그동안만 녹화함)
+RUN_TOPIC = "/labper/run"     # 실행 시작·진행·끝 신호 (관제 PC 의 backend 가 듣고 그동안만 녹화함)
 ALIVE_S = 1.0               # 실행 중 이 주기로 진행 신호를 보냄
 DEFAULT_DOMAIN = 60     # 이 프로젝트의 ROS 도메인. 환경변수 ROS_DOMAIN_ID 가 없을 때만 씀
 
@@ -62,7 +62,7 @@ class JointRecorder:
             ctx = rclpy.Context()
             rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
                        signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C 는 건드리지 않음
-            node = rclpy.create_node("labter_joint_recorder", context=ctx)
+            node = rclpy.create_node("labper_joint_recorder", context=ctx)
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
             # 다른 PC(관제)가 실행을 알 수 있게 시작·진행·끝을 알림. 늦게 붙은 구독자도 받도록 transient_local
             from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -150,7 +150,7 @@ def phase(name):
         _current.phase(name)
 
 
-NO_RECORD = ("key_move", "web_runner")     # 손으로 움직이는 프로그램, 다른 프로그램을 띄우기만 하는 노드: 관절값 녹화와 /labter/run 신호를 내지 않음 (화면 기록 .log 는 그대로 남음)
+NO_RECORD = ("key_move", "web_runner")     # 손으로 움직이는 프로그램, 다른 프로그램을 띄우기만 하는 노드: 관절값 녹화와 /labper/run 신호를 내지 않음 (화면 기록 .log 는 그대로 남음)
 
 
 class Log:
@@ -169,7 +169,7 @@ class Log:
         global _current
         _current = self
         self.rec = None
-        if self.path and name not in NO_RECORD and os.environ.get("LABTER_RECORD", "1") != "0":
+        if self.path and name not in NO_RECORD and os.environ.get("LABPER_RECORD", "1") != "0":
             self.rec = JointRecorder(self.path[:-4] + ".joints.jsonl",
                                      time.strftime("%Y%m%d_%H%M%S", time.localtime(self.t0)) + f"_{os.getpid()}", name)
             self.rec.start()

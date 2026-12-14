@@ -1,5 +1,5 @@
 {
-  "설명": "labter 코드(lid_open.py, slot_move.py)에 적힌 좌표를 옮긴 것. 이 파일을 고쳐도 로봇 동작은 바뀌지 않음",
+  "설명": "labper 코드(lid_open.py, slot_move.py)에 적힌 좌표를 옮긴 것. 이 파일을 고쳐도 로봇 동작은 바뀌지 않음",
   "기준": {
     "로봇": "m0609",
     "좌표계": "DR_BASE",

@@ -378,3 +378,5 @@
 2026-12-14 16:19 | 변경 | full_process2 맨 앞에 "시작 전 통 확인" 추가: A·B(붓기 때만)·섞는 통 자리에 들어가 그리퍼를 닫아 보고 바로 벌림(들지 않음). 하나라도 없으면 경고 후 아무 부분도 시작하지 않고 끝냄. nocheck 로 건너뜀. pour_move.run·shake_move.run 에 check 인자, pour_move.feel 추가. 가상 로봇은 RD2_SIM_MISSING 으로 없음 흉내 | 코드 수정
 2026-12-14 16:19 | 시험 | 가상 로봇: full_process2 nonstop part=pour, RD2_SIM_MISSING=B | A 있음, B 없음, 통 있음 -> 경고 후 붓기 시작 안 하고 끝남 (99 s)
 2026-12-14 16:19 | 시험 | 가상 로봇: full_process2 nonstop (통 모두 있음) | 통 확인 통과 -> 열기·붓기·닫기·섞기 모두 완료 (540 s). 실제 로봇은 아직
+2026-12-14 17:10 | 변경 | 프로젝트 이름 랩퍼(Labper)에 맞춰 labter -> labper 전부 바꿈: 폴더(labper/), ROS 패키지·import(labper), 토픽(/labper/run, /labper/cmd, /labper/runner, /labper/probe), 환경변수(LABPER_RESUME_FILE, LABPER_RECORD), 문서 경로. 이 파일의 예전 줄은 그대로 둠 | 팀원에게 알림 (사용자). 각 PC 는 pull 뒤 labper 를 새로 빌드하고 source 경로를 labper/install 로 바꿔야 함. 옛 labter/build·install 은 지워도 됨
+2026-12-14 17:10 | 시험 | 가상 로봇: labper 새로 빌드 후 full_process2 nonstop nocheck part=open (from labper import lid_open) / backend 시험 49개, HMI 시험 32개 | 열기 완료 (104 s), 시험 모두 통과. backend test_server 는 이 PC 에 uvicorn 이 없어 못 돌림
