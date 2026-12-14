@@ -11,18 +11,23 @@ import queue
 import signal
 import threading
 
+from backup import Backup
 from run_listener import RunListener, RunRecorder
 from run_status import write_status
 from uploader import Uploader, config_from_env
-from weight import write_weight
+from weight import append_history, write_weight
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS_DIR = os.environ.get("LABPER_RUNS") or os.path.abspath(os.path.join(HERE, "..", "data", "runs"))
 
 
 def upload_worker(up, q, stop):
-    """닫힌 파일을 MinIO 로 올린다 (수신 스레드를 막지 않게 따로). 못 올린 파일은 60초마다 다시 시도."""
+    """닫힌 파일을 MinIO 로 올린다 (수신 스레드를 막지 않게 따로). 못 올린 파일은 60초마다 다시 시도.
+    pour.db 와 무게 추정 이력도 바뀌면 함께 올린다."""
+    backup = Backup(up, os.path.dirname(RUNS_DIR))
     while not stop.is_set():
+        for key in backup.run_once():
+            print(f"[collector] MinIO 백업: {key}", flush=True)
         try:
             path = q.get(timeout=60)
             if not up.upload(path):
@@ -41,7 +46,8 @@ def main():
     q = queue.Queue()
     def weighed(result):
         write_weight(result)
-        print(f"[collector] 병 무게 약 {result['weight_g']} g ({result['bottle']} 자리, 로봇 Z {result['z_g']} g)", flush=True)
+        append_history(result)
+        print(f"[collector] 병 무게 약 {result['weight_g']} g ({result['bottle']} 자리, {result['method']}, Z 만이면 {result['weight_z_g']} g, 로봇 Z {result['z_g']} g)", flush=True)
     rec = RunRecorder(RUNS_DIR, on_closed=q.put if up.enabled else None, on_weight=weighed)
     listener = RunListener(rec)
     listener.start()

@@ -245,22 +245,31 @@ def test_weight_features_and_fit(tmp_path):
     f = ws.features(rows)
     assert abs(f["z"] - 7.0 / ws.G * 1000) < 1e-6 and f["jt"] == [0, -11, -6, 0, 0, 0]       # 각 단계의 마지막 값만 쓴다
     assert ws.features([row(0, "unit_5 빈손", [0, 0, 0, 0, 0, 0])]) is None                    # 든 뒤 값이 없으면 None
-    xs = [400, 400, 450, 450, 500, 500]; ys = [x * 1.1 + 150 for x in xs]
-    fit = ws.fit_line(xs, ys)
-    assert abs(fit["slope"] - 1.1) < 1e-9 and abs(fit["offset"] - 150) < 1e-6 and fit["sd"] < 1e-6 and fit["loo"] < 1e-6
-    assert ws.fit_line([400, 400, 400], [1, 2, 3]) is None and ws.fit_line([1, 2], [1, 2]) is None   # 무게가 한 가지거나 점이 모자라면 직선 없음
     assert ws.corr([1, 2, 3], [2, 4, 6]) == 1.0 or abs(ws.corr([1, 2, 3], [2, 4, 6]) - 1) < 1e-9
 
 
-def test_weight_analyze_empty_bottle_and_db(tmp_path):
+def test_weight_compare_new_estimate_against_scale(tmp_path):
+    import weight_store as ws
+    djt = [0, 0, 0, -0.153, -0.484, 0.024]                       # 저울 500 g 실제 실행의 값
+    def it(scale, z, jt, at):
+        return {"scale_g": scale, "z": z, "jt": jt, "started_at": at}
+    items = [it(500, 739.4, djt, "2026-12-12 16:24:10"), it(500, 739.4, djt, "2026-12-15 09:00:00"),
+             it(80, 120.0, djt, "2026-12-15 09:10:00")]          # 빈 병: 추정 범위 밖
+    a = ws.compare(items)
+    r = a["rows"]
+    assert r[0]["fit"] and not r[1]["fit"] and abs(r[0]["est"] - 500) <= 6 and r[0]["z_only"] == 502
+    assert r[2]["est"] is None
+    assert a["all"]["n"] == 2 and a["new"]["n"] == 1 and abs(a["new"]["rms"] - abs(r[1]["est"] - 500)) < 1e-9
+    assert abs(a["all"]["rms_z"] - 2) < 1e-9 and a["all"]["within"] == 100
+    assert [(g["scale_g"], g["n"]) for g in a["groups"]] == [(80, 0), (500, 2)]
+    assert a["joint_corr"][3] is None or isinstance(a["joint_corr"][3], float)
+    assert ws.compare([])["all"] is None
+    old = ws.compare(items[:1])
+    assert old["new"] is None and any("새로 잰" in w for w in old["warnings"])
+
+
+def test_weight_load_db(tmp_path):
     import sqlite3, weight_store as ws
-    items = [{"scale_g": w, "z": w * 1.2 + 150 + d, "jt": [0, -w / 10, 0, 0, 0, 0], "started_at": f"t{i}"}
-             for i, (w, d) in enumerate([(500, 3), (500, -3), (450, 2), (450, -2), (400, 1), (400, -1), (80, 10), (80, 6)])]
-    a = ws.analyze(items)
-    assert a["empty"]["n"] == 2 and abs(a["empty"]["mean"] - (80 * 1.2 + 150 + 8)) < 1e-9
-    assert abs(a["empty"]["predicted"] - (80 * 1.2 + 150)) < 1e-6                     # 400~500 g 직선을 80 g 으로 연장한 값
-    assert [g["scale_g"] for g in a["groups"]] == [80, 400, 450, 500] and a["joint_corr"][1] is not None
-    assert any("빈 병" in w for w in ws.analyze(items[:6])["warnings"])                # 빈 병이 없으면 경고
     p = tmp_path / "pour.db"
     db = sqlite3.connect(p)
     db.execute("CREATE TABLE pour_runs (run_id TEXT, started_at TEXT, result TEXT, note TEXT, a_before_g REAL, a_robot_g REAL, a_robot_gz REAL, recv_after_g REAL)")

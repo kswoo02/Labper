@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 
@@ -60,3 +61,64 @@ def test_recorder_weighs_only_pour_unit(tmp_path):
         rec.tick(now=t)
     rec.on_message({"run": "p1", "event": "end", "name": "tilt_probe", "result": "완료"}, now=4.0)
     assert got == []
+
+
+# 2026-12-12 16:24 실행의 실제 값 (저울 500 g): Z 739.4 g, J4~J6 토크 차이 [-0.153, -0.484, 0.024] Nm
+DJT = [0.0, 0.0, 0.0, -0.153, -0.484, 0.024]
+
+
+def test_estimate_uses_wrist_torque_at_a():
+    r = w.estimate(739.4, "A", DJT)
+    assert r["method"] == "z+jt" and abs(r["weight_g"] - 500) <= 6 and r["error_g"] == 10
+    assert r["weight_z_g"] == round((739.4 - 174) / 1.126) and r["liquid_g"] == r["weight_g"] - 80
+
+
+def test_estimate_falls_back_to_z_without_torque_or_at_b():
+    for r in (w.estimate(739.4), w.estimate(739.4, "B", DJT)):      # 토크 식은 A 자리 자세에서만 맞췄다
+        assert r["method"] == "z" and r["weight_g"] == r["weight_z_g"] and r["error_g"] == 15
+    assert w.estimate(100, "A", DJT) is None                        # 병이 없으면 토크가 있어도 내지 않는다
+
+
+def test_recorder_passes_torque_read_on_separate_rows(tmp_path):
+    got = []
+    rec = RunRecorder(str(tmp_path), hz=10, on_weight=got.append)
+    def step(t, phase, kind=None, values=None):
+        rec.on_message({"run": "r1", "event": "alive", "name": "pour_unit", "phase": phase}, now=t)
+        if kind:
+            rec.on_extra(kind, values)
+        rec.on_joint([0] * 6)
+        rec.tick(now=t)
+    zero, lift = "unit_5 A 자리로 들어가기 (+X), 빈손 힘 재기", "unit_7 그 자리에서 240 mm 들기, 무게 재기"
+    step(1.0, zero, "force", force(0.0))
+    step(2.0, zero, "jt", [0, 0, 0, 0.9, -2.2, -0.1])
+    step(3.0, lift, "force", force(-739.4 * 9.80665 / 1000))
+    step(4.0, lift, "jt", [0, 0, 0, 0.9 - 0.153, -2.2 - 0.484, -0.1 + 0.024])
+    step(5.0, "unit_8 붓기 위치 위로 가기")
+    assert len(got) == 1 and got[0]["method"] == "z+jt" and abs(got[0]["weight_g"] - 500) <= 6
+
+
+def pour(rec, name, phases_forces, run="r9"):
+    for i, (phase, fz) in enumerate(phases_forces, 1):
+        rec.on_message({"run": run, "event": "alive", "name": name, "phase": phase}, now=float(i))
+        if fz is not None:
+            rec.on_extra("force", force(fz))
+        rec.on_joint([0] * 6)
+        rec.tick(now=float(i))
+
+
+def test_recorder_weighs_full_process_and_names_the_run(tmp_path):
+    for name in ("full_process", "full_process2"):
+        got = []
+        rec = RunRecorder(str(tmp_path), hz=10, on_weight=got.append)
+        pour(rec, name, [("A 자리로 들어가기 (+X), 빈손 힘 재기", 0.2), ("그 자리에서 240 mm 들기, 무게 재기", -6.0), ("붓기 위치 위로 가기", None)])
+        assert len(got) == 1 and got[0]["run"] == "r9" and got[0]["name"] == name
+
+
+def test_history_appends_one_line_per_estimate(tmp_path):
+    p = str(tmp_path / "h.jsonl")
+    w.append_history(dict(w.estimate(739.4, "A", DJT), run="r1", name="pour_unit"), p, now=100.0)
+    w.append_history(w.estimate(624), p, now=200.0)
+    rows = [json.loads(l) for l in open(p, encoding="utf-8")]
+    assert [r["at"] for r in rows] == [100.0, 200.0] and rows[0]["run"] == "r1" and rows[0]["method"] == "z+jt"
+    assert rows[0]["djt"] == DJT and rows[1]["djt"] is None          # 나중에 식을 다시 맞출 수 있게 입력값도 남긴다
+    w.append_history(w.estimate(624), str(tmp_path), now=1.0)       # 쓸 수 없어도 예외를 내지 않는다

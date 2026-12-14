@@ -1,4 +1,4 @@
-"""'무게 추정' 화면: 로봇이 병을 들어 잰 값(Z 힘)이 저울 무게와 얼마나 맞는지 본다. 읽기 전용이다.
+"""'무게 추정' 화면: 지금 쓰는 추정 식(Z 힘 + 손목 토크)이 저울 무게와 얼마나 맞는지 본다. 읽기 전용이다.
 데이터: pour.db(저울 무게) + 실행 기록(로컬 backend/data/runs, 없으면 MinIO). 읽는 일은 느려서 별도 스레드(Job)에서 한다.
 계산은 weight_store.py. 이 화면은 보여 주기만 한다."""
 from PyQt5.QtCore import QPointF, QRectF, Qt
@@ -11,7 +11,7 @@ from runs_page import Job
 from runs_store import RunStore, RunStoreError, parse_rows
 from theme import AMBER, BLUE, GREEN, INK, MUTED, PAPER, RED, RULE
 
-EMPTY_COLOR = "#E08A00"
+NEW_COLOR = "#E08A00"
 GRAY = "#9AA6C0"
 
 
@@ -44,27 +44,26 @@ def _ticks(lo, hi, n=5):
 
 
 class ScatterPlot(QWidget):
-    """저울 무게(가로) 대 로봇이 본 무게(세로). 점 색은 시험 순서(옅음 -> 짙음), 빈 병은 주황."""
+    """저울 무게(가로) 대 추정 무게(세로). 파랑 = 식을 맞춘 데이터, 주황 = 그 뒤에 새로 잰 것."""
 
     def __init__(self):
         super().__init__()
-        self.pts, self.fit = [], None
+        self.pts = []
         self.setMinimumHeight(260)
 
-    def set_data(self, items, fit):
-        self.pts = [(it["scale_g"], it["z"], it["scale_g"] <= ws.EMPTY_MAX_G) for it in items]
-        self.fit = fit
+    def set_data(self, rows):
+        self.pts = [(r["scale_g"], r["est"], not r["fit"]) for r in rows if r["est"] is not None]
         self.update()
 
     def paintEvent(self, e):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        _box(p, w, h, "저울 무게와 로봇이 본 무게", "점 = 실행 1번 · 주황 = 빈 병 · 실선 = 맞춘 직선 · 점선 = 기울기 1")
+        _box(p, w, h, "저울 무게와 추정 무게", "점 = 실행 1번 · 파랑 = 식을 맞춘 데이터 · 주황 = 새로 잰 것 · 선 = 저울과 같음")
         if not self.pts:
             p.setPen(QColor(MUTED)); p.setFont(_font(10)); p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "값이 없습니다"); return
         left, right, top, bot = 64, w - 24, 46, h - 38
         xs = [q[0] for q in self.pts]; ys = [q[1] for q in self.pts]
-        x0, x1 = min(xs) - 20, max(xs) + 20; y0, y1 = min(ys) - 20, max(ys) + 20
+        x0, x1 = min(xs) - 20, max(xs) + 20; y0, y1 = min(ys + xs) - 20, max(ys + xs) + 20
         X = lambda v: left + (v - x0) / (x1 - x0) * (right - left)
         Y = lambda v: bot - (v - y0) / (y1 - y0) * (bot - top)
         p.setFont(QFont("DejaVu Sans Mono", 8))
@@ -76,35 +75,31 @@ class ScatterPlot(QWidget):
             p.setPen(QColor(MUTED)); p.drawText(QRectF(4, Y(t) - 8, left - 10, 16), Qt.AlignRight | Qt.AlignVCenter, f"{t:.0f}")
         p.setPen(QColor(MUTED)); p.setFont(_font(9))
         p.drawText(QRectF(left, h - 18, right - left, 14), Qt.AlignCenter, "저울 무게 (g)")
-        p.save(); p.translate(14, (top + bot) / 2); p.rotate(-90); p.drawText(QRectF(-60, -4, 120, 14), Qt.AlignCenter, "로봇 값 (g)"); p.restore()
-        if self.fit:
-            mx = sum(xs) / len(xs); my = self.fit["slope"] * mx + self.fit["offset"]
-            p.setPen(QPen(QColor(GRAY), 1.2, Qt.DashLine)); p.drawLine(QPointF(X(x0), Y(my + (x0 - mx))), QPointF(X(x1), Y(my + (x1 - mx))))
-            p.setPen(QPen(QColor(BLUE), 2)); p.drawLine(QPointF(X(x0), Y(self.fit["slope"] * x0 + self.fit["offset"])), QPointF(X(x1), Y(self.fit["slope"] * x1 + self.fit["offset"])))
-        n = len(self.pts)
-        for i, (x, y, empty) in enumerate(self.pts):
-            c = QColor(EMPTY_COLOR) if empty else QColor(BLUE).lighter(160 - int(60 * i / max(n - 1, 1)))
-            p.setPen(QPen(QColor(INK), 0.8)); p.setBrush(c); p.drawEllipse(QPointF(X(x), Y(y)), 4.2, 4.2)
+        p.save(); p.translate(14, (top + bot) / 2); p.rotate(-90); p.drawText(QRectF(-60, -4, 120, 14), Qt.AlignCenter, "추정 (g)"); p.restore()
+        p.setPen(QPen(QColor(GRAY), 1.4, Qt.DashLine)); p.drawLine(QPointF(X(x0), Y(x0)), QPointF(X(x1), Y(x1)))
+        for x, y, new in self.pts:
+            p.setPen(QPen(QColor(INK), 0.8)); p.setBrush(QColor(NEW_COLOR if new else BLUE)); p.drawEllipse(QPointF(X(x), Y(y)), 4.2, 4.2)
 
 
 class ResidualPlot(QWidget):
-    """실행 순서(가로) 대 직선과의 차이(세로). 한쪽으로 기울면 시간에 따라 값이 밀린다는 뜻."""
+    """실행 순서(가로) 대 추정 - 저울(세로). 한쪽으로 기울면 시간에 따라 값이 밀린다는 뜻."""
 
     def __init__(self):
         super().__init__()
         self.res, self.cols = [], []
         self.setMinimumHeight(190)
 
-    def set_data(self, items, resid):
-        self.res = list(resid)
-        self.cols = [EMPTY_COLOR if it["scale_g"] <= ws.EMPTY_MAX_G else "#1F56E0" for it in items]
-        self.weights = [it["scale_g"] for it in items]
+    def set_data(self, rows):
+        rows = [r for r in rows if r["est"] is not None]
+        self.res = [r["est"] - r["scale_g"] for r in rows]
+        self.cols = [BLUE if r["fit"] else NEW_COLOR for r in rows]
+        self.weights = [r["scale_g"] for r in rows]
         self.update()
 
     def paintEvent(self, e):
         p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        _box(p, w, h, "실행 순서에 따른 변화", "세로 = 맞춘 직선과의 차이(g). 0 에서 한쪽으로 쏠리면 시간에 따라 값이 밀린 것")
+        _box(p, w, h, "실행 순서에 따른 변화", "세로 = 추정 − 저울 (g). 0 에서 한쪽으로 쏠리면 시간에 따라 값이 밀린 것")
         if not self.res:
             p.setPen(QColor(MUTED)); p.setFont(_font(10)); p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "값이 없습니다"); return
         left, right, top, bot = 64, w - 24, 46, h - 30
@@ -115,10 +110,13 @@ class ResidualPlot(QWidget):
         for t in (-lim * 0.9, 0, lim * 0.9):
             p.setPen(QPen(QColor("#E6ECF7" if t else "#B6C3DD"), 1)); p.drawLine(QPointF(left, Y(t)), QPointF(right, Y(t)))
             p.setPen(QColor(MUTED)); p.drawText(QRectF(4, Y(t) - 8, left - 10, 16), Qt.AlignRight | Qt.AlignVCenter, f"{t:+.0f}")
+        last_text = -100.0                                                          # 마지막으로 적은 글자의 x (겹치면 건너뜀)
         for i, (r, c) in enumerate(zip(self.res, self.cols)):                      # 같은 무게가 이어지는 구간 이름
             if i == 0 or self.weights[i] != self.weights[i - 1]:
                 p.setPen(QPen(QColor(RULE), 1, Qt.DotLine)); p.drawLine(QPointF(X(i) - (right - left) / len(self.res) / 2, top), QPointF(X(i) - (right - left) / len(self.res) / 2, bot))
-                p.setPen(QColor(MUTED)); p.setFont(QFont("DejaVu Sans Mono", 8)); p.drawText(QPointF(X(i) - 2, bot + 14), f"{self.weights[i]:.0f}g")
+                if X(i) - last_text >= 36:
+                    last_text = X(i)
+                    p.setPen(QColor(MUTED)); p.setFont(QFont("DejaVu Sans Mono", 8)); p.drawText(QPointF(X(i) - 2, bot + 14), f"{self.weights[i]:.0f}g")
         for i, (r, c) in enumerate(zip(self.res, self.cols)):
             p.setPen(QPen(QColor(INK), 0.8)); p.setBrush(QColor(c)); p.drawEllipse(QPointF(X(i), Y(r)), 3.6, 3.6)
 
@@ -179,12 +177,12 @@ class WeightPage(QFrame):
         self.status = QLabel(""); self.status.setStyleSheet(f"color:{MUTED}"); root.addWidget(self.status)
         cards = QHBoxLayout(); cards.setSpacing(10)
         self.cards = {}
-        for key, title in (("n", "분석한 실행"), ("slope", "기울기 (이상값 1.0)"), ("offset", "오프셋 (로봇 − 저울)"), ("err", "추정 오차 (한 건 빼고)")):
+        for key, title in (("n", "분석한 실행"), ("err", "추정 오차 (RMS)"), ("new", "새로 잰 것만의 오차"), ("z", "비교: Z 힘만 쓸 때")):
             f, v, s = _card(title); self.cards[key] = (v, s); cards.addWidget(f)
         root.addLayout(cards)
         mid = QHBoxLayout(); mid.setSpacing(10)
         self.scatter = ScatterPlot(); mid.addWidget(self.scatter, 3)
-        self.table = QTableWidget(0, 5); self.table.setHorizontalHeaderLabels(["저울 무게", "건수", "로봇 평균", "흔들림", "로봇−저울"])
+        self.table = QTableWidget(0, 6); self.table.setHorizontalHeaderLabels(["저울 무게", "건수", "추정 평균", "흔들림", "추정−저울", "Z만−저울"])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.verticalHeader().setVisible(False); self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setMinimumWidth(330); mid.addWidget(self.table, 2)
@@ -193,7 +191,6 @@ class WeightPage(QFrame):
         self.joints = JointBars(); self.resid = ResidualPlot()
         low.addWidget(self.joints, 2); low.addWidget(self.resid, 3)
         root.addLayout(low, 2)
-        self.empty_line = QLabel(""); self.empty_line.setWordWrap(True); root.addWidget(self.empty_line)
         self.warn = QLabel(""); self.warn.setWordWrap(True)
         self.warn.setStyleSheet("background:#FFF4D6;border:1px solid #E8C86A;border-radius:4px;padding:8px 12px;color:#5A4300")
         root.addWidget(self.warn)
@@ -235,43 +232,41 @@ class WeightPage(QFrame):
                 text = self._text_of(r["file_id"])
                 self.cache[r["file_id"]] = ws.features(parse_rows(text)) if text else None
             ft = self.cache[r["file_id"]]
-            z = r["robot_gz"] if r["robot_gz"] is not None else (ft["z"] if ft else None)    # 로봇이 6번 읽어 평균 낸 DB 값이 먼저, 없으면 실행 기록에서 복원
-            if z is None:
+            if ft is None:                                   # 수집기가 추정에 쓰는 것과 같은 값(실행 기록)으로만 비교한다
                 skipped += 1; continue
-            items.append({"scale_g": r["scale_g"], "z": z, "jt": ft["jt"] if ft else None, "started_at": r["started_at"]})
+            items.append({"scale_g": r["scale_g"], "z": ft["z"], "jt": ft["jt"], "started_at": r["started_at"]})
         return items, skipped
 
     def _done(self, result):
         items, skipped = result
         self.loaded = True
-        a = ws.analyze(items)
+        a = ws.compare(items)
         self.status.setText(f"붓기 반복(pour_unit) 완료 {len(items)}건" + (f" · 실행 기록을 못 찾은 {skipped}건 뺌" if skipped else ""))
-        fit, ff = a["fit"], a["fit_full"]
-        (v, s) = self.cards["n"]; v.setText(str(a["n"])); s.setText("저울 무게 " + (f"{min(i['scale_g'] for i in items):.0f}~{max(i['scale_g'] for i in items):.0f} g" if items else "-"))
-        (v, s) = self.cards["slope"]
-        v.setText(f"{fit['slope']:.2f}" if fit else "-"); v.setStyleSheet(f"color:{INK if fit and 0.9 <= fit['slope'] <= 1.1 else '#B36B00'};border:none;font-size:22px;font-weight:700")
-        s.setText(f"400 g 이상만: {ff['slope']:.2f}" if ff else "")
-        (v, s) = self.cards["offset"]; v.setText(f"{fit['offset']:+.0f} g" if fit else "-"); s.setText("빈 병·뚜껑 등 일정하게 더해진 값")
-        (v, s) = self.cards["err"]
-        loo = fit["loo"] if fit else None
-        v.setText(f"±{loo:.0f} g" if loo is not None else "-")
-        v.setStyleSheet(f"color:{INK if loo is not None and loo <= 15 else '#B36B00'};border:none;font-size:22px;font-weight:700")
-        s.setText(f"직선 위 흔들림 {fit['sd']:.0f} g" if fit else "")
-        self.scatter.set_data(items, fit)
-        self.resid.set_data(items, a["resid"])
+        all_, new = a["all"], a["new"]
+        scales = [r["scale_g"] for r in a["rows"] if r["est"] is not None]
+
+        def card(key, stats, field, note):
+            (v, s) = self.cards[key]
+            v.setText(f"±{stats[field]:.0f} g" if stats else "-")
+            v.setStyleSheet(f"color:{INK if stats and stats[field] <= 15 else '#B36B00'};border:none;font-size:22px;font-weight:700")
+            s.setText(note)
+        (v, s) = self.cards["n"]; v.setText(str(len(scales))); s.setText(f"저울 무게 {min(scales):.0f}~{max(scales):.0f} g" if scales else "-")
+        card("err", all_, "rms", f"15 g 안 {all_['within']:.0f}% · 치우침 {all_['bias']:+.0f} g" if all_ else "")
+        card("new", new, "rms", f"{new['n']}건 · 15 g 안 {new['within']:.0f}%" if new else "아직 없음")
+        card("z", all_, "rms_z", "예전 방식, 같은 실행")
+        self.scatter.set_data(a["rows"])
+        self.resid.set_data(a["rows"])
         self.joints.set_data(a["joint_corr"])
         self.table.setRowCount(len(a["groups"]))
+        num = lambda v, fmt: "-" if v is None else fmt.format(v)
         for i, g in enumerate(a["groups"]):
             empty = g["scale_g"] <= ws.EMPTY_MAX_G
-            for j, txt in enumerate((f"{g['scale_g']:.0f} g" + (" (빈 병)" if empty else ""), str(g["n"]), f"{g['mean']:.0f} g", f"±{g['sd']:.1f}", f"{g['gap']:+.0f} g")):
+            for j, txt in enumerate((f"{g['scale_g']:.0f} g" + (" (빈 병)" if empty else ""), str(g["n"]), num(g["mean"], "{:.0f} g"),
+                                     num(g["sd"], "±{:.1f}"), num(g["gap"], "{:+.0f} g"), num(g["gap_z"], "{:+.0f} g"))):
                 it = QTableWidgetItem(txt); it.setTextAlignment(Qt.AlignCenter)
                 if empty:
                     it.setBackground(QColor("#FFE9A8"))
                 self.table.setItem(i, j, it)
-        e = a["empty"]
-        self.empty_line.setText(
-            f"<b>빈 병</b> {e['n']}건: 로봇 평균 <b>{e['mean']:.0f} g</b> (저울 {e['scale_g']:.0f} g). 400 g 이상 직선을 이 무게까지 이어 보면 {e['predicted']:.0f} g → 차이 {e['mean'] - e['predicted']:+.0f} g"
-            if e else "<span style='color:%s'>빈 병 측정이 아직 없습니다.</span>" % MUTED)
         self.warn.setText("<b>알아 둘 것</b><br>" + "<br>".join("· " + w for w in a["warnings"]))
 
     def _failed(self, msg):

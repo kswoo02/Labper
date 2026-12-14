@@ -24,7 +24,7 @@ from weight import WeightEstimator
 RUN_TOPIC = "/labter/run"
 PROBE_TOPIC = "/labter/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
-WEIGH_NAMES = ("pour_unit",)    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
+WEIGH_NAMES = ("pour_unit", "full_process", "full_process2")    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)
 CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
@@ -110,21 +110,21 @@ class RunRecorder:
                 row = {"t": round(now, 3), "joints": [round(v, 5) for v in self._joints]}
                 if self._vel is not None:
                     row["vel"] = [round(v, 4) for v in self._vel]
-                force = self._extra.get("force")
+                force, jt = self._extra.get("force"), self._extra.get("jt")
                 row.update(self._extra); self._extra = {}
                 if r["phase"]:
                     row["phase"] = r["phase"]
                 r["file"].write(json.dumps(row, ensure_ascii=False) + "\n")
                 r["rows"] += 1
                 if r["name"] in WEIGH_NAMES:
-                    self._weigh(self.weigher.feed(r["phase"], force))
+                    self._weigh(self.weigher.feed(r["phase"], force, jt))
             except Exception as e:
                 self.error = f"수집 실패: {e}"
 
     def _weigh(self, result):
         if result and self.on_weight:
             try:
-                self.on_weight(result)
+                self.on_weight(dict(result, run=self._run["id"], name=self._run["name"]))
             except Exception as e:
                 self.error = f"무게 알림 실패: {e}"
 

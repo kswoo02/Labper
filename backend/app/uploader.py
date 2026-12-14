@@ -38,16 +38,29 @@ class Uploader:
         if not self.enabled:
             return False
         name = os.path.basename(path)
+        if not self.upload_file(path, self._key(name)):
+            return False
+        try:
+            os.makedirs(os.path.join(self.dir, ".uploaded"), exist_ok=True)
+            open(os.path.join(self.dir, ".uploaded", name), "w").close()
+            self.uploaded += 1
+            return True
+        except Exception as e:
+            self.error = f"업로드 오류: {e}"
+            return False
+
+    def upload_file(self, path, key):
+        """파일 하나를 버킷의 key 로 올린다. 성공하면 True."""
+        if not self.enabled:
+            return False
+        name = os.path.basename(path)
         try:
             u = urlsplit(self.cfg["endpoint"])
             env = dict(os.environ)
             env["MC_HOST_rd2"] = f"{u.scheme}://{quote(self.cfg['access'], safe='')}:{quote(self.cfg['secret'], safe='')}@{u.netloc}"
-            if self.runner([MCLI, "cp", "--quiet", path, f"rd2/{self.cfg['bucket']}/{self._key(name)}"], env) != 0:
+            if self.runner([MCLI, "cp", "--quiet", path, f"rd2/{self.cfg['bucket']}/{key}"], env) != 0:
                 self.error = f"업로드 실패: {name}"
                 return False
-            os.makedirs(os.path.join(self.dir, ".uploaded"), exist_ok=True)
-            open(os.path.join(self.dir, ".uploaded", name), "w").close()
-            self.uploaded += 1
             self.error = ""
             return True
         except Exception as e:
