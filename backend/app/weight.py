@@ -13,6 +13,7 @@ import time
 SLOPE, OFFSET = 1.126, 174.0
 TORQUE_Z, TORQUE_J456, TORQUE_OFFSET = 0.2278, (-318.83, -138.56, -71.48), 213.71   # A 자리 전용
 TORQUE_ERROR_G = 10
+TQ_MNM_PER_G, J23_ERROR_G = 13.39, 10   # A 를 병 드는 자세 빈손과 비교해 잴 때: 무게(g) = -(J2+J3 관절 토크 변화 mNm) / 13.39 (labper/pour_move.py 와 같음, 12-15 12:18~, 저울 19건 오차 약 8 g)
 EMPTY_BOTTLE_G = 80.0              # 빈 병 무게 (저울, 사용자 확인)
 RANGE_G = (250.0, 500.0)           # 확인한 범위 (병 포함)
 ERROR_G = 15
@@ -83,6 +84,10 @@ def estimate(z_g, bottle="A", djt=None, same_pose=False, from_below=False):
     if not 0 < w_z < 1500:
         return None
     w, method, error = w_z, "same_pose" if same_pose else "z", ERROR_G
+    if djt and bottle == "A" and same_pose:                 # pour_move 의 A: J2+J3 관절 토크 (Z 힘은 손목 토크 이력 때문에 약 +200 g)
+        w_t = -1000.0 * (djt[1] + djt[2]) / TQ_MNM_PER_G
+        if 0 < w_t < 1500:
+            w, method, error = w_t, "j23", J23_ERROR_G
     if djt and bottle == "A" and not same_pose:
         w = TORQUE_Z * z_g + sum(k * d for k, d in zip(TORQUE_J456, djt[3:6])) + TORQUE_OFFSET
         method, error = "z+jt", TORQUE_ERROR_G

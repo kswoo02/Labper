@@ -166,3 +166,13 @@ def test_a_zero_from_below_uses_raw_z():
     e.feed("5 그 자리에서 240 mm 들기, 무게 재기", force=[0, 0, -500 * 9.80665 / 1000], jt=[0, 0, 0, 1, 1, 1])
     r = e.feed("6 다음")
     assert r["weight_g"] == 500 and r["method"] == "same_pose"
+
+
+def test_a_same_pose_uses_j2_j3_torque():
+    """pour_move 와 같은 식: A 무게(g) = -(J2+J3 토크 변화 mNm) / 13.39. 토크를 못 읽으면 보정식."""
+    djt = [0, -3.0, -3.0, 0, 0, 0]                         # Nm. 합 -6 Nm = -6000 mNm -> 448 g
+    r = w.estimate(500.0, "A", djt, same_pose=True)
+    assert r["method"] == "j23" and r["weight_g"] == 448
+    assert w.estimate(500.0, "B", djt, same_pose=True)["method"] == "same_pose"       # B 는 Z 그대로
+    assert w.estimate(500.0, "A", None, same_pose=True)["method"] == "same_pose"      # 토크가 없으면 Z 로 돌아감
+    assert w.estimate(500.0, "A", [0, 5, 5, 0, 0, 0], same_pose=True)["method"] == "same_pose"   # 음수 무게면 안 씀

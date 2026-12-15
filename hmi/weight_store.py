@@ -71,7 +71,7 @@ def compare(items):
     for it in items:
         scale = it["scale_g"]
         r = None if scale is not None and scale <= EMPTY_MAX_G else weight.estimate(
-            it["z"], it.get("bottle", "A"), it.get("jt") if it.get("program", "pour_unit") == "pour_unit" else None,   # 토크 식은 pour_unit 동작에만 맞춘 것
+            it["z"], it.get("bottle", "A"), it.get("jt") if it.get("program", "pour_unit") == "pour_unit" or it.get("same") else None,   # z+jt 식은 pour_unit 에만, J2+J3 식은 같은 자세 A 에
             it.get("same", False), it.get("below", False))
         rows.append(dict(it, est=r and r["weight_g"], z_only=r and r["weight_z_g"], method=r and r["method"],
                          used=bool(r and scale is not None and not it.get("note")),
@@ -101,6 +101,8 @@ def compare(items):
 def how(r):
     """추정에 쓴 방법을 사람이 읽는 말로."""
     m, b = r.get("method"), r.get("bottle", "A")
+    if m == "j23":
+        return "J2+J3 관절 토크 식 (같은 자세 빈손)"
     if m == "z+jt":
         return "Z 힘 + 관절 토크 식"
     if m == "same_pose":

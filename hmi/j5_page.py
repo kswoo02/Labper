@@ -2,13 +2,20 @@
 읽기 전용. 데이터는 pour.db 의 단계별 기록 (계산은 j5_store.py)."""
 from PyQt5.QtCore import QPointF, QRectF, Qt
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
-from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
+from PyQt5.QtWidgets import (QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget,
                              QTableWidgetItem, QVBoxLayout, QWidget)
 
 import j5_store as js
 from runs_page import Job
 from theme import BLUE, INK, MUTED, RED
 from weight_page import GRAY, _box, _card, _font
+
+BOTTLE_COLORS = {"A": "#1F56E0", "B": "#E08A00"}   # 병마다
+
+
+def _mcolor(m):
+    return QColor(BOTTLE_COLORS.get(m, GRAY))
+
 
 STEP_COLORS = ["#1F56E0", "#E08A00", "#1E9E62", "#C8382F", "#7A4FD0", "#0B8FA8", "#A0522D", "#D0408C"]   # 시도 번호마다
 
@@ -107,6 +114,108 @@ class FitPlot(QWidget):
             p.setPen(QPen(QColor(INK), 0.8)); p.setBrush(QColor(BLUE)); p.drawEllipse(QPointF(X(x), Y(y)), 4.2, 4.2)
 
 
+class FirstPlot(QWidget):
+    """가로 = 로봇이 잰 병 무게(g), 세로 = 첫 시도의 각도(도) 또는 첫 시도에서 나온 양(g). 점 = 실행 하나, 색 = 무게 잰 방법, 테두리 굵음 = 저울 값 있음."""
+
+    def __init__(self, what):
+        super().__init__()
+        self.what, self.rows = what, []
+        self.setMinimumHeight(250)
+
+    def set_data(self, rows):
+        self.rows = [r for r in rows if r["weight"] is not None and r["angle1" if self.what == "angle" else "poured1"] is not None]
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        ang = self.what == "angle"
+        _box(p, w, h, "병 무게와 첫 시도 각도" if ang else "병 무게와 첫 시도에서 나온 양", "점 = 실행 하나 · 색 = 병 · 굵은 테두리 = 저울 값 있음")
+        if not self.rows:
+            _empty(p, w, h); return
+        key = "angle1" if ang else "poured1"
+        xs, ys = [r["weight"] for r in self.rows], [r[key] for r in self.rows]
+        pad = 1 if ang else 8
+        X, Y = _axes(p, w, h, min(xs) - 20, max(xs) + 20, min(ys + ([] if ang else [0])) - pad, max(ys) + pad,
+                     "로봇이 잰 병 무게 (g)", "첫 시도 각도 (도)" if ang else "첫 시도에서 나온 양 (g)")
+        for r in self.rows:
+            p.setPen(QPen(QColor(INK), 2.2 if r["scaled"] else 0.8)); p.setBrush(_mcolor(r["bottle"]))
+            p.drawEllipse(QPointF(X(r["weight"]), Y(r[key])), 4.6, 4.6)
+        p.setFont(_font(9)); x = w - 24
+        for m in ("B", "A"):
+            if any(r["bottle"] == m for r in self.rows):
+                p.setPen(_mcolor(m)); p.drawText(QRectF(x - 60, 30, 60, 18), Qt.AlignRight, f"● {m} 병"); x -= 64
+
+
+class RunPlot(QWidget):
+    """붓기 한 번(실행)의 시도 순서 그래프. 가로 = 몇 번째 시도, 세로 = 그때까지 부은 양(g, 누적).
+    선 = 로봇이 J5·Fz 로 잰 값, 네모 = 저울(사람이 넣은 것). mode "angle" 이면 세로 = 그 시도에서 기울인 각도."""
+
+    def __init__(self, mode):
+        super().__init__()
+        self.mode, self.rows, self.everything = mode, [], False
+        self.method_of = {}                     # 실행 -> 병 이름 A/B (전체 보기 색)
+        self.setMinimumHeight(250 if mode == "total" else 170)
+
+    def set_data(self, rows, everything=False):
+        """everything 이면 rows 는 모든 실행 (실행마다 선 하나, A 병 파랑 · B 병 주황)"""
+        self.rows, self.everything = rows, everything
+        self.update()
+
+    def _draw_all(self, p, X, Y, key, w):
+        runs = {}
+        for r in self.rows:
+            runs.setdefault(r["run"], []).append(r)
+        for run, rs in runs.items():
+            col = QColor(_mcolor(self.method_of.get(run))); col.setAlpha(130)
+            pts = [(r["step"], r[key]) for r in rs if r.get(key) is not None]
+            p.setPen(QPen(col, 1.4)); p.setBrush(col)
+            for (a, b), (c, d) in zip(pts, pts[1:]):
+                p.drawLine(QPointF(X(a), Y(b)), QPointF(X(c), Y(d)))
+            for a, b in pts:
+                p.drawEllipse(QPointF(X(a), Y(b)), 2.2, 2.2)
+        p.setFont(_font(9))
+        x = w - 24
+        for m in ("B", "A"):
+            if m in set(self.method_of.get(r["run"]) for r in self.rows):
+                p.setPen(_mcolor(m)); p.drawText(QRectF(x - 60, 30, 60, 18), Qt.AlignRight, f"● {m} 병"); x -= 64
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        if self.mode == "total":
+            _box(p, w, h, "시도 순서별 부은 양 (누적)" + (" · 전체" if self.everything else ""),
+                 "실행마다 선 하나(색 = 병) · ■ = 저울" if self.everything else "선 = 로봇이 잰 값 · ■ = 저울")
+        else:
+            _box(p, w, h, "시도 순서별 기울인 각도" + (" · 전체" if self.everything else ""), "실행마다 선 하나" if self.everything else "그 시도에서 멈춘 각도")
+        key = "angle" if self.mode == "angle" else "est_j5"
+        if not [r for r in self.rows if r.get(key) is not None]:
+            _empty(p, w, h); return
+        n = max(r["step"] for r in self.rows)
+        ys = [r[k] for r in self.rows for k in ((key,) if self.mode == "angle" else ("est_j5", "est_fz", "scale")) if r.get(k) is not None]
+        y0, y1 = (min(ys) - 2, max(ys) + 2) if self.mode == "angle" else (0, max(ys) * 1.08 + 5)
+        X, Y = _axes(p, w, h, 0.5, n + 0.5, y0, y1, "몇 번째 시도", "각도 (도)" if self.mode == "angle" else "부은 양 (g)")
+        series = () if self.everything else (("angle", INK, "{:.1f}"),) if self.mode == "angle" else (("est_j5", BLUE, ""), ("est_fz", GRAY, ""))
+        if self.everything:
+            self._draw_all(p, X, Y, key, w)
+        for k, col, _fmt in series:
+            pts = [(r["step"], r[k]) for r in self.rows if r.get(k) is not None]
+            p.setPen(QPen(QColor(col), 2 if k != "est_fz" else 1.4, Qt.SolidLine if k != "est_fz" else Qt.DashLine))
+            for (a, b), (c, d) in zip(pts, pts[1:]):
+                p.drawLine(QPointF(X(a), Y(b)), QPointF(X(c), Y(d)))
+            p.setBrush(QColor(col))
+            for a, b in pts:
+                p.drawEllipse(QPointF(X(a), Y(b)), 3.4, 3.4)
+        if self.mode == "total":
+            p.setBrush(QColor(RED)); p.setPen(QPen(QColor(INK), 0.8))
+            for r in self.rows:
+                if r.get("scale") is not None:
+                    p.drawRect(QRectF(X(r["step"]) - 4.5, Y(r["scale"]) - 4.5, 9, 9))
+            p.setFont(_font(9)); x = w - 24 - (140 if self.everything else 0)      # 전체 보기에서는 오른쪽 끝을 병 색 안내가 씀
+            for txt, col in (("■ 저울", RED),) if self.everything else (("■ 저울", RED), ("-- Fz 추정", GRAY), ("● J5 추정", BLUE)):
+                p.setPen(QColor(col)); p.drawText(QRectF(x - 90, 30, 90, 18), Qt.AlignRight, txt); x -= 92
+
+
 class J5Page(QFrame):
     def __init__(self):
         super().__init__()
@@ -123,6 +232,24 @@ class J5Page(QFrame):
         for key, title in (("n", "저울 값이 있는 시도"), ("coef", "J5 계수 (g / mNm)"), ("j5", "J5 추정 오차 (RMS)"), ("fz", "비교: Fz 추정 오차 (RMS)")):
             f, v, s = _card(title); self.cards[key] = (v, s); cards.addWidget(f)
         root.addLayout(cards)
+        flt = QHBoxLayout()
+        flt.addWidget(QLabel("병"))
+        self.f_bottle = QComboBox(); self.f_bottle.addItems(["전체", "A", "B"])
+        flt.addWidget(self.f_bottle)
+        flt.addStretch(); root.addLayout(flt)
+        first = QHBoxLayout(); first.setSpacing(10)
+        self.first_angle, self.first_gain = FirstPlot("angle"), FirstPlot("gain")
+        first.addWidget(self.first_angle, 1); first.addWidget(self.first_gain, 1)
+        root.addLayout(first, 3)
+        self.f_bottle.currentIndexChanged.connect(self._filtered)
+        pick = QHBoxLayout()
+        pick.addWidget(QLabel("보기 (한 번만 또는 전체)"))
+        self.run_pick = QComboBox(); self.run_pick.setMinimumWidth(320); self.run_pick.currentIndexChanged.connect(self._show_run)
+        pick.addWidget(self.run_pick); pick.addStretch(); root.addLayout(pick)
+        runs = QHBoxLayout(); runs.setSpacing(10)
+        self.run_total, self.run_angle = RunPlot("total"), RunPlot("angle")
+        runs.addWidget(self.run_total, 3); runs.addWidget(self.run_angle, 2)
+        root.addLayout(runs, 3)
         mid = QHBoxLayout(); mid.setSpacing(10)
         self.angle = AnglePlot(); self.fit = FitPlot()
         mid.addWidget(self.angle, 1); mid.addWidget(self.fit, 1)
@@ -153,6 +280,9 @@ class J5Page(QFrame):
         sm = js.summary(steps)
         self.status.setText(f"붓기 시도 {sm['total']}건 · 그중 저울 값이 있는 것 {sm['n']}건 (저울 값은 사람이 입력한 것만)")
         self.angle.set_data(rows)
+        self.firsts = js.load_firsts(steps)
+        self.all_rows = rows
+        self._filtered()
         self.fit.set_data(rows, sm["coef_now"], sm["coef_fit"])
         (v, s) = self.cards["n"]; v.setText(str(sm["n"])); s.setText("오차 계산에 쓴 시도")
         (v, s) = self.cards["coef"]
@@ -170,6 +300,36 @@ class J5Page(QFrame):
                      num(r["scale"], "{:.0f} g"))
             for j, txt in enumerate(cells):
                 it = QTableWidgetItem(txt); it.setTextAlignment(Qt.AlignCenter); self.table.setItem(i, j, it)
+
+    def _filtered(self, *_):
+        """병·방법 고르기에 맞는 실행만 남겨 첫 시도 그래프와 시도 순서 그래프를 다시 채운다."""
+        if not hasattr(self, "firsts"):
+            return
+        b = self.f_bottle.currentText()
+        keep = [f for f in self.firsts if b in ("전체", f["bottle"])]
+        runs = {f["run"] for f in keep}
+        self.first_angle.set_data(keep); self.first_gain.set_data(keep)
+        method_of = {f["run"]: f["bottle"] for f in self.firsts}
+        self.run_total.method_of = self.run_angle.method_of = method_of
+        self.by_run, self.shown_rows = {}, []
+        for r in self.all_rows:
+            if r["run"] in runs:
+                self.by_run.setdefault(r["run"], []).append(r); self.shown_rows.append(r)
+        self.run_pick.blockSignals(True); self.run_pick.clear()
+        self.run_pick.addItem(f"전체 · 실행 {len(self.by_run)}건 겹쳐 보기", None)
+        for run, rs in reversed(list(self.by_run.items())):          # 최근 실행이 맨 위
+            has = "저울 있음" if any(r["scale"] is not None for r in rs) else "저울 없음"
+            self.run_pick.addItem(f"{rs[0]['when'][5:16]} · {run.rsplit('_', 1)[-1]} 병 · {len(rs)}시도 · {has}", run)
+        self.run_pick.blockSignals(False)
+        self._show_run()
+
+    def _show_run(self, *_):
+        if not hasattr(self, "by_run"):
+            return
+        run = self.run_pick.currentData()
+        every = run is None and self.run_pick.count() > 0
+        rs = self.shown_rows if every else self.by_run.get(run, [])
+        self.run_total.set_data(rs, every); self.run_angle.set_data(rs, every)
 
     def _failed(self, msg):
         self.status.setText(msg); self.status.setStyleSheet(f"color:{RED}")

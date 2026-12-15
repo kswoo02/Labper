@@ -345,3 +345,21 @@ def test_weight_by_bottle_groups_by_how_it_was_estimated():
     assert [x["how"] for x in g["A"]["groups"]] == ["Z 보정식 (Z−174)÷1.126", "Z 힘 그대로 (같은 자세 빈손)"] or len(g["A"]["groups"]) == 2
     assert len(g["A"]["rows"]) == 2 and len(g["B"]["rows"]) == 1                      # 저울 값 없는 줄은 오차에 안 넣음
     assert g["B"]["groups"][0]["how"] == "Z 힘 그대로 (같은 자세 빈손)" and abs(g["B"]["groups"][0]["bias"] - 50.0) < 1e-9
+
+
+def test_j5_first_attempt_and_method(tmp_path):
+    import sqlite3, j5_store as js
+    assert js.method_of("A", "2026-12-15 13:00") == "A 토크 식" and js.method_of("A", "2026-12-15 11:00") == "A Z 보정식"
+    assert js.method_of("B", "2026-12-15 11:00") == "B Z 그대로" and js.method_of("B", "2026-12-13 10:00") == "B Z 보정식"
+    p = tmp_path / "pour.db"
+    db = sqlite3.connect(p)
+    db.execute("CREATE TABLE pour_runs (run_id TEXT, started_at TEXT, note TEXT, a_robot_g REAL, b_robot_g REAL, a_before_g REAL, b_before_g REAL, j5_g REAL)")
+    db.execute("CREATE TABLE pour_target_steps (run_id TEXT, step INT, at TEXT, end_deg REAL, stop_deg REAL, est_g REAL, est_src TEXT, est_j5_g REAL, est_fz_g REAL,"
+               " j4_mnm REAL, j5_mnm REAL, j6_mnm REAL, scale_g REAL, scale_poured_g REAL)")
+    db.execute("INSERT INTO pour_runs VALUES ('target_20261215_110000_B','2026-12-15 11:00:00','pour_target B 120.0g',700,550,NULL,500,0.355)")
+    db.execute("INSERT INTO pour_target_steps VALUES ('target_20261215_110000_B',1,'2026-12-15 11:00:05',121.5,121.5,12,'j5',12,20,0,34,0,NULL,NULL)")
+    db.execute("INSERT INTO pour_target_steps VALUES ('target_20261215_110000_B',2,'2026-12-15 11:00:30',122.5,NULL,40,'j5',40,50,0,100,0,NULL,NULL)")
+    db.commit(); db.close()
+    f = js.load_firsts(js.load_steps(str(p)), str(p))
+    assert len(f) == 1 and f[0]["bottle"] == "B" and f[0]["weight"] == 550 and f[0]["scaled"] is True
+    assert f[0]["angle1"] == 121.5 and f[0]["poured1"] == 12 and f[0]["n"] == 2 and f[0]["method"] == "B Z 그대로"

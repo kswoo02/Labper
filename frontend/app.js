@@ -63,7 +63,7 @@ function renderControls() {
   $("goal-hint").classList.toggle("bad", !!goalError);
   $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
-    : snap.runner ? "" : "로봇 노트북에서 실행 노드(web_runner)를 켜야 시작할 수 있습니다";
+    : "";
   const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
   $("restart").hidden = !rest.length || snap.state === "running";
   $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error");
@@ -147,7 +147,7 @@ function renderHero() {
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
       else if (!snap.runner && !snap.external) {        // 시작 명령을 받을 실행 노드가 없으면 대기가 아니라 연결 안 됨이다
-        setHero("disconnected", "실행 노드가 연결되지 않았습니다", "로봇 노트북에서 ros2 run labper web_runner 를 켜야 시작할 수 있습니다");
+        setHero("disconnected", "실행 노드가 연결되지 않았습니다", "");
         $("pcount").textContent = snap.done; $("ptotal").textContent = total;
         return;
       }
