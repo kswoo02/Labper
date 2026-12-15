@@ -8,6 +8,10 @@
 #     뚜껑 열기     : 시작좌표, 벌리기, 물러난 위쪽 -> 없앰 (Z 450 에서 바로 뚜껑 위로)
 #                     뚜껑 들고 물러나기 + 놓을 자리 쪽으로 -> 한 번에
 #     붓기          : 첫 벌리기 -> 없앰 (열기 끝에서 이미 벌림)
+#     섞기 -> 걸레질 : 섞기 끝 시작좌표 위·시작좌표, 걸레질 첫 시작좌표 -> 없앰. 통 위 높은 곳(Z 520)에서 바로 걸레 위로 관절 이동
+#                     (출발 전에 그 관절 이동을 충돌 모형으로 보고, 걸리면 예전처럼 시작좌표 위·시작좌표를 거침). 끝은 시작좌표
+#   걸레질 (12-15 사용자): 맨 끝. 시작 전에 Enter 를 기다림 (나중에 웹 닦기 신호로 바꿀 자리, auto 여도 기다림)
+#     (1,3) 병 여유는 wipe_move 기본 50 mm. 옵션: wipe_move 와 같은 이름 (press= vel= pitch= m13= 등)
 #   남긴 것: 병에서 똑바로 올라가기 (그대로 옆으로 가면 손가락이 병을 침), 시작좌표 위 Z 450 (통 위에서 뚜껑 위로 바로 가면 병과 7 mm),
 #            놓을 자리 앞 (뚜껑 위에서 바로 가면 든 뚜껑이 통에 부딪힘)  <- 12-15 가상 로봇 계산
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
@@ -16,6 +20,7 @@
 #   ros2 run labper full_test a=120 b=120              동작마다 Enter (처음에는 이걸로)
 #   ros2 run labper full_test a=120 b=120 auto         처음에 Enter 한 번
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
+#   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] full_process 와 같은 곳 (full_runs.csv 등) + 화면 내용 run_logs/
@@ -30,7 +35,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import lid_close, pour_move, pour_target, run_signal, shake_move
+from labper import lid_close, pour_move, pour_target, run_signal, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
@@ -53,14 +58,26 @@ def open_lid(node, auto, log, short=False):
     lid_open.run(node, 1, auto, None, 1.0, None, short=short)
 
 
+def wait_wipe_signal():
+    """걸레질 시작 신호. 지금은 Enter (12-15 사용자: 웹 닦기 신호는 아직 없음 -> 만들면 여기를 바꿈). auto 여도 기다림"""
+    input("\n걸레질 시작 신호 대기: Enter = 걸레질 시작 (Ctrl+C = 여기서 끝냄) ")
+
+
+def write_wipe(log, res, err):
+    if getattr(log, "wipe", None):                       # 계획 전에 멈췄으면 기록할 것 없음
+        opt, groups, out, started_at = log.wipe
+        wipe_move.write_run(log, opt, groups, out, res, err, started_at, "통합 실행")
+
+
 PARTS = {
     "open": ("뚜껑 열고 내려놓기 (빈 통)", "open_", open_lid, lambda log, res, err: None),
     "pour": ("붓기 (A, B -> 빈 통, 목표량)", "", None, lambda log, res, err: log.finish(res, err, "통합 실행")),   # run 은 main 에서 (목표량)
     "lid": ("뚜껑 닫기", "lid_", lid_close.run, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
     "shake": ("통 잡고 기울여 섞기", "shake_", shake_move.run,
               lambda log, res, err: shake_move.write_run(log, res, err, "통합 실행")),
+    "wipe": ("걸레질 (바닥 닦기)", "wipe_", None, write_wipe),            # run 은 main 에서 (옵션)
 }
-ORDER = ["open", "pour", "lid", "shake"]
+ORDER = ["open", "pour", "lid", "shake", "wipe"]
 WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 1,0)", "통": "빈 통 자리 (격자 3,1)"}
 
 
@@ -73,6 +90,8 @@ def check_bottles(node, auto, chosen, goals):
     need = set(goals) if "pour" in chosen else set()
     if any(n in chosen for n in ("open", "lid", "shake")):
         need.add("통")
+    if not need:                                         # 걸레질만: 확인할 통 없음
+        return
     found = {}
     if need & {"A", "B"}:
         pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in "AB" if b in need), check=found,
@@ -114,20 +133,30 @@ def main():
             for a in sys.argv[1:]]   # non_stop 처럼 써도 됨 (12-14 사용자가 non_stop 으로 쳐서 Enter 단계 실행이 됨)
     bad = [a for a in args if "=" not in a and a not in WORDS and not a.startswith("-")]
     if bad:   # 모르는 말은 조용히 무시하지 않고 멈춤 (잘못 쳐서 auto 가 꺼진 채 도는 일 막기)
-        sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, part=...)")
+        sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, part=..., 걸레질 옵션 press= 등)")
     nonstop = "nonstop" in args      # 시작 Enter 도 없이 5초 세고 출발
     auto = "auto" in args or nonstop
     chosen = ORDER
     for a in [a for a in args if a.startswith("part=")]:
         names = [n.strip() for n in a[5:].split(",") if n.strip()]
         if not names or any(n not in PARTS for n in names):
-            sys.exit("쓰는 법: part=open,pour,lid,shake 중에서 고르기 (예: part=lid,shake)")
+            sys.exit("쓰는 법: part=open,pour,lid,shake,wipe 중에서 고르기 (예: part=lid,shake)")
         chosen = [n for n in ORDER if n in names]
+    opts = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("part="))
+    wopt = None
+    wkeys = {k: opts.pop(k) for k in list(opts) if k in wipe_move.KEYS}   # 걸레질 옵션 (붓기 옵션과 이름이 안 겹침)
+    if "wipe" in chosen:
+        try:
+            wopt = wipe_move.parse_opts(wkeys)
+            wopt["groups"] = wipe_move.plan(wopt)          # 출발 전에 계획 (약 6 초). 걸레질 때 이것을 씀
+        except (ValueError, RuntimeError) as e:
+            sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_test ... (걸레질 옵션)") + f"  ({e})")
+    elif wkeys:
+        sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
     goals, P = {}, None
     if "pour" in chosen:
         usage = ("쓰는 법: full_test a=120 b=120 [auto|nonstop] [part=...] [hi_start=자동] [tol=5]  "
                  "(a·b = 병마다 부을 자갈 g, 하나만 주면 그 병만)")
-        opts = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("part="))
         try:
             for k in ("a", "b"):
                 if k in opts:
@@ -138,6 +167,8 @@ def main():
         if not goals or opts or not all(10 <= g <= 320 for g in goals.values()):
             sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b 는 10~320 g)"))
         print("붓기 목표: " + ", ".join(f"{k} {g:g} g" for k, g in goals.items()), flush=True)
+    elif opts:
+        sys.exit(f"모르는 옵션: {', '.join(opts)}")
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("full_test", namespace=ROBOT_ID)
@@ -172,13 +203,18 @@ def main():
             title, prefix, run, write = PARTS[name]
             if name == "pour":
                 run = lambda node, auto, log, **kw: pour_target.run_full(node, auto, log, goals, P, sig.run_id, **kw)
+            if name == "wipe":
+                run = lambda node, auto, log, **kw: wipe_move.run_full(node, auto, log, wopt, **kw)
             # 부분 사이에 시작좌표 들르지 않기 (12-14 저녁 사용자: 쓸데없는 궤적 빼기, 백업 backup_20261214_1740)
             prev = chosen[k - 2] if k > 1 else None
             nxt = chosen[k] if k < len(chosen) else None
             kw = {"open": {"short": "nocheck" not in args},     # 통 확인이 시작좌표 위(Z 450)에서 끝나 있음
                   "pour": {"from_here": prev == "open", "to_home": nxt != "lid", "skip_open": prev == "open"},
-                  "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid"}}.get(name, {})
+                  "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe"},
+                  "wipe": {"from_here": True}}.get(name, {})    # 어디서든 지금 자리에서 검사한 관절 이동 (part=wipe 로 다시 할 때도)
             print(f"\n========== [{k}/{len(chosen)}] {title} ==========", flush=True)
+            if name == "wipe":
+                wait_wipe_signal()
             log = RunLog(auto, prefix=prefix)
             res, err = "오류", ""
             try:

@@ -12,6 +12,7 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
+        ("share/" + package_name + "/rviz", glob("rviz/*.rviz")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -37,6 +38,8 @@ setup(
             "pour_target = labper.pour_target:main",
             "pour_test = labper.pour_test:main",
             "hyst_test = labper.hyst_test:main",
+            "wipe_move = labper.wipe_move:main",
+            "wipe_viz = labper.wipe_viz:main",
         ],
     },
 )

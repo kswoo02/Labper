@@ -85,12 +85,13 @@ RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이
 WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 
 
-def run(node, auto, log, from_here=False, check=None, short=None):
+def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
     check["통"] = 잡혔으면 True
     short: 통 확인(check)의 짧은 길 (full_test, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
       {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
-      {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴"""
+      {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
+    to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     from labper import link
@@ -463,9 +464,10 @@ def run(node, auto, log, from_here=False, check=None, short=None):
         ("통", "놓기", "그리퍼 놓기", release),
         ("통", "물러나기", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: line(up, SLOW)),
         ("통", "물러나기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FAST)),
+    ] + ([
         ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j)),
         ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FAST)),
-    ]
+    ] if to_home else [])
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | 섞는 곳 {MIX_XYZ} | Ctrl+C = 멈춤")
     for i, (bottle, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()
