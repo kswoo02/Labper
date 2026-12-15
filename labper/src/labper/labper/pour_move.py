@@ -331,7 +331,7 @@ def feel(rg, real, name, found, log):
 
 
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
-        check=None):
+        check=None, skip_open=False):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
     tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
     weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
@@ -340,12 +340,15 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
                놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
     from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process, 열기 다음).
+    skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_test: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
     to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process 닫기 앞).
     check: dict 를 주면 병이 있는지만 봄 (full_process 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
            (들지 않음) 올라옴. check[병] = 잡혔으면 True. 붓기와 같은 길 (lift_zero) 아래 옛 설명: 잡기 전에 빈손으로 그 자세에 갔다가
                자리 뒤 위쪽으로 돌아온 뒤 원래대로 잡음. 빈손·든 뒤 모두 1.5 초 기다리고 2 초(10 번) 평균. 같은 자세라 보정식 안 씀"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
     for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_set_current_tool,
               dr._ros2_set_current_tcp, dr._ros2_movej, dr._ros2_movel, dr._ros2_fkin, dr._ros2_ikin,
@@ -692,7 +695,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     per_bottle = check_steps if check is not None else pick_and_pour
     steps = (
         ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J))])
-        + [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
+        + ([] if from_here and skip_open else [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)])
         + sum([per_bottle(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
         + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))] if to_home else [])
     )

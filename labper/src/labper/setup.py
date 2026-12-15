@@ -28,6 +28,7 @@ setup(
             "lid_close = labper.lid_close:main",
             "shake_move = labper.shake_move:main",
             "full_process = labper.full_process:main",
+            "full_test = labper.full_test:logged",
             "full_fast = labper.full_fast:main",
             "web_runner = labper.web_runner:main",
             "pour_unit = labper.pour_unit:main",

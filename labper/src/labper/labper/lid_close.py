@@ -96,6 +96,8 @@ def same_pose(j):
 def run(node, auto, log, speed=1.0, from_here=False):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
     for c in (dr._ros2_get_robot_state, dr._ros2_set_current_tool, dr._ros2_set_current_tcp,
               dr._ros2_movej, dr._ros2_movel, dr._ros2_ikin, dr._ros2_fkin, dr._ros2_check_motion,

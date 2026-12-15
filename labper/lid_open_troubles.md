@@ -293,3 +293,8 @@
 - 증상: 프로그램은 도는데 관제 PC 에 녹화가 안 생김.
 - 원인: 브링업·실행 터미널에 ROS_DISCOVERY_SERVER 가 없음 (예전 안내대로 unset 한 터미널). pour_test 는 LABPER_RECORD=0 때문에 실행 신호도 꺼져 있었음.
 - 해결: 두 터미널 모두 `export ROS_DISCOVERY_SERVER=";;172.24.3.49:11811"`, `unset ROS_SUPER_CLIENT` 뒤 브링업부터 다시 켬 (효과 확인 전). pour_test 는 코드 고침.
+
+## 웹에서 시작했는데 _topic_name_prefix 뒤로 멈춤 (2026-12-15 12:43, 실제 로봇)
+- 증상: 시작 뒤 `_topic_name_prefix =dsr_controller2/` 에서 아무것도 안 나옴. 로봇은 안 움직임. sodreal 에는 `Controller already loaded, skipping`, `no controller with this name exists`.
+- 원인: 다른 PC 가 같은 이름(/dsr01)으로 bringup 을 켜 둠. 디스커버리 서버로 바꾸면서 서로 보이게 됨. 어느 PC 인지(IP)는 확인 안 됨.
+- 해결: 다른 PC 의 bringup 을 끄고 이 PC 의 sodreal 을 다시 켬 (아직 확인 전). 이제 프로그램이 이 상황을 알아채고 시작하지 않음 (link.py).

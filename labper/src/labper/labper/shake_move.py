@@ -84,11 +84,16 @@ RISE_OK = 15.0       # 올라가기가 이만큼(mm) 안으로 모자라 멈추�
 RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이만큼(mm) 덜 올라감 (12-14 19:51 끝에서 3.3 mm 못 감)
 
 
-def run(node, auto, log, from_here=False, check=None):
+def run(node, auto, log, from_here=False, check=None, short=None):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
-    check["통"] = 잡혔으면 True"""
+    check["통"] = 잡혔으면 True
+    short: 통 확인(check)의 짧은 길 (full_test, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
+      {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
+      {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
     for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_set_current_tool,
               dr._ros2_set_current_tcp, dr._ros2_movej, dr._ros2_movel,
@@ -219,6 +224,18 @@ def run(node, auto, log, from_here=False, check=None):
         check_clear(line_poses(up, high) + line_poses(high, mix), 2 * BOTTLE_R, True, "통 들고 섞는 곳으로"),
         check_clear(joint_poses(high_j, start_up_j), OPEN_WIDTH, False, "통 위 높은 곳 -> 시작좌표 위"),
     ]
+    if short is not None:
+        # 새로 생긴 길도 같은 기준으로 검사
+        gaps.append(check_clear(joint_poses(up_j, start_up_j), OPEN_WIDTH, False, "통 위 -> 시작좌표 위"))
+        if short.get("above"):
+            here_j = [float(v) for v in dr.get_current_posj()]
+            here_x = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
+            if abs(here_x[2] - up[2]) > 5.0 or rot_gap(here_x, up) > 2.0:
+                raise RuntimeError(f"병 위에서 통 위로 바로 가려는데 지금 자리가 병 위가 아님: {[round(v, 1) for v in here_x]}")
+            q = path(here_x, up, here_j, "병 위 -> 통 위", int(dr.get_solution_space(posj(here_j))))
+            if max(abs(a - b) for a, b in zip(q, up_j)) > 5.0:
+                raise RuntimeError("병 위 -> 통 위: 도착 관절값이 검사한 자세와 다름 (팔 모양이 바뀜)")
+            gaps.append(check_clear(line_poses(here_x, up), OPEN_WIDTH, False, "병 위 -> 통 위"))
     if from_here:
         # full_process 닫기 다음 (12-14 저녁 사용자): 시작좌표에 안 들름. 지금(통 위, 뚜껑 닫은 자세)에서 똑바로 위로 올라간 뒤
         # 관절 이동으로 통 위 높은 곳 자세로. 12-14 18:44 실제: 뚜껑 닫은 자세(J3 20°)는 팔이 거의 펴져 Z 323 도 못 감
@@ -404,7 +421,17 @@ def run(node, auto, log, from_here=False, check=None):
         start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J)),
                  ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
                  ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FAST))]
-    if check is not None:
+    if check is not None and short is not None:
+        steps = ([("통", "확인", f"병 위에서 바로 통 위 {LIFT:g} mm 로 이동", lambda: line(up, FAST))] if short.get("above")
+                 else start + [("통", "확인", f"바로 통 위 {LIFT:g} mm 로 이동 (그리퍼 방향 맞추기)", lambda: joint(up_j))]) + [
+            ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
+            ("통", "확인", "통이 있는지 잡아 보고 바로 놓기 (들지 않음)", try_grip),
+            ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: line(up, SLOW)),
+            ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j)),
+        ]
+        if not short.get("stay"):
+            steps.append(("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FAST)))
+    elif check is not None:
         steps = start + [
             ("통", "확인", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
             ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
@@ -444,6 +471,9 @@ def run(node, auto, log, from_here=False, check=None):
         log.begin(i, name, bottle, kind, time.monotonic() - t_wait)
         collision.step(node, dr, name, action)
         log.end("완료", now_j())
+    if check is not None and short is not None and short.get("stay") and not all(check.values()):
+        print("통이 없어 작업을 안 하므로 시작좌표로 내려옴", flush=True)
+        line(start_x, FAST)
     print("완료", flush=True)
 
 

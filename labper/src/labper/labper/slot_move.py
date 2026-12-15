@@ -112,6 +112,8 @@ def at(dx=0.0, dy=0.0, dz=0.0):
 def run(node, auto):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
     for c in (dr._ros2_get_robot_state, dr._ros2_set_current_tool, dr._ros2_set_current_tcp,
               dr._ros2_movej, dr._ros2_movel, dr._ros2_ikin, dr._ros2_check_motion):

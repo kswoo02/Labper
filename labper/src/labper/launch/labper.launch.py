@@ -1,29 +1,22 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# labper.launch.py: 로봇 연결(bringup, 예전 sodreal) + web_runner 를 한 번에 켬 (2026-12-15)
-#   관제 PC(웹·HMI·수집기)가 보이게 모두 디스커버리 서버로 띄움. 터미널에 LOCALHOST 나 SUPER_CLIENT 가 남아 있어도 여기서 바로잡음
+# labper.launch.py: web_runner 를 켬 (다른 PC 의 웹·HMI 에서 작업을 시작할 수 있게). 2026-12-15
+#   로봇 연결은 따로: 터미널 1 에서 sodreal 을 먼저 켬 (12-15 사용자: real 따로, launch 따로)
+#   관제 PC 가 보이게 디스커버리 서버로 띄움. 터미널에 LOCALHOST 나 SUPER_CLIENT 가 남아 있어도 여기서 바로잡음
 # !! 켜 두면 웹·HMI 에서 로봇을 움직일 수 있음. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
 #
-# [실행]  ss 를 먼저 친 터미널에서
-#   ros2 launch labper labper.launch.py                   실제 로봇 + web_runner
-#   ros2 launch labper labper.launch.py runner:=false     로봇 연결만
-#   ros2 launch labper labper.launch.py mode:=virtual     가상 로봇 (관제 PC 에도 보임)
-# [끄기]  작업이 도는 중이면 먼저 웹·HMI 에서 중단하고 로봇이 선 것을 본 뒤 Ctrl+C
-#   (Ctrl+C 는 로봇 연결도 같이 끄므로, 도는 중에 누르면 정지 명령이 로봇에 못 갈 수 있음)
+# [실행]  터미널 1: sod, sodreal   /   터미널 2: ss 뒤
+#   ros2 launch labper labper.launch.py
+# [끄기]  Ctrl+C. 도는 작업이 있으면 web_runner 가 먼저 멈춤. sodreal 은 그 뒤에 끌 것 (먼저 끄면 정지 명령이 못 감)
 # ============================================================
 import glob
-import os
 
-from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction,
-                            SetEnvironmentVariable, UnsetEnvironmentVariable)
-from launch.conditions import IfCondition
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import (DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEnvironmentVariable,
+                            UnsetEnvironmentVariable)
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-HOST = {"real": "192.168.1.100", "virtual": "127.0.0.1"}
 DISCOVERY = ";;172.24.3.49:11811"     # 이 PC 의 디스커버리 서버 (id 2). IP 가 바뀌면 여기와 ~/.bashrc 를 고침
 
 
@@ -41,36 +34,23 @@ def running(suffix):
     return found
 
 
-def check_not_running():
-    """로봇 연결이나 web_runner 가 이미 켜져 있으면 멈춤 (두 개가 한 로봇에 붙는 일 막기)"""
-    for suffix, name in (("/controller_manager/ros2_control_node", "로봇 연결(sodreal)"), ("/labper/web_runner", "web_runner")):
-        pids = running(suffix)
-        if pids:
-            raise RuntimeError(f"{name} 이(가) 이미 켜져 있음 (PID {', '.join(pids)}). 먼저 끄고 다시 실행할 것")
-
-
-def bringup(context):
-    check_not_running()
-    mode = LaunchConfiguration("mode").perform(context)
-    host = LaunchConfiguration("host").perform(context) or HOST[mode]
-    path = os.path.join(get_package_share_directory("m0609_rg2_bringup"), "launch", "bringup.launch.py")
-    return [LogInfo(msg=f"로봇 {mode} {host} | 디스커버리 서버 {context.environment.get('ROS_DISCOVERY_SERVER')}"),
-            IncludeLaunchDescription(PythonLaunchDescriptionSource(path), launch_arguments={
-                "mode": mode, "host": host, "port": LaunchConfiguration("port")}.items())]
+def check(context):
+    """web_runner 가 이미 있으면 멈춤 (시작 명령을 둘이 받는 일 막기). 로봇 연결이 없으면 알려만 줌"""
+    pids = running("/labper/web_runner")
+    if pids:
+        raise RuntimeError(f"web_runner 가 이미 켜져 있음 (PID {', '.join(pids)}). 먼저 끄고 다시 실행할 것")
+    if not running("/controller_manager/ros2_control_node"):
+        return [LogInfo(msg="!! 로봇 연결이 안 켜져 있음: 다른 터미널에서 sod, sodreal 을 켤 것")]
+    return []
 
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("mode", default_value="real", choices=["real", "virtual"], description="실제 / 가상 로봇"),
-        DeclareLaunchArgument("host", default_value="", description="로봇 IP. 비우면 real 192.168.1.100, virtual 127.0.0.1"),
-        DeclareLaunchArgument("port", default_value="12345", description="로봇 포트"),
-        DeclareLaunchArgument("runner", default_value="true", choices=["true", "false"], description="web_runner 도 켤지"),
         DeclareLaunchArgument("discovery", default_value=DISCOVERY, description="ROS_DISCOVERY_SERVER 값"),
         SetEnvironmentVariable("ROS_DISCOVERY_SERVER", LaunchConfiguration("discovery")),
         UnsetEnvironmentVariable("ROS_SUPER_CLIENT"),               # 켜져 있으면 서비스 응답을 못 받음
         SetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE", "SUBNET"),
-        OpaqueFunction(function=bringup),
+        OpaqueFunction(function=check),
         Node(package="labper", executable="web_runner", output="screen", emulate_tty=True,
-             sigterm_timeout="15",                                  # 도는 작업을 멈추는 데 최대 10 초 걸림
-             condition=IfCondition(LaunchConfiguration("runner"))),
+             sigterm_timeout="20"),                                 # 도는 작업을 멈추는 데 최대 13 초 걸림
     ])

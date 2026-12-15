@@ -27,6 +27,7 @@ PARTS = ("open", "pour", "lid", "shake")
 GOAL_MIN, GOAL_MAX = 10, 320     # full_process 가 받는 병마다 붓는 양 (g)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
+STOP_S = 10.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15)
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
 
 
@@ -37,7 +38,7 @@ class Runner:
         self.command = list(command)
         self.proc, self.reader = None, None
         self.id = self.result = self.message = self.phase = ""
-        self.stopping = False
+        self.stopping, self.stop_at, self.killed = False, 0.0, False
         self.tail = collections.deque(maxlen=6)
         self.other = ("", 0.0)
         self.resume_path, self.wait_what = "", None      # wait_what 이 None 이 아니면 답을 기다리는 중
@@ -97,7 +98,7 @@ class Runner:
                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         except OSError as e:
             return self._refuse(rid, f"실행하지 못함: {e}")
-        self.id, self.result, self.message, self.phase, self.stopping = rid, "", "", "", False
+        self.id, self.result, self.message, self.phase, self.stopping, self.killed = rid, "", "", "", False, False
         self.reader = threading.Thread(target=self._read, args=(self.proc,), daemon=True)
         self.reader.start()
 
@@ -121,20 +122,45 @@ class Runner:
             print(f"이어서 하기 실패: {e}", flush=True)
 
     def stop(self):
-        if not self.proc or self.stopping or self.proc.poll() is not None:
+        if not self.proc or self.stopping or not self._alive():
             return
-        self.stopping = True
+        self.stopping, self.stop_at = True, time.monotonic()
         os.killpg(self.proc.pid, signal.SIGINT)
+
+    def _kill(self):
+        """중단에 답이 없는 프로그램을 강제로 끔. 정지 명령을 못 보냈을 수 있으니 사람이 로봇을 봐야 함"""
+        self.killed = True
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        text = "!! 중단에 답이 없어 프로그램을 강제로 끔: 로봇이 멈췄는지 직접 볼 것"
+        self.tail.append(text)
+        print(text, flush=True)
 
     def poll(self):
         """끝났으면 결과를 정함. 끝난 순간 True."""
-        if not self.proc or self.proc.poll() is None:
+        if not self.proc:
+            return False
+        if self._alive():
+            if self.stopping and not self.killed and time.monotonic() - self.stop_at > STOP_S:
+                self._kill()
             return False
         self.reader.join(timeout=2.0)
         self.result = "중단" if self.stopping else "완료" if self.proc.returncode == 0 else "오류"
         self.message = " / ".join(self.tail)
         self.proc, self.wait_what = None, None
         return True
+
+    def _alive(self):
+        """ros2 run 이 먼저 끝나고 그 아래 프로그램만 남는 일이 있어(12-15) 묶음 전체가 끝났는지 봄"""
+        if self.proc.poll() is None:
+            return True
+        try:
+            os.killpg(self.proc.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
 
     def status(self):
         return {"state": "running" if self.proc else "idle", "id": self.id, "result": self.result,
@@ -196,11 +222,11 @@ def main():
         raise
     finally:
         runner.stop()                                     # 노드를 끄면 실행 중인 동작도 중단
+        end = time.monotonic() + STOP_S + 3.0              # STOP_S 안에 안 끝나면 poll 이 강제로 끔
+        while runner.proc and not runner.poll() and time.monotonic() < end:
+            time.sleep(0.1)
         if runner.proc:
-            try:
-                runner.proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                print("실행이 아직 안 끝남. 로봇 상태를 확인할 것", flush=True)
+            print("실행이 아직 안 끝남. 로봇 상태를 확인할 것", flush=True)
         if log:
             log.close(result)
         node.destroy_node()

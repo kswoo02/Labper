@@ -161,9 +161,13 @@ def add_sim_tcp(node):
         rclpy.spin_until_future_complete(node, cli.call_async(req), timeout_sec=5.0)
 
 
-def run(node, lid, auto, part, speed, go):
+def run(node, lid, auto, part, speed, go, short=False):
+    """short (full_test 만, 2026-12-15 사용자): 통 확인 다음 시작좌표 위(Z 450)에 있을 때 쓰는 짧은 길.
+    시작좌표로 이동·그리퍼 벌리기·물러난 위쪽을 빼고 바로 뚜껑 위로, 뚜껑을 올린 뒤 물러나지 않고 바로 놓을 자리 앞으로"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
     for c in (dr._ros2_get_robot_state, dr._ros2_set_current_tool, dr._ros2_set_current_tcp,
               dr._ros2_movej, dr._ros2_movel, dr._ros2_ikin, dr._ros2_check_motion):
@@ -796,6 +800,39 @@ def run(node, lid, auto, part, speed, go):
     def spun(j):
         return j[:5] + [j[5] - TURN]
 
+    def short_steps(full):
+        """짧은 길. 움직이기 전에 새 구간 두 곳에서 그리퍼(와 든 뚜껑)가 병에 양 끝 자세보다 더 가까워지지 않는지 봄"""
+        from labper.pour_move import rot_zyz
+        from labper.shake_move import BOTTLES, bottle_gap, gripper_points
+        here, now = [float(v) for v in dr.get_current_posj()], where()
+        if abs(now[4]) < UPRIGHT or now[2] < above_x[2] + 100.0:
+            raise RuntimeError(f"짧은 길은 시작좌표 위에서만 됨 (지금 Z {now[2]:.0f}, B {now[4]:.0f})")
+        # 든 뚜껑: 반지름 29.5, TCP 아래 25 ~ 위 12 mm 로 어림 (잰 값 아님)
+        cap = [(29.5 * math.cos(a * math.pi / 8), 29.5 * math.sin(a * math.pi / 8), z) for a in range(16) for z in (-12, 0, 25)]
+
+        def gaps(q0, q1, width, extra, n=24):
+            out = []
+            for i in range(n + 1):
+                x = [float(v) for v in dr.fkin(posj([a + (b - a) * i / n for a, b in zip(q0, q1)]), dr.DR_BASE)]
+                m = rot_zyz(*x[3:6])
+                ps = [[x[k] + sum(m[k][c] * p[c] for c in range(3)) for k in range(3)] for p in gripper_points(width) + extra]
+                out.append(min(bottle_gap(p, xy) for p in ps for xy in BOTTLES))
+            return out
+
+        for what, q0, q1, width, extra in (("시작좌표 위 -> 뚜껑 위", here, above_j, OPEN_WIDTH, []),
+                                           ("뚜껑 위 -> 놓을 자리 앞", spun(above_j), place_via_j, 58.0, cap)):
+            g = gaps(q0, q1, width, extra)
+            print(f"   짧은 길 검사: {what} 병과 최소 {min(g):.0f} mm (양 끝 {g[0]:.0f}, {g[-1]:.0f})", flush=True)
+            if min(g) < min(g[0], g[-1]) - 1.0:     # 양 끝은 원래 지나던 자세. 가는 길이 그보다 가까워지면 안 됨
+                raise RuntimeError(f"{what}: 가는 길에 병과 {min(g):.0f} mm 까지 가까워짐")
+
+        def to_above():
+            joint(above_j)
+            line(above_x, SLOW)
+
+        return ([("시작좌표 위에서 바로 뚜껑 위로 이동", to_above, START_J)] + full[4:7]
+                + [("뚜껑을 든 채 바로 놓을 자리 쪽으로 이동", lambda: carry(joint, place_via_j), spun(above_j))] + full[9:])
+
     # (이름, 동작, 그 단계가 시작될 때의 관절값: step= 으로 중간부터 할 때 씀)
     steps = [
         ("위로 빠진 뒤 시작좌표로 이동", to_start, None),
@@ -813,6 +850,8 @@ def run(node, lid, auto, part, speed, go):
         ("빈손으로 올라와 로봇 쪽으로 물러나기", leave_lid, PLACE_J),
         (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, place_via_j),
     ]
+    if short:
+        steps = short_steps(steps)
     opening = list(steps)      # 열어서 내려놓고 그리퍼를 벌리는 데까지 (go=all 에서 씀)
     if lid in BODIES:
         steps += [
