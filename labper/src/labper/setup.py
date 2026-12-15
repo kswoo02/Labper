@@ -1,3 +1,5 @@
+from glob import glob
+
 from setuptools import find_packages, setup
 
 package_name = "labper"
@@ -9,6 +11,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -31,6 +34,7 @@ setup(
             "weigh_lift = labper.weigh_lift:main",
             "tilt_probe = labper.tilt_probe:main",
             "pour_target = labper.pour_target:main",
+            "pour_test = labper.pour_test:main",
             "hyst_test = labper.hyst_test:main",
         ],
     },

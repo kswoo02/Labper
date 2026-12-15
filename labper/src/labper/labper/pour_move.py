@@ -65,13 +65,18 @@ MOUTH_Z = 230.95               # 병 입구 맨 위 Z (펜던트로 잰 값. 병
 # --- 바꿔 쓰는 값 (mm, deg, s) ---
 LIFT = 240.0           # 잡은 뒤 드는 높이. 들고 있는 병 바닥이 다른 병 입구보다 약 47mm 위
                        # (200 이면 다른 병 위를 2~8mm 차이로 지나감)
+TQ_MNM_PER_G = 13.39    # A 무게(g) = -(J2+J3 관절 토크 변화 mNm) / 이 값. 빈손 영점을 관절 이동으로 도착해 잴 때의 값
+                       # (12-15: B 21 번(400~600 g)으로만 맞춰 A 19 번(443~450 g)에 쓰니 평균 -1, rms 8 g)
 BACK = 50.0            # 자리에 들어가기 전/나온 뒤 -X 로 떨어지는 거리
                        # B(1,0) 는 몸통에 더 가까워 팔을 더 접음: B 앞 J3 = 50mm 126.7° / 60mm 128.3° / 100mm 134.6°(실제 NOT REACHABLE)
 TURN_X, TURN_Z = 80.0, 250.0    # 그리퍼 방향을 돌리는 곳: 자리에서 이만큼 뒤, 이만큼 위 (앞 지점보다 30mm 뒤)
                                 # 250/200 이면 B 쪽 J3 144.7° 로 실제 로봇에서 NOT REACHABLE
 TILT_DEG = 123.88      # (J6 71.42 -> 195.30 로 돌린 값. 이전 117.94, 89.75, 88.16, 원본 120)
                        # 최종 기울기: 툴 Z축(그리퍼가 향한 축) 기준 회전. + 이면 병 입구가 -Y 쪽으로 넘어감
-POUR_X = [600.92, -140.21, 272.0, 154.78, -87.85, -89.79]    # (key_move 로 딴 세운 자세 Z 273.02, J [-1.56, 9.01, 130.26, 29.44, -55.45, 71.42]) 12-14 저녁 사용자: Z 272 (pour_target 은 +dz 10 = 282)
+POUR_X = [605.13, -130.49, 271.59, 155.59, -88.06, -93.56]   # 12-15 사용자: pour_test 좌표로 되돌림. pour_target(+dz 10) 이 도착하는 곳 = pour_test TEST_POS posx(605.13, -130.49, 281.59, 155.59, -88.06, -93.56)
+                       # 12-15 잠깐 Y -135.49 ("내리기 전 자세 y -0.5cm") 였다가 되돌림
+                       # (key_move 로 딴 Y -132.49, J [-0.89, 7.95, 129.29, 30.09, -53.44, 66.46] 에서 Y 만 +2 mm)
+                       # 12-14 값 [600.92, -140.21, 272.0, 154.78, -87.85, -89.79] (key_move 로 딴 세운 자세 Z 273.02, J [-1.56, 9.01, 130.26, 29.44, -55.45, 71.42]) Z 272 (pour_target 은 +dz 10 = 282)
                        # 이전 [595.56, -138.71, 270.40, 154.79, -87.73, -83.82], [617.49, -118.79, 230.35, 154.83, -87.77, -89.98], 그 전 [615.76, -114.01, 230.28, 154.83, -87.77, -86.85]
                        # 원본 [589.54, -136.80, 320.77, 164.03, -92.56, -90.04]. 붓기 위치 (펜던트에서 맞춘 세운 자세).
                        # 여기서 C 만 TILT_DEG 더해 그 자리에서 기울임. None 이면 아래 FUNNEL_DZ 등으로 계산
@@ -97,6 +102,8 @@ RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
 VEL_J, ACC_J = 30, 30  # 관절 이동 (deg/s)  (이전 20)
 FAST, SLOW = 120, 50   # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때, 내려놓을 때  (이전 80, 30)
+WEIGH_J, WEIGH_LINE = 30, 120   # 무게 재는 두 동작(빈손 영점 자리로 관절 이동 deg/s, 병 들기 mm/s)의 최대 속도. full_fast 도 안 넘음:
+                       # 멈춘 뒤 재도 도착 속도에 따라 관절 토크가 달라짐 (12-15). TQ_MNM_PER_G 를 맞춘 속도라 바꾸면 다시 맞출 것
 CARRY = 120            # 병을 들고 옮길 때 (들기, 붓기 위치로, 자리 위로 돌아가기) 직선 속도 (mm/s)  (이전 50 -> 80)
 
 RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
@@ -503,8 +510,9 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                     raise
                 print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
 
-    def joint(target):
-        move(lambda: dr.amovej(posj(target), vel=VEL_J, acc=ACC_J),
+    def joint(target, vmax=None):
+        vel, acc = (VEL_J, ACC_J) if vmax is None else (min(VEL_J, vmax), min(ACC_J, vmax))
+        move(lambda: dr.amovej(posj(target), vel=vel, acc=acc),
              lambda: max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], target)),
              jtol, "관절 이동")
         if log.cur:
@@ -593,14 +601,18 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         log.robot_g[name], log.robot_gz[name] = round(g, 1), round(gz, 1)
         # 보정식 (backend/app/weight.py 와 같음, 12-12~13 저울 74 건으로 맞춤): 무게(g) = (Z - 174) / 1.126. 맞춘 날은 ±15 g,
         # 12-14 은 +26~+105 g 틀림 (값이 날·시간에 따라 흘러감). db 에는 예전처럼 보정 전 값을 남김 (weight.py 가 그 값을 씀)
-        # 보정식은 자리마다 다름 (12-14). A: (Z-174)/1.126 (12-14 14:40 같은 자세 빈손에도 Z 737 g -> 500 g).
+        # lift_zero 면 자리마다 다름. A: J2+J3 관절 토크 (12-15, Fz 는 손목 토크 오차가 커져 약 +200 g). 토크를 못 읽으면 (Z-174)/1.126.
         # B: 같은 자세 빈손이면 Z 그대로 (12-14 15:46 B 500 g 병 Z 495 g, A 식이면 285 g 로 틀림). B 는 한 번만 본 값
-        fixed = gz if (name == "B" and lift_zero) else (gz - 174.0) / 1.126
+        fixed, z_tq = gz if (name == "B" and lift_zero) else (gz - 174.0) / 1.126, getattr(log, "_zero_tq", {}).get(name)
+        if name == "A" and lift_zero:
+            if z_tq and tq_last[0]:
+                fixed = -1000.0 * sum(tq_last[0][j] - z_tq[j] for j in (1, 2)) / TQ_MNM_PER_G
+            else:
+                print("   !! 관절 토크를 못 읽어 A 무게를 예전 Fz 식으로 계산 (30 g 쯤 적게 나올 수 있음)", flush=True)
         log.robot_fixed = getattr(log, "robot_fixed", {})
         log.robot_fixed[name] = round(fixed, 1)
         log.pouring = name                                     # 지금 든 병 (pour_target 이 A·B 를 이어 부을 때 씀)
         print(f"   로봇이 잰 {name} 병 무게: 약 {fixed:.0f} g", flush=True)
-        z_tq = getattr(log, "_zero_tq", {}).get(name)
         if lift_zero and z_tq and tq_last[0]:
             d = [1000 * (a - b) for a, b in zip(tq_last[0], z_tq)]
             log.robot_dtq = getattr(log, "robot_dtq", {})
@@ -627,10 +639,10 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             kinds = ["접근", "접근", "잡기", "옮기기", "옮기기", "옮기기", "붓기", "옮기기", "옮기기", "내려놓기", "놓기", "물러나기"]
             steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
                 (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기",
-                 lambda: (joint(up_j[name]), weigh_zero(name))),
+                 lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name))),
                 (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
                 (f"{name} 잡기", grip),
-                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), CARRY), weigh(name))),
+                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE)), weigh(name))),
                 ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
                 (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
