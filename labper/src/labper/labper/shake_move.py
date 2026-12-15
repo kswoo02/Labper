@@ -82,6 +82,7 @@ def bottle_gap(p, xy):
 
 RISE_OK = 15.0       # 올라가기가 이만큼(mm) 안으로 모자라 멈추면 그 자리에서 다음으로 감
 RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이만큼(mm) 덜 올라감 (12-14 19:51 끝에서 3.3 mm 못 감)
+WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 
 
 def run(node, auto, log, from_here=False, check=None, short=None):
@@ -407,6 +408,10 @@ def run(node, auto, log, from_here=False, check=None, short=None):
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] J6 반시계방향 {TWIST_DEG:g}°", lambda: twist(twist2_j)),
             ("통", "섞기", f"[{n}/{TWIST_REPEAT}] 세운 자세로", lambda: twist(mix_j)),
         ]
+    def settle():
+        """관제 PC 수집기가 힘을 읽어 통 무게를 낼 수 있게 멈춰 있기 (단계 이름의 '빈손 힘 재기'·'무게 재기' 를 보고 냄)"""
+        time.sleep(WEIGH_PAUSE)
+
     def try_grip():
         feel(rg, real, "통", check, log)
 
@@ -445,10 +450,10 @@ def run(node, auto, log, from_here=False, check=None, short=None):
     else:
         steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j)),
-        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FAST)),
+        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기", lambda: (line(up, FAST), settle())),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
         ("통", "잡기", "통 세워 잡기", grip),
-        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기", lambda: carry(up, SLOW)),
+        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기", lambda: (carry(up, SLOW), settle())),
         ("통", "옮기기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 들기", lambda: carry(high, FAST)),
         ("통", "옮기기", f"잡은 자세 그대로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),
     ] + mixing + [

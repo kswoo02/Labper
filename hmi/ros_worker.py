@@ -27,8 +27,9 @@ from std_msgs.msg import String
 from dsr_msgs2.msg import RobotDisconnection, RobotError
 from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, GetJointTorque, GetRobotMode, GetRobotSpeedMode, GetRobotState, GetToolForce, Jog,
                            JogMulti, MoveJoint, MoveLine, MovePause, MoveResume, MoveStop,
-                           SetRobotControl, SetRobotMode)
+                           ServoOff, SetRobotControl, SetRobotMode)
 
+import alarm_text
 from run_tracker import RunTracker
 from task_control import CMD_TOPIC, RUNNER_TOPIC
 from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, MOVE_REQUIRES_AUTO
@@ -45,6 +46,7 @@ SPIN_BURST = 30                    # 한 번에 처리할 최대 이벤트 수
 MOVE_RATE = 90.0                     # 목표 이동 100% 일 때 [deg/s]
 LIN_RATE = 250.0                     # 직선 이동 100% 일 때 [mm/s]
 # 번호는 dsr_common2 의 DRFC.py(STATE_*) 정의를 따른다
+STOPPED_STATES = ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2", "EMERGENCY_STOP")   # 로봇이 이미 멈춰 있는 상태
 STATE_NAMES = {0: "INITIALIZING", 1: "STANDBY", 2: "MOVING", 3: "SAFE_OFF", 4: "TEACHING",
                5: "SAFE_STOP", 6: "EMERGENCY_STOP", 7: "HOMMING", 8: "RECOVERY",
                9: "SAFE_STOP2", 10: "SAFE_OFF2", 15: "NOT_READY"}
@@ -53,6 +55,7 @@ STATE_NAMES = {0: "INITIALIZING", 1: "STANDBY", 2: "MOVING", 3: "SAFE_OFF", 4: "
 class RosWorker(QObject):
     connection_changed = pyqtSignal(bool)
     data_received = pyqtSignal(dict)
+    busy = pyqtSignal(bool)               # 보낸 명령의 답을 기다리는 중인가 (화면이 답이 올 때까지 다른 명령 버튼을 막는다)
     task_status = pyqtSignal(dict)        # 로봇 노트북 web_runner 의 상태
     log = pyqtSignal(str, str, str)       # (레벨 INFO/WARN/ERROR, 종류 event/command, 내용)
 
@@ -68,6 +71,9 @@ class RosWorker(QObject):
         self._q = None                    # 실제 관절각 [deg]. get_current_posj 응답을 받기 전에는 None
         self._q_stamp = 0.0               # joint_states 토픽을 마지막으로 받은 시각 (연결 표시용)
         self._posj_stamp = 0.0            # get_current_posj 응답을 마지막으로 받은 시각
+        self.rx_reason = ""               # 화면 데이터가 끊긴 이유 (알람 로그용)
+        self._ctrl_down = None            # 컨트롤러 응답이 끊겼다고 알린 시각
+        self._pending = []                # 응답을 기다리는 명령 [시각, 이름, 알렸는가] (서보 켜기·정지 등이 먹었는지 로그로 남기려고)
         self._posx_stamp = 0.0            # get_current_posx 응답을 마지막으로 받은 시각
         self._topic_n = 0                 # joint_states 메시지 수 (수신 주기 계산용)
         self._topic_hz = None
@@ -115,6 +121,7 @@ class RosWorker(QObject):
             ("ext_torque", GetExternalTorque, "aux_control/get_external_torque"),
             ("joint_torque", GetJointTorque, "aux_control/get_joint_torque"),
             ("control", SetRobotControl, "system/set_robot_control"),
+            ("servo_off", ServoOff, "system/servo_off"),
             ("set_mode", SetRobotMode, "system/set_robot_mode"),
             ("movej", MoveJoint, "motion/move_joint"),
             ("movel", MoveLine, "motion/move_line"),
@@ -260,14 +267,23 @@ class RosWorker(QObject):
                 self._log("ERROR", f"{what}: 컨트롤러 서비스가 없습니다 (로봇 연결 확인)")
             return False
         fut = cli.call_async(req)
+        wait = [time.monotonic(), what, False] if what else None
+        if wait:
+            self._pending.append(wait)
+            self._busy_changed()
 
         def done(f):
+            if wait in self._pending:
+                self._pending.remove(wait)
+                self._busy_changed()
             try:
                 res = f.result()
             except Exception as e:                     # noqa: BLE001
                 self._log("ERROR", f"{what or key}: 호출 실패 ({e})")
                 return
             ok = getattr(res, "success", True)
+            if what and ok:
+                self._log("INFO", f"{what}: 컨트롤러가 받았습니다 ({(time.monotonic() - wait[0]) * 1000:.0f} ms)")
             if what and not ok:
                 self._log("ERROR", f"{what}: 컨트롤러가 거부했습니다 (상태 {self._state}, 모드 {self._mode})")
             if on_done:
@@ -281,9 +297,15 @@ class RosWorker(QObject):
         # 소프트웨어 정지일 뿐이다. 물리 비상정지 스위치를 대신하지 않는다.
         self._send_jog_stop()
         self._goal = None
+        if self._state in STOPPED_STATES:                 # 이미 서보가 꺼졌거나 보호 정지: 정지 명령은 거부되므로 보내지 않는다
+            self._log("INFO", f"이미 정지 상태입니다 ({self._state}): '서보 켜기' 로 풀 수 있습니다", "command")
+            return
         r = MoveStop.Request(); r.stop_mode = 0           # DR_QSTOP_STO
         self._log("ERROR", "비상정지 (소프트웨어)", "command")
         self._call("stop", r, what="비상정지")
+        # 화면의 '비상정지' 와 로봇이 같은 상태가 되게, 정지 뒤 서보도 끈다 (서보 꺼짐 상태: '서보 켜기' 로 풀 때까지 움직이지 못함, 12-15 사용자)
+        s = ServoOff.Request(); s.stop_type = 0           # STOP_TYPE_QUICK_STO
+        self._call("servo_off", s, what="비상정지 서보 끄기")
 
     @pyqtSlot()
     def reset_estop(self):
@@ -297,6 +319,15 @@ class RosWorker(QObject):
         r.robot_control = 3 if self._state in ("SAFE_OFF", "SAFE_OFF2") else 2   # RESET_SAFET_OFF / RESET_SAFET_STOP
         self._log("INFO", "서보 켜기", "command")
         self._call("control", r, what="서보 켜기")
+
+    @pyqtSlot()
+    def servo_off(self):
+        if self._state == "MOVING":
+            self._log("WARN", "움직이는 동안에는 서보를 끌 수 없습니다")
+            return
+        r = ServoOff.Request(); r.stop_type = 1               # STOP_TYPE_QUICK: 빠르게 멈춘 뒤 서보를 끈다 (브레이크가 걸림)
+        self._log("INFO", "서보 끄기", "command")
+        self._call("servo_off", r, what="서보 끄기")
 
     @pyqtSlot(str)
     def set_mode(self, mode):
@@ -501,8 +532,20 @@ class RosWorker(QObject):
             return None
         return max(0.0, min(100.0, 100.0 * (1.0 - rem / total)))
 
+    def _busy_changed(self):
+        self.busy.emit(any(not w[2] for w in self._pending))
+
+    def _check_pending(self, now):
+        """보낸 명령에 3초 넘게 답이 없으면 한 번 알린다 (눌렀는데 아무 일도 없을 때 원인을 로그로 볼 수 있게)."""
+        for w in self._pending:
+            if not w[2] and now - w[0] > 3.0:
+                w[2] = True
+                self._log("ERROR", f"{w[1]}: 3초가 지나도 컨트롤러가 답하지 않습니다 (명령이 안 먹었을 수 있음, 상태 {self._state})")
+                self._busy_changed()                      # 답이 없어도 버튼이 영원히 막히지 않게 풀어 준다
+
     def _poll(self):
         now = time.monotonic()
+        self._check_pending(now)
 
         def on_state(res):
             new = STATE_NAMES.get(res.robot_state)
@@ -598,6 +641,7 @@ class RosWorker(QObject):
             self._topic_n, self._topic_t = 0, now
 
         joints_ok = now - self._q_stamp < 1.0
+        self.rx_reason = alarm_text.rx_reason(now, self._q_stamp, self._posj_stamp, self._posx_stamp)
         ctrl_ok = self._state_ok and now - self._state_stamp < CTRL_TIMEOUT_S
         if ctrl_ok:
             self._ctrl_lost = None
@@ -619,10 +663,13 @@ class RosWorker(QObject):
             self._state = "NOT_READY"
             # 시작 직후에는 서비스를 찾는 데 잠깐 걸리므로, 3초 넘게 응답이 없을 때만 알린다
             if not self._ctrl_warned and self._ctrl_lost is not None and now - self._ctrl_lost > 3.0:
-                self._ctrl_warned = True
+                self._ctrl_warned, self._ctrl_down = True, self._ctrl_lost
                 self._log("WARN", "컨트롤러 서비스 응답이 없습니다. 관절 값만 표시하고 제어는 막습니다")
         else:
             self._ctrl_warned = False
+            if self._ctrl_down is not None:
+                self._log("INFO", f"컨트롤러 서비스 응답 복구 ({now - self._ctrl_down:.0f}초 끊김)")
+                self._ctrl_down = None
         # 관절각과 TCP 는 컨트롤러가 실제로 알려 준 값만 화면에 보낸다. 아직 못 받았으면 보내지 않는다.
         if (self._q is None or self._tcp is None
                 or now - self._posj_stamp > 3.0 or now - self._posx_stamp > 3.0):

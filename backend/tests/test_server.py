@@ -12,7 +12,7 @@ class Fake:
     name = "가짜"
 
     def __init__(self):
-        self.sent, self.runner, self.stopped = [], {"state": "idle"}, 0
+        self.sent, self.runner, self.stopped, self.resumed = [], {"state": "idle"}, 0, 0
 
     def joints(self):
         return None
@@ -26,6 +26,17 @@ class Fake:
     def stop(self):
         self.stopped += 1
 
+    def estop(self):                       # 비상정지: 정지에 더해 서보도 끈다 (DsrDriver.estop)
+        self.stop()
+
+    states = []                            # robot_state() 가 차례로 돌려줄 로봇 상태 번호
+
+    def robot_state(self):
+        return self.states.pop(0) if self.states else 1
+
+    def resume(self):
+        self.resumed += 1
+
 
 @pytest.fixture
 def app(monkeypatch):
@@ -35,8 +46,9 @@ def app(monkeypatch):
     return l
 
 
-def report(app, state, result="", phase="", message="", rid=None):
-    app.driver.runner = {"state": state, "id": rid or app.run_id, "result": result, "phase": phase, "message": message}
+def report(app, state, result="", phase="", message="", rid=None, wait=None):
+    app.driver.runner = {"state": state, "id": rid or app.run_id, "result": result, "phase": phase, "message": message,
+                         "waiting": wait is not None, "wait_what": wait or ""}
     app.follow_run()
 
 
@@ -115,3 +127,89 @@ def test_silent_runner_is_reported_and_stop_sent(app, monkeypatch):
     app.driver.runner = None                          # 도중에 신호가 끊김
     app.follow_run()
     assert app.state == "error" and "멈췄는지" in app.message
+
+
+def test_resume_is_sent_only_while_the_run_waits_for_recovery(app):
+    app.handle({"type": "start"})
+    report(app, "running", phase="3 이동")
+    app.handle({"type": "resume"})
+    assert app.driver.resumed == 0 and not app.snapshot()["waiting"]          # 멈춘 것이 아니면 눌러 둔 것이 다음 멈춤을 풀지 않게
+    report(app, "running", phase="3 이동", wait="관절 이동")
+    snap = app.snapshot()
+    assert snap["waiting"] and snap["wait_what"] == "관절 이동" and app.state == "running"
+    app.handle({"type": "resume"})
+    assert app.driver.resumed == 1
+    app.state = "ready"
+    app.handle({"type": "resume"})
+    assert app.driver.resumed == 1                                              # 실행 중이 아니면 보내지 않음
+
+
+def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypatch):
+    import json
+    sent = []
+    d = server.DsrDriver.__new__(server.DsrDriver)
+    d._send = sent.append
+    d.start_process("r1", ["open"], {"a": 100})
+    d.resume()
+    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "resume": True}, {"type": "resume"}]
+
+
+def test_restart_continues_from_the_part_where_the_last_run_stopped(app):
+    app.driver.runner = {"state": "idle", "id": "x", "result": "중단", "phase": "lid_3 이동", "message": ""}
+    assert app.snapshot()["restart"] == ["lid", "shake"]
+    app.handle({"type": "restart"})
+    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake"]
+    assert app.done == 3                                                   # 열기·붓기까지는 한 것으로 봄 (통 확인·열기·붓기)
+
+
+def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
+    for st in ({"state": "idle", "result": "완료", "phase": "shake_2 흔들기"},          # 끝까지 했음
+               {"state": "idle", "result": "오류", "phase": "check_2 A 위로"},           # 시작 전에 멈춤: 처음부터 해야 함
+               {"state": "running", "result": "", "phase": "lid_3 이동"},                # 아직 도는 중
+               None):
+        app.driver.runner = st
+        assert app.snapshot()["restart"] == []
+        app.handle({"type": "restart"})
+    assert app.driver.sent == [] and app.state == "ready"
+
+
+def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
+    app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
+    assert app.snapshot()["restart"] == ["pour", "lid", "shake"]
+    monkeypatch.setattr(server, "read_status", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
+    assert app.snapshot()["restart"] == []
+
+
+def test_estop_also_servo_offs_the_robot():
+    d = server.DsrDriver.__new__(server.DsrDriver)
+    calls = []
+    d._connected = True
+    d._send = lambda cmd: calls.append(("cmd", cmd["type"]))
+    Svc = lambda name: type("C", (), {"service_is_ready": lambda s: True, "call_async": lambda s, r: calls.append((name, r.stop_type if hasattr(r, "stop_type") else r.stop_mode))})()
+    d._stop_cli, d._servo_off_cli = Svc("stop"), Svc("servo_off")
+    d._MoveStop = type("M", (), {"Request": staticmethod(lambda: type("R", (), {})())})
+    d._ServoOff = type("S", (), {"Request": staticmethod(lambda: type("R", (), {})())})
+    d.estop()
+    assert [c[0] for c in calls] == ["cmd", "stop", "servo_off"]            # 프로그램 중단 -> 정지 -> 서보 끄기 순서
+
+
+def test_stop_and_servo_off_use_the_dsr_controller2_names():
+    import robot
+    assert robot.STOP_SRV == "dsr_controller2/motion/move_stop" and robot.SERVO_OFF_SRV == "dsr_controller2/system/servo_off"
+
+
+def test_estop_confirms_the_robot_really_stopped_by_service(app):
+    app.driver.states = [1, 3]                       # 처음엔 아직 대기(1), 다음엔 서보 꺼짐(3)
+    app.handle({"type": "estop"})
+    assert app.snapshot()["robot"] is None           # 컨트롤러가 답하기 전
+    app._verify_estop(tries=4, gap=0)
+    snap = app.snapshot()
+    assert snap["state"] == "estop" and snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True}
+    assert "서보 꺼짐" in snap["message"]
+
+
+def test_estop_shows_when_the_robot_did_not_stop(app):
+    app.driver.states = [1, 1, 1]
+    app.handle({"type": "estop"})
+    app._verify_estop(tries=3, gap=0)
+    assert app.snapshot()["robot"]["stopped"] is False and app.snapshot()["robot"]["name"] == "대기"

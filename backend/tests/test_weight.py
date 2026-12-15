@@ -122,3 +122,47 @@ def test_history_appends_one_line_per_estimate(tmp_path):
     assert [r["at"] for r in rows] == [100.0, 200.0] and rows[0]["run"] == "r1" and rows[0]["method"] == "z+jt"
     assert rows[0]["djt"] == DJT and rows[1]["djt"] is None          # 나중에 식을 다시 맞출 수 있게 입력값도 남긴다
     w.append_history(w.estimate(624), str(tmp_path), now=1.0)       # 쓸 수 없어도 예외를 내지 않는다
+
+
+def test_same_pose_zero_uses_the_robot_program_formula():
+    """빈손을 병 드는 자세에서 잰 실행(pour_target)은 pour_move 와 같은 식: A (Z-174)/1.126, B Z 그대로."""
+    for bottle, z_g, expected in (("A", 737.0, 500), ("B", 495.0, 495)):
+        e = w.WeightEstimator()
+        e.feed(f"3 {bottle} 자리 위 240 mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기", force=[0, 0, 0.0], jt=[0] * 6)
+        e.feed("5 그 자리에서 240 mm 들기, 무게 재기", force=[0, 0, -z_g * 9.80665 / 1000], jt=[0, 0, 0, 1, 1, 1])
+        r = e.feed("6 다음")
+        assert r["weight_g"] == expected and r["method"] == "same_pose" and r["bottle"] == bottle
+
+
+def test_read_bottles_gives_the_latest_of_each(tmp_path):
+    p = str(tmp_path / "h.jsonl")
+    assert w.read_bottles(p) == {}
+    for bottle, g, at in (("A", 500, 100.0), ("B", 400, 200.0), ("A", 450, 300.0)):
+        w.append_history({"bottle": bottle, "weight_g": g}, path=p, now=at)
+    with open(p, "a") as f:
+        f.write("깨진 줄\n")
+    got = w.read_bottles(p, now=400.0)
+    assert got["A"]["weight_g"] == 450 and got["B"]["weight_g"] == 400
+    assert w.read_bottles(p, now=250.0 + 12 * 3600).keys() == {"A"}
+
+
+def test_mixing_jar_is_weighed_during_shake():
+    """섞기에서 통을 들 때 잰 값: 결과 통 무게. 단계 이름은 shake_move.py 가 내는 것."""
+    import pathlib
+    src = (pathlib.Path(__file__).parents[2] / "labper/src/labper/labper/shake_move.py").read_text(encoding="utf-8")
+    assert "통 들 자세), 빈손 힘 재기" in src and "들기, 무게 재기" in src
+    e = w.WeightEstimator()
+    e.bottle = "B"                                          # 앞에서 B 병을 잰 뒤
+    e.feed("shake_5 똑바로 통 위 240 mm 까지 내려가기 (통 들 자세), 빈손 힘 재기", force=[0, 0, -1.0])
+    e.feed("shake_8 똑바로 240 mm 들기, 무게 재기", force=[0, 0, -1.0 - 420 * 9.80665 / 1000])
+    r = e.feed("shake_9 다음")
+    assert r["bottle"] == "통" and r["weight_g"] == 420 and r["method"] == "same_pose"
+
+
+def test_a_zero_from_below_uses_raw_z():
+    """단계 이름에 '아래에서 올라와' 가 있으면 A 도 보정식 없이 Z 그대로. (지금 pour_move 는 A 를 J2+J3 토크로 재고 이 이름을 내지 않는다 - 12-15 합친 뒤)"""
+    e = w.WeightEstimator()
+    e.feed("3 A 자리 위 240 mm (병을 들 자세) 로 관절 이동, 아래에서 올라와 빈손 힘 재기", force=[0, 0, 0.0], jt=[0] * 6)
+    e.feed("5 그 자리에서 240 mm 들기, 무게 재기", force=[0, 0, -500 * 9.80665 / 1000], jt=[0, 0, 0, 1, 1, 1])
+    r = e.feed("6 다음")
+    assert r["weight_g"] == 500 and r["method"] == "same_pose"

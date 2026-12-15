@@ -5,74 +5,35 @@ pour_unit 은 병을 잡기 직전(빈손, 5단계)과 들어 올린 직후(7단
   로봇이 본 무게(g) = |Z 힘(7단계) - Z 힘(5단계)| / 9.80665 * 1000
 으로 다시 계산한다. 관절 토크(jt)도 같은 두 시점의 차이를 쓴다. 저울 무게는 pour.db 의 a_before_g (사람이 입력).
 """
-import glob
 import json
 import math
 import os
-import re
-import sqlite3
 import sys
 import time
 
-import pour_store
-
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend", "app"))
 import weight   # noqa: E402  추정 식은 수집기와 같은 것을 쓴다
+
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs"))
+import lift_weights_csv   # noqa: E402  들기 기록을 모으는 코드 (CSV 와 같은 것)
 
 G = 9.80665
 RUNS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend", "data", "runs")
 EMPTY_MAX_G = 120.0          # 이 이하의 저울 무게는 '빈 병'으로 본다 (빈 병 80 g)
 WEIGHT_STATUS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend", "data", "weight_status.json")   # 수집기가 씀(backend/app/weight.py)
-STEP_ZERO, STEP_LIFT = 5, 7  # 빈손 힘 재기, 들어 올린 뒤 무게 재기
-UNIT_RE = re.compile(r"^unit_(\d+)\b")
 
 
-def load_weighed(path=None):
-    """pour.db 에서 pour_unit 완료 실행 [{run_id, file_id, started_at, scale_g, robot_g, robot_gz, recv_g}] (시각 순). 없으면 []."""
-    path = path or pour_store.db_path()
-    if not os.path.exists(path):
-        return []
-    try:
-        db = sqlite3.connect(f"file:{os.path.abspath(path)}?mode=ro", uri=True)
-        db.row_factory = sqlite3.Row
-        rows = db.execute("SELECT run_id, started_at, a_before_g, a_robot_g, a_robot_gz, recv_after_g FROM pour_runs "
-                          "WHERE note LIKE 'pour_unit%' AND result='완료' AND a_before_g IS NOT NULL ORDER BY started_at").fetchall()
-        db.close()
-    except sqlite3.Error:
-        return []
+def load_lifts(collect=lift_weights_csv.collect):
+    """이 PC 의 모든 들기 기록 (실행 기록 파일 + pour.db). Z 값이 있는 것만. 저울 값이 없으면 scale_g = None."""
     out = []
-    for r in rows:
-        rid = r["run_id"] or ""
-        out.append({"run_id": rid, "file_id": rid[5:] if rid.startswith("unit_") else rid, "started_at": r["started_at"],
-                    "scale_g": float(r["a_before_g"]), "robot_g": r["a_robot_g"], "robot_gz": r["a_robot_gz"], "recv_g": r["recv_after_g"]})
-    return out
-
-
-def local_file(file_id, runs_dir=None):
-    """실행 id(YYYYMMDD_HHMMSS) -> 로컬 실행 기록 파일 경로(완료본). 없으면 None."""
-    hits = sorted(glob.glob(os.path.join(runs_dir or RUNS_DIR, f"{file_id}_*_pour_unit_완료.jsonl")))
-    return hits[-1] if hits else None
-
-
-def features(rows):
-    """실행 기록 줄들(runs_store.parse_rows 결과) -> {"z": 로봇이 본 무게(g), "jt": 관절 6개 토크 차이(Nm)}. 두 단계의 힘을 못 찾으면 None."""
-    last = {}
-    for r in rows:
-        m = UNIT_RE.match(r.get("phase") or "")
-        if not m:
+    for r in collect():
+        last = r["program"] == "pour_unit" and r.get("last_z") is not None    # 토크 식은 마지막 값에 맞춘 것
+        z, jt = (r["last_z"], r["last_djt"]) if last else (r["z"], r["djt"])
+        if z is None:
             continue
-        n = int(m.group(1))
-        if n in (STEP_ZERO, STEP_LIFT):
-            d = last.setdefault(n, {})
-            for k in ("force", "jt"):
-                if k in r:
-                    d[k] = r[k]
-    a, b = last.get(STEP_ZERO, {}), last.get(STEP_LIFT, {})
-    if "force" not in a or "force" not in b:
-        return None
-    out = {"z": abs(b["force"][2] - a["force"][2]) / G * 1000.0, "jt": None}
-    if "jt" in a and "jt" in b:
-        out["jt"] = [y - x for x, y in zip(a["jt"], b["jt"])]
+        out.append({"scale_g": float(r["scale"]) if r["scale"] else None, "z": z, "jt": jt, "started_at": r["when"],
+                    "bottle": r["bottle"] or "A", "same": bool(r["same"]), "below": r["below"], "note": r["note"],
+                    "program": r["program"], "run": r["run"]})
     return out
 
 
@@ -103,16 +64,21 @@ def _stats(rows):
 
 
 def compare(items):
-    """items(시각 순): [{"scale_g","z","jt"|None,"started_at"}] -> 화면에 줄 값. 지금 쓰는 추정 식을 저울 무게와 비교한다.
-    빈 병(EMPTY_MAX_G 이하)은 추정 범위 밖이라 오차에 넣지 않는다. fit = 식을 맞출 때 쓴 날짜의 실행."""
+    """items(시각 순): [{"scale_g"|None,"z","jt"|None,"started_at"(, "bottle","same","below","note","program")}] -> 화면에 줄 값.
+    수집기가 지금 쓰는 추정 식을 그대로 돌린다. used = 오차에 넣는 줄 (저울 값이 있고, 빈 병이 아니고, 의심 표시가 없음).
+    fit = 식을 맞출 때 쓴 날짜의 실행."""
     rows = []
     for it in items:
-        r = weight.estimate(it["z"], "A", it.get("jt")) if it["scale_g"] > EMPTY_MAX_G else None
+        scale = it["scale_g"]
+        r = None if scale is not None and scale <= EMPTY_MAX_G else weight.estimate(
+            it["z"], it.get("bottle", "A"), it.get("jt") if it.get("program", "pour_unit") == "pour_unit" else None,   # 토크 식은 pour_unit 동작에만 맞춘 것
+            it.get("same", False), it.get("below", False))
         rows.append(dict(it, est=r and r["weight_g"], z_only=r and r["weight_z_g"], method=r and r["method"],
+                         used=bool(r and scale is not None and not it.get("note")),
                          fit=it["started_at"][:10] < weight.FIT_UNTIL))
-    used = [r for r in rows if r["est"] is not None]
+    used = [r for r in rows if r["used"]]
     groups = []
-    for w in sorted({r["scale_g"] for r in rows}):
+    for w in sorted({r["scale_g"] for r in rows if r["scale_g"] is not None and not r.get("note")}):
         g = [r for r in used if r["scale_g"] == w]
         n = len(g)
         mean = sum(r["est"] for r in g) / n if n else None
@@ -120,13 +86,44 @@ def compare(items):
                        "sd": math.sqrt(sum((r["est"] - mean) ** 2 for r in g) / n) if n else None,
                        "gap": mean - w if n else None, "gap_z": sum(r["z_only"] for r in g) / n - w if n else None})
     new = _stats([r for r in used if not r["fit"]])
-    return {"rows": rows, "all": _stats(used), "new": new, "groups": groups, "joint_corr": joint_corrs(items),
-            "warnings": warnings(used, new)}
+    kinds = []
+    for name, pick in (("A 예전 동작", lambda r: r.get("bottle", "A") == "A" and not r.get("same")),
+                       ("A 드는 자세 빈손", lambda r: r.get("bottle", "A") == "A" and r.get("same")),
+                       ("B 병", lambda r: r.get("bottle") == "B")):
+        st = _stats([r for r in used if pick(r)])
+        if st:
+            kinds.append(f"{name}: {st['n']}건, 치우침 {st['bias']:+.0f} g, 오차(RMS) ±{st['rms']:.0f} g")
+    return {"rows": rows, "all": _stats(used), "new": new, "groups": groups,
+            "joint_corr": joint_corrs([x for x in items if x.get("program", "pour_unit") == "pour_unit" and x["scale_g"] is not None]),
+            "warnings": kinds + warnings(used, new)}
+
+
+def how(r):
+    """추정에 쓴 방법을 사람이 읽는 말로."""
+    m, b = r.get("method"), r.get("bottle", "A")
+    if m == "z+jt":
+        return "Z 힘 + 관절 토크 식"
+    if m == "same_pose":
+        return "Z 힘 그대로 (같은 자세 빈손)" if r.get("below") or b in ("B", "통") else "Z 보정식 (같은 자세 빈손)"
+    return "Z 보정식 (Z−174)÷1.126"
+
+
+def by_bottle(rows):
+    """compare()["rows"] -> {"A": {...}, "B": {...}}. 병마다 전체 오차와, 추정 방법별 {how, n, bias, rms}. 저울 값이 있는 줄(used)만."""
+    out = {}
+    for b in ("A", "B"):
+        mine = [r for r in rows if r["used"] and r.get("bottle", "A") == b]
+        groups = []
+        for h in sorted({how(r) for r in mine}):
+            st = _stats([r for r in mine if how(r) == h])
+            groups.append({"how": h, "n": st["n"], "bias": st["bias"], "rms": st["rms"]})
+        out[b] = {"rows": mine, "all": _stats(mine), "groups": groups}
+    return out
 
 
 def warnings(used, new):
     if not used:
-        return ["분석할 실행이 없습니다 (pour.db 와 실행 기록 파일을 확인하세요)"]
+        return ["저울 값이 있는 실행이 없습니다 (pour.db 와 실행 기록 파일을 확인하세요)"]
     w = []
     if not new:
         w.append(f"아직 새로 잰 실행이 없습니다. 아래 값은 식을 맞출 때 쓴 {weight.FIT_UNTIL} 전 데이터라 실제보다 좋게 나옵니다.")
@@ -152,6 +149,8 @@ def weight_line(d):
     """화면에 쓸 한 줄. d 는 last_weight 의 결과."""
     at = time.strftime("%H:%M", time.localtime(d["at"]))
     text = f"병 무게 약 {d['weight_g']} g (±{d['error_g']}) · 액체 약 {d['liquid_g']} g · {d['bottle']} 자리 {at}"
+    if d["bottle"] == "통":                        # 섞는 통(결과): 빈 통 무게를 몰라 액체 무게는 안 냄
+        text = f"결과 통 약 {d['weight_g']} g (통 포함) {at}"
     if not d.get("in_range", True):
         text += " · 확인한 범위 밖"
     if not d.get("verified_position", True):

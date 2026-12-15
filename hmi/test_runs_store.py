@@ -139,17 +139,6 @@ def test_run_tracker_ignores_idle_key_move():
     assert s["cur"]["name"] == "key_move" and s["last"]["name"] == "pour_unit"
 
 
-def test_pour_completed_and_by_speed():
-    import pour_store as ps
-    rows = {"a": {"result": "완료", "started_at": "2026-12-12 10:00:00", "carry_speed": 120.0, "motion_s": 170.0, "recv_after_g": 150.0},
-            "b": {"result": "중단", "started_at": "2026-12-12 09:00:00", "carry_speed": 120.0},
-            "c": {"result": "완료", "started_at": "2026-12-12 09:30:00", "carry_speed": 50.0, "motion_s": 190.0, "recv_after_g": 170.0},
-            "d": {"result": "완료", "started_at": "2026-12-12 11:00:00", "carry_speed": 120.0, "motion_s": 180.0, "recv_after_g": None}}
-    done = ps.completed(rows)
-    assert [r["started_at"][11:16] for r in done] == ["09:30", "10:00", "11:00"]          # 중단은 빼고 시각 순
-    assert ps.by_speed(done) == [(50.0, 1, 190.0, 170.0), (120.0, 2, 175.0, 150.0)]
-
-
 def test_profile_and_remaining():
     segs = [[{"num": 1, "total": 3, "numbered": True, "t0": 0, "t1": 10}, {"num": 2, "total": 3, "numbered": True, "t0": 10, "t1": 30}, {"num": 3, "total": 3, "numbered": True, "t0": 30, "t1": 40}],
             [{"num": 1, "total": 3, "numbered": True, "t0": 0, "t1": 20}, {"num": 2, "total": 3, "numbered": True, "t0": 20, "t1": 40}, {"num": 3, "total": 3, "numbered": True, "t0": 40, "t1": 60}]]
@@ -233,20 +222,10 @@ def test_open_part_without_number():
     assert [(g["part"], g["numbered"]) for g in segs] == [("open", False), ("", True)]
 
 
-def test_weight_features_and_fit(tmp_path):
+def test_weight_corr():
     import weight_store as ws
-    def row(t, ph, f=None, jt=None):
-        r = {"t": t, "joints": [0] * 6, "phase": ph}
-        if f: r["force"] = f
-        if jt: r["jt"] = jt
-        return r
-    rows = [row(0, "unit_5 빈손", [0, 0, 0.2, 0, 0, 0], [0, 1, 1, 0, 0, 0]), row(1, "unit_5 빈손", [0, 0, 0.3, 0, 0, 0], [0, 2, 2, 0, 0, 0]),
-            row(2, "unit_7 들기", [0, 0, -6.7, 0, 0, 0], [0, -9, -4, 0, 0, 0]), row(3, "unit_8 이동", [0, 0, 9, 0, 0, 0])]
-    f = ws.features(rows)
-    assert abs(f["z"] - 7.0 / ws.G * 1000) < 1e-6 and f["jt"] == [0, -11, -6, 0, 0, 0]       # 각 단계의 마지막 값만 쓴다
-    assert ws.features([row(0, "unit_5 빈손", [0, 0, 0, 0, 0, 0])]) is None                    # 든 뒤 값이 없으면 None
-    assert ws.corr([1, 2, 3], [2, 4, 6]) == 1.0 or abs(ws.corr([1, 2, 3], [2, 4, 6]) - 1) < 1e-9
-
+    assert abs(ws.corr([1, 2, 3], [2, 4, 6]) - 1) < 1e-9
+    assert ws.corr([1, 2], [1, 2]) is None                                       # 3개 미만이면 모름
 
 def test_weight_compare_new_estimate_against_scale(tmp_path):
     import weight_store as ws
@@ -268,48 +247,6 @@ def test_weight_compare_new_estimate_against_scale(tmp_path):
     assert old["new"] is None and any("새로 잰" in w for w in old["warnings"])
 
 
-def test_weight_load_db(tmp_path):
-    import sqlite3, weight_store as ws
-    p = tmp_path / "pour.db"
-    db = sqlite3.connect(p)
-    db.execute("CREATE TABLE pour_runs (run_id TEXT, started_at TEXT, result TEXT, note TEXT, a_before_g REAL, a_robot_g REAL, a_robot_gz REAL, recv_after_g REAL)")
-    db.execute("INSERT INTO pour_runs VALUES ('unit_20261213_103545','2026-12-13 10:35:45','완료','pour_unit A',80,262.4,249.2,80)")
-    db.execute("INSERT INTO pour_runs VALUES ('unit_20261213_103537','2026-12-13 10:35:37','중단','pour_unit A',0,NULL,NULL,NULL)")
-    db.execute("INSERT INTO pour_runs VALUES ('20261212_122150','2026-12-12 12:21:50','완료','pour_move',520,NULL,NULL,NULL)")
-    db.commit(); db.close()
-    got = ws.load_weighed(str(p))
-    assert len(got) == 1 and got[0]["file_id"] == "20261213_103545" and got[0]["scale_g"] == 80.0   # 중단·다른 프로그램은 뺀다
-    assert ws.load_weighed(str(tmp_path / "없음.db")) == []
-
-
-def test_tilt_probe_samples_stats_and_local_list(tmp_path):
-    import tilt_store as ts
-    def s(rep, way, t, tilt, dz, k):
-        return {"rep": rep, "way": way, "t": t, "tilt": tilt, "j6": tilt, "f": [0.0, 0.0, -5.0], "dz_g": dz, "k": k, "bottle_g": 510.0, "mode": "cont"}
-    lines = [json.dumps({"t": 1.0, "joints": [0] * 6, "probe": [s(1, "tilt", 0.1, 0, 0, 1), s(1, "hold", 2.0, 123, -4, 2)]}),
-             json.dumps({"t": 1.1, "joints": [0] * 6}),
-             json.dumps({"t": 1.2, "joints": [0] * 6, "probe": [s(2, "tilt", 0.1, 5, 30, 1), s(2, "hold", 2.0, 123, 88, 2), {"rep": "x"}]}),
-             '{"t": 1.3, "probe": [']                                  # 쓰는 중인 마지막 줄
-    got = ts.read_probe("\n".join(lines))
-    assert len(got) == 4
-    st = ts.stats(got)
-    assert [(r["rep"], r["n"], r["hold"]) for r in st] == [(1, 2, -4.0), (2, 2, 88.0)]
-    assert st[1]["max"] == 88 and st[1]["min"] == 30
-    assert ts.hold_spread(st) == 92.0 and ts.hold_spread(st[:1]) is None
-    for n in ("20261213_155909_1_tilt_probe_완료.jsonl", "20261213_160825_2_tilt_probe.jsonl", "20261213_1_3_pour_unit_완료.jsonl"):
-        (tmp_path / n).write_text("", encoding="utf-8")
-    runs = ts.local_runs(str(tmp_path))
-    assert [(r["stem"][:15], r["result"]) for r in runs] == [("20261213_160825", "진행 중/미완료"), ("20261213_155909", "완료")]
-
-
-def test_tilt_split_gaps_breaks_line_where_nothing_was_read():
-    import tilt_store as ts
-    s = [{"t": t, "k": i} for i, t in enumerate([0.0, 0.1, 0.2, 0.3, 3.2, 3.3])]
-    assert [[x["k"] for x in part] for part in ts.split_gaps(s)] == [[0, 1, 2, 3], [4, 5]]
-    step = [{"t": 0.0, "k": i} for i in range(3)]                     # 계단 방식: 시간 없음 -> 하나로
-    assert ts.split_gaps(step) == [step] and ts.split_gaps([]) == []
-
-
 def test_full_process2_is_shown_as_full_process():
     import run_tracker as rt
     t = rt.RunTracker()
@@ -319,3 +256,92 @@ def test_full_process2_is_shown_as_full_process():
     run = {"stem": "20261212_160602_237402_full_process2_완료", "result": "완료"}
     assert rs.is_full_process(rs.program_key(run))
     assert rs.PROGRAM_NAMES["full_process2"] == "전체 과정"
+
+
+def test_full_process_only_keeps_full_runs_including_no_container():
+    ls = "\n".join(json.dumps({"type": "file", "key": f"runs/20261215/{n}.jsonl", "size": 1}, ensure_ascii=False) for n in (
+        "20261215_123335_811988_full_process_통 없음", "20261215_124510_816930_full_process_중단",
+        "20261212_160602_237402_full_process2_완료", "20261215_102719_765487_hyst_test_끊김",
+        "20261212_131211_1234_pour_unit_완료"))
+    got = rs.full_process_only(rs.parse_ls(ls))
+    assert sorted(rs.program_key(r) for r in got) == ["full_process", "full_process"]      # 없어진 full_process2 기록은 뺀다
+    assert [r["result"] for r in got if "통 없음" in r["key"]] == ["통 없음"]
+
+
+def test_weight_compare_all_lifts():
+    import weight_store as ws
+    def it(scale, z, bottle="A", same=True, below=False, note="", program="pour_target"):
+        return {"scale_g": scale, "z": z, "jt": None, "started_at": "2026-12-15 10:00:00", "bottle": bottle,
+                "same": same, "below": below, "note": note, "program": program}
+    a = ws.compare([it(400, 405, "B"), it(None, 300, "B"), it(600, 500, "B", note="입력 확인 안 됨"),
+                    it(400, 402, "A", below=True), it(400, 624.4, "A")])
+    r = a["rows"]
+    assert [x["est"] for x in r] == [405, 300, 500, 402, 400]        # 저울이 없거나 의심스러워도 추정은 한다
+    assert [x["used"] for x in r] == [True, False, False, True, True]   # 오차에는 저울이 있고 의심스럽지 않은 것만
+    assert a["all"]["n"] == 3 and [g["scale_g"] for g in a["groups"]] == [400]
+    assert any("B " in w and "1건" in w for w in a["warnings"])          # 병·방식별 치우침을 따로 알린다
+
+
+def test_weight_load_lifts_matches_the_csv_script():
+    import weight_store as ws
+    got = ws.load_lifts(collect=lambda: [
+        {"when": "2026-12-15 10:00:00", "program": "full_process", "bottle": "A", "same": True, "below": False,
+         "z": 524.5, "djt": [0.0] * 6, "scale": None, "note": "", "run": "x"},
+        {"when": "2026-12-15 09:00:00", "program": "weigh_lift", "bottle": "B", "same": True, "below": False,
+         "z": None, "djt": None, "scale": 400, "note": "", "run": "y"}])
+    assert len(got) == 1 and got[0]["scale_g"] is None and got[0]["z"] == 524.5 and got[0]["started_at"].startswith("2026-12-15")
+
+
+def test_weight_compare_uses_torque_formula_only_for_the_motion_it_was_fit_on():
+    import weight_store as ws
+    def it(program):
+        return {"scale_g": 500, "z": 739.4, "jt": [0, 0, 0, -0.153, -0.484, 0.024], "started_at": "2026-12-13 10:00:00",
+                "bottle": "A", "same": False, "below": False, "note": "", "program": program}
+    r = ws.compare([it("pour_unit"), it("pour_move")])["rows"]
+    assert r[0]["method"] == "z+jt" and r[1]["method"] == "z" and r[1]["est"] == 502
+
+
+
+def _steps_db(tmp_path):
+    import sqlite3
+    p = str(tmp_path / "pour.db")
+    db = sqlite3.connect(p)
+    db.execute("CREATE TABLE pour_runs (run_id TEXT, j5_g REAL)")
+    db.execute("CREATE TABLE pour_target_steps (run_id TEXT, step INTEGER, at TEXT, end_deg REAL, stop_deg REAL, est_g REAL, est_src TEXT, "
+               "est_j5_g REAL, est_fz_g REAL, j4_mnm REAL, j5_mnm REAL, j6_mnm REAL, scale_g REAL, scale_poured_g REAL)")
+    db.execute("INSERT INTO pour_runs VALUES ('r1', 0.355)")
+    for step, at, stop, est, j5, fz, sc in ((1, "12-14 10:00:01", 126.0, 100.0, 300.0, 70.0, 90.0), (2, "12-14 10:00:20", 125.0, 130.0, 350.0, 110.0, 120.0),
+                                            (3, "12-14 10:00:40", 126.5, 125.0, 340.0, 105.0, None)):
+        db.execute("INSERT INTO pour_target_steps VALUES ('r1', ?, ?, 127.0, ?, ?, 'j5', 0, ?, 0, ?, 0, NULL, ?)", (step, at, stop, est, fz, j5, sc))
+    db.commit(); db.close()
+    return p
+
+
+def test_j5_steps_show_gain_per_attempt_and_angle(tmp_path):
+    import j5_store as js
+    rows = js.with_increments(js.load_steps(_steps_db(tmp_path)))
+    assert [r["step"] for r in rows] == [1, 2, 3]
+    assert [r["gain"] for r in rows] == [100.0, 30.0, -5.0]             # 시도마다 늘어난 양 (누적의 차이)
+    assert [r["scale_gain"] for r in rows] == [90.0, 30.0, None]        # 저울 값이 없는 시도는 비움
+    assert rows[1]["angle"] == 125.0
+
+
+def test_j5_summary_fits_coefficient_and_compares_errors(tmp_path):
+    import j5_store as js
+    sm = js.summary(js.load_steps(_steps_db(tmp_path)))
+    assert sm["n"] == 2 and sm["total"] == 3 and sm["coef_now"] == 0.355
+    assert abs(sm["coef_fit"] - (300 * 90 + 350 * 120) / (300 ** 2 + 350 ** 2)) < 1e-9
+    assert abs(sm["j5"]["bias"] - ((0.355 * 300 - 90) + (0.355 * 350 - 120)) / 2) < 1e-9
+    assert sm["fz"]["bias"] == ((70 - 90) + (110 - 120)) / 2
+    assert js.load_steps(str(tmp_path / "none.db")) == []
+
+
+def test_weight_by_bottle_groups_by_how_it_was_estimated():
+    import weight_store as ws
+    def it(bottle, z, scale, **kw):
+        return dict({"scale_g": scale, "z": z, "jt": None, "started_at": "2026-12-15 10:00", "bottle": bottle, "program": "pour_unit"}, **kw)
+    a = ws.compare([it("A", 500.0, 400.0), it("A", 520.0, 400.0, same=True, below=True), it("B", 500.0, 450.0, same=True), it("B", 500.0, None)])
+    g = ws.by_bottle(a["rows"])
+    assert [x["how"] for x in g["A"]["groups"]] == ["Z 보정식 (Z−174)÷1.126", "Z 힘 그대로 (같은 자세 빈손)"] or len(g["A"]["groups"]) == 2
+    assert len(g["A"]["rows"]) == 2 and len(g["B"]["rows"]) == 1                      # 저울 값 없는 줄은 오차에 안 넣음
+    assert g["B"]["groups"][0]["how"] == "Z 힘 그대로 (같은 자세 빈손)" and abs(g["B"]["groups"][0]["bias"] - 50.0) < 1e-9

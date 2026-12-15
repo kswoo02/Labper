@@ -13,7 +13,7 @@ from PyQt5.QtWidgets import (
 
 from widgets import TimeSeriesPlot
 import pour_store
-from runs_store import (PART_LABEL, RunStore, RunStoreError, busiest_joint, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
+from runs_store import (PART_LABEL, full_process_only, RunStore, RunStoreError, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
                         resample, summarize)
 from theme import MUTED, RED
 
@@ -26,7 +26,7 @@ METRICS = [
     ("관절 외부 토크", "관절 외부 토크 (Nm)", ["J1", "J2", "J3", "J4", "J5", "J6"], "ext", lambda v: v),
     ("관절 토크", "관절 토크 (Nm)", ["J1", "J2", "J3", "J4", "J5", "J6"], "jt", lambda v: v),
 ]
-RESULT_COLOR = {"완료": "#0B8A5F", "중단": "#E08A00", "오류": "#D63A3F", "끊김": "#D63A3F"}
+RESULT_COLOR = {"완료": "#0B8A5F", "중단": "#E08A00", "오류": "#D63A3F", "끊김": "#D63A3F", "통 없음": "#D63A3F"}
 
 
 class Job(QThread):
@@ -74,7 +74,7 @@ class RunsPage(QFrame):
         self.title = QLabel("왼쪽에서 실행을 고르세요"); self.title.setObjectName("pageTitle"); main.addWidget(self.title)
         self.info = QLabel(""); self.info.setWordWrap(True); self.info.setTextFormat(Qt.RichText); self.info.setStyleSheet(f"color:{MUTED}"); main.addWidget(self.info)
         # 붓기 결과 (pour.db): 붓기 실행일 때만 보인다
-        self.pour = QFrame(); self.pour.setStyleSheet(f"QFrame#pourBox {{ border:1px solid #C9D4EA; border-radius:4px; background:#F7F9FD; }}"); self.pour.setObjectName("pourBox")
+        self.pour = QFrame(); self.pour.setStyleSheet("QFrame#pourBox {{ border:1px solid #C9D4EA; border-radius:4px; background:#F7F9FD; }}"); self.pour.setObjectName("pourBox")
         pv = QVBoxLayout(self.pour); pv.setContentsMargins(14, 10, 14, 10); pv.setSpacing(6)
         nums = QHBoxLayout(); self.pour_vals = {}; self.pour_caps = {}
         for key, cap in (("a", "A 병에서 나간 양"), ("b", "B 병에서 나간 양"), ("recv", "받는 병에 늘어난 양")):
@@ -129,7 +129,7 @@ class RunsPage(QFrame):
         self._start(self.store.list_runs, self._listed, self._list_failed)
 
     def _listed(self, runs):
-        self.btn.setEnabled(True); self.runs = runs
+        self.btn.setEnabled(True); self.runs = runs = full_process_only(runs)
         self.list.blockSignals(True); self.list.clear()
         for r in runs:
             d = describe(r)
@@ -254,7 +254,6 @@ class RunsPage(QFrame):
         if not rows:
             self.info.setText("읽을 수 있는 기록이 없습니다"); return
         res = run["result"] if run["result"] in RESULT_COLOR else "미완료"
-        b = busiest_joint(s)
         self.segs = segs = phase_segments(rows)
         full = is_full_process(program_key(run))                # 통합 실행이면 단계 앞에 어느 부분(붓기·뚜껑 닫기·섞기)인지 붙인다
         for g in segs:

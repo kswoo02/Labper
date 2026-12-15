@@ -1,0 +1,102 @@
+// 병·뚜껑·통이 그리퍼를 따라 움직이게 한다. 실제 그리퍼를 재는 것이 아니라 로봇이 보내는 단계 이름(external)과
+// 팔의 실제 위치(TCP)로 추정한 표시라서, 로봇이 물건을 놓쳐도 화면에서는 들고 있는 것으로 보인다.
+// three 를 import 하지 않고 받아 쓴다 (node 에서 실행 기록을 재생해 시험할 수 있게).
+
+export const OPEN_X = 0.065;                // 벌린 손가락 위치. 통(반지름 50 mm)과 뚜껑보다 넓어야 겹치지 않는다
+const LID_PLACE = { x: 0.72325, y: -0.07121, z: 0.006 };   // 연 뚜껑을 내려놓는 곳 (lid_open.py PLACE_X)
+const LID_ON_JAR_Z = 0.206;
+
+/**
+ * items: { A, B, jar, lid } 각각 { obj, home: {x,y,z}, grip: 잡는 점 높이에서 물건 중심까지(z), width: 손가락 위치 }
+ * scene/tool: 물건을 놓을 곳과 그리퍼 끝(TCP). setFingers(x): 손가락 벌림
+ */
+export function createProps({ THREE, scene, tool, items, setFingers }) {
+  let held = "", bottle = "", part = "", lidAtJar = false, fingers = OPEN_X;
+  const tcp = new THREE.Vector3();
+
+  const grip = (x) => { if (x !== fingers) { fingers = x; setFingers(x); } };
+
+  function put(name, pos) {                 // 바닥(작업대)에 똑바로 세워 둔다
+    const o = items[name].obj;
+    scene.add(o);
+    o.position.set(pos.x, pos.y, pos.z);
+    o.quaternion.identity();
+  }
+
+  function take(name) {                     // TCP 에 잡힌 자세로 맞춘 뒤 그리퍼에 붙인다 (신호가 늦어 이미 들기 시작했어도 맞게)
+    if (held === name) return;
+    drop();
+    const it = items[name];
+    put(name, { x: tcp.x, y: tcp.y, z: tcp.z + it.grip });
+    tool.updateWorldMatrix(true, false);
+    tool.attach(it.obj);
+    held = name;
+    grip(it.width);
+  }
+
+  const lidHome = () => ({ x: items.jar.home.x, y: items.jar.home.y, z: LID_ON_JAR_Z });
+
+  function drop() {                         // 정해진 제자리에 내려놓는다
+    if (held === "lid") put("lid", part === "open" ? LID_PLACE : lidHome());
+    else if (held === "jar") {
+      put("jar", items.jar.home);
+      if (items.lid.obj.parent !== scene) put("lid", lidHome());
+    } else if (held) put(held, items[held].home);
+    held = "";
+    grip(OPEN_X);
+  }
+
+  // 뚜껑은 통 위에 닫혀 있으면 통과 함께 움직인다
+  function lidFollowsJar(on) {
+    if (on) { items.jar.obj.updateWorldMatrix(true, false); items.jar.obj.attach(items.lid.obj); }
+    else if (items.lid.obj.parent === items.jar.obj) scene.attach(items.lid.obj);
+  }
+
+  function reset() {
+    held = ""; bottle = ""; lidAtJar = false;
+    for (const name of ["A", "B", "jar"]) put(name, items[name].home);
+    put("lid", lidHome());
+    grip(OPEN_X);
+  }
+
+  /** ext: 서버의 external {part, step, text} 또는 null. 팔 자세를 반영한 뒤에 부른다 */
+  function update(ext, partKey) {
+    if (!ext || !partKey) return;           // 도는 작업이 없으면 그대로 둔다 (들고 멈췄으면 계속 들고 있는 것)
+    tool.updateWorldMatrix(true, false);
+    tool.getWorldPosition(tcp);
+    const text = ext.text || "", n = ext.step || 0;
+    if (partKey !== part) {
+      if (partKey === "check" || (partKey === "open" && part !== "check")) reset();
+      part = partKey;
+      // 도중에 화면을 연 경우에도 맞게: 붓는 동안 뚜껑은 내려놓은 곳, 섞는 동안은 통 위
+      if (part === "pour" && held !== "lid") put("lid", LID_PLACE);
+      if (part === "shake" && held !== "lid") put("lid", lidHome());
+    }
+    bottle = (text.match(/(?:^|\s)([AB]) /) || [])[1] || bottle;
+
+    if (part === "check") {                 // 통 확인: 들지 않고 잡아 보기만 한다
+      if (/잡아|잡기|닫/.test(text)) grip(items[/통/.test(text) ? "jar" : bottle || "A"].width);
+      else grip(OPEN_X);
+    } else if (part === "open") {           // 신호가 'open' 하나뿐이라 팔 위치로 판단
+      const jar = items.jar.home;
+      const fromJar = Math.hypot(tcp.x - jar.x, tcp.y - jar.y);
+      if (fromJar < 0.025 && tcp.z < 0.217) { lidAtJar = true; grip(items.lid.width); }      // 잡는 높이 z 204 mm
+      else if (lidAtJar && !held && (fromJar > 0.04 || tcp.z > 0.225)) { lidAtJar = false; take("lid"); }   // 똑바로 들 때도 따라온다
+      if (held === "lid" && Math.hypot(tcp.x - LID_PLACE.x, tcp.y - LID_PLACE.y) < 0.03 && tcp.z < 0.06) drop();
+    } else if (part === "pour") {
+      if (/그리퍼 놓기|다 벌리/.test(text)) drop();
+      else if (bottle && /^[AB] 잡기$|무게 재기$/.test(text) && !/빈손/.test(text)) take(bottle);
+    } else if (part === "lid" && n) {       // lid_close 단계 번호: 6 잡기 ~ 11 내리기, 12 부터는 통 위에 놓인 뚜껑
+      if (n >= 6 && n < 12) take("lid");
+      else if (n >= 12 && held === "lid") drop();
+      else if (n >= 12) put("lid", lidHome());
+    } else if (part === "shake" && n) {     // shake_move 단계 번호: 7 잡기, 22 놓기
+      if (n >= 7 && n < 22) {
+        if (held !== "jar") { take("jar"); lidFollowsJar(true); }
+      } else if (n >= 22 && held === "jar") { lidFollowsJar(false); drop(); }
+    }
+  }
+
+  reset();
+  return { update, get held() { return held; } };
+}

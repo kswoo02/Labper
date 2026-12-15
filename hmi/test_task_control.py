@@ -18,7 +18,7 @@ def state(status, now=100.0):
 
 def test_nothing_enabled_without_runner():
     t = TaskState()
-    assert t.buttons(100.0, True, "STANDBY", ["pour"]) == {"start": False, "stop": False, "resume": False}
+    assert t.buttons(100.0, True, "STANDBY", ["pour"]) == {"start": False, "stop": False, "resume": False, "restart": False}
     assert "실행 노드" in t.line(100.0)
     assert not any(state(RUN).buttons(200.0, True, "STANDBY", ["pour"]).values())   # 상태가 끊기면 다시 끔
 
@@ -89,3 +89,35 @@ def test_log_upload_failure_is_retried(tmp_path):
     f.write("INFO", "event", "a")
     assert f.upload(Store(fail=True)) is False and f.error
     assert f.upload(Store()) is True and not f.error
+
+
+def test_start_command_is_accepted_by_web_runner():
+    import os, sys
+    sys.path.append(os.path.join(os.path.dirname(__file__), "..", "labper", "src", "labper"))
+    from labper.web_runner import Runner
+    from task_control import PARTS, start_command
+    every = [k for k, _ in PARTS]
+    for parts, bottles in ((every, "AB"), (every[1:], "B"), (["lid", "shake"], "")):
+        r = Runner(command=["true"])
+        r.on_command(start_command("t", parts, {"a": 100, "b": 150}, bottles))
+        assert r.status()["result"] != "거부", r.status()["message"]
+    cmd = start_command("t", every[1:], {"a": 100, "b": 150}, "B")
+    assert "a" not in cmd and cmd["b"] == 150 and cmd["resume"] is True
+
+
+def test_restart_parts_start_from_the_part_that_ended():
+    ended = lambda phase, result="중단": state(dict(IDLE, result=result, phase=phase)).restart_parts()
+    assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake"]
+    assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == ["pour", "lid", "shake"]
+    assert ended("lid_10 통 위로 이동") == ["lid", "shake"]
+    assert ended("shake_3 올라가기") == ["shake"]
+    assert ended("check_3 확인") == [] and ended("") == []
+    assert ended("lid_1 위로", "완료") == []
+    assert state(RUN).restart_parts() == []
+
+
+def test_restart_button_needs_the_same_conditions_as_start():
+    t = state(dict(IDLE, result="중단", phase="lid_2 x"))
+    assert t.buttons(100.0, True, "STANDBY", ["pour"])["restart"]
+    assert not t.buttons(100.0, False, "STANDBY", ["pour"])["restart"]
+    assert not state(IDLE).buttons(100.0, True, "STANDBY", ["pour"])["restart"]

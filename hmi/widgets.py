@@ -293,14 +293,14 @@ class BarChart(QWidget):
         vals = [v for v in self.values if v is not None]
         if not vals:
             p.setPen(QColor(MUTED)); p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "값이 없습니다"); return
-        top, bot, left, right = 44, h - 34, 18, w - 18
+        top, bot, left, right = 44, h - 46, 18, w - 18      # 아래에 두 줄(날짜, 시각) 라벨 자리
         vmax = max(vals) * 1.12 or 1.0
         n = len(self.values); slot = (right - left) / max(n, 1); bw = min(slot * 0.62, 46)
         p.setPen(QPen(QColor("#DCE4F4"), 1)); p.drawLine(QPointF(left, bot), QPointF(right, bot))
         for i, (lab, v) in enumerate(zip(self.labels, self.values)):
             cx = left + slot * (i + 0.5)
             p.setFont(QFont("DejaVu Sans Mono", 8)); p.setPen(QColor(MUTED))
-            p.drawText(QRectF(cx - slot / 2, bot + 4, slot, 16), Qt.AlignCenter, lab)
+            p.drawText(QRectF(cx - slot / 2, bot + 4, slot, 34), Qt.AlignHCenter | Qt.AlignTop, lab)
             if v is None:
                 continue
             bh = (bot - top) * v / vmax
