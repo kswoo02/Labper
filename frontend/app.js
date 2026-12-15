@@ -110,7 +110,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function renderSteps() {
   const total = snap.steps.length;
   const live = liveStep();
-  const sig = [snap.state, snap.current, snap.done, snap.message, live && live.action + live.i, snap.steps.map((s) => s.label).join("|")].join("#");
+  const sig = [snap.state, snap.current, snap.done, snap.message, snap.robot && snap.robot.state, live && live.action + live.i, snap.steps.map((s) => s.label).join("|")].join("#");
   if (sig === boardSig) return;                      // 바뀐 게 없으면 다시 그리지 않는다 (끝난 칸 효과가 끊기지 않게)
   boardSig = sig;
   const justDone = snap.done > prevDone ? snap.done - 1 : -1; prevDone = snap.done;
@@ -156,7 +156,13 @@ function renderHero() {
     case "running":
       if (snap.waiting) { setHero("error", "작업이 멈췄습니다", `${snap.wait_what || "충돌"} 중 멈춤 · 사람과 물건을 로봇에서 떼고 '복구하고 이어서'를 누르세요`); $("pcount").textContent = snap.done; $("ptotal").textContent = total; return; }
       now = cur ? cur.label : "시작하는 중"; sub = cur ? `${cur.id}/${total}단계` : ""; break;
-    case "estop": now = "비상정지"; sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요"; break;
+    case "estop": {
+      const rb = snap.robot;                       // 백엔드가 service 로 물어 본 로봇 상태
+      now = rb ? (rb.stopped ? "비상정지 · 로봇 멈춤 확인" : "비상정지 · 로봇이 아직 멈추지 않았습니다") : "비상정지 · 로봇 상태 확인 중";
+      sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + (rb ? `로봇 상태: ${rb.name}. ` : "") +
+        (rb && !rb.stopped ? "펜던트 비상정지로 직접 멈추세요" : "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요");
+      break;
+    }
     default: now = "동작이 중단되었습니다"; sub = snap.message;
   }
   setHero(snap.state, now, sub);

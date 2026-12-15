@@ -95,13 +95,18 @@ class DsrDriver:
         """실제 로봇 관절각 [rad] 6개. 아직 못 받았으면 None."""
         return self._joints
 
-    def is_connected(self):
+    def robot_state(self):
+        """dsr_controller2 의 system/get_robot_state 로 묻는다. 번호(0~15), 못 받으면 None."""
         if not self._connected:
-            return False
+            return None
         try:
-            return self._dsr.get_robot_state() != -1
+            n = self._dsr.get_robot_state()
         except Exception:
-            return False
+            return None
+        return None if n == -1 else n
+
+    def is_connected(self):
+        return self.robot_state() is not None
 
     # ---- 실행 노드 ----
     def _on_runner(self, msg):

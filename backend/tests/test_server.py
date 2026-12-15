@@ -29,6 +29,11 @@ class Fake:
     def estop(self):                       # 비상정지: 정지에 더해 서보도 끈다 (DsrDriver.estop)
         self.stop()
 
+    states = []                            # robot_state() 가 차례로 돌려줄 로봇 상태 번호
+
+    def robot_state(self):
+        return self.states.pop(0) if self.states else 1
+
     def resume(self):
         self.resumed += 1
 
@@ -191,3 +196,20 @@ def test_estop_also_servo_offs_the_robot():
 def test_stop_and_servo_off_use_the_dsr_controller2_names():
     import robot
     assert robot.STOP_SRV == "dsr_controller2/motion/move_stop" and robot.SERVO_OFF_SRV == "dsr_controller2/system/servo_off"
+
+
+def test_estop_confirms_the_robot_really_stopped_by_service(app):
+    app.driver.states = [1, 3]                       # 처음엔 아직 대기(1), 다음엔 서보 꺼짐(3)
+    app.handle({"type": "estop"})
+    assert app.snapshot()["robot"] is None           # 컨트롤러가 답하기 전
+    app._verify_estop(tries=4, gap=0)
+    snap = app.snapshot()
+    assert snap["state"] == "estop" and snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True}
+    assert "서보 꺼짐" in snap["message"]
+
+
+def test_estop_shows_when_the_robot_did_not_stop(app):
+    app.driver.states = [1, 1, 1]
+    app.handle({"type": "estop"})
+    app._verify_estop(tries=3, gap=0)
+    assert app.snapshot()["robot"]["stopped"] is False and app.snapshot()["robot"]["name"] == "대기"
