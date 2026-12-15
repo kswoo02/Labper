@@ -19,7 +19,7 @@ ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"
 KEYS = ("RD2_S3_ENDPOINT", "RD2_S3_BUCKET", "RD2_S3_ACCESS_KEY", "RD2_S3_SECRET_KEY")
 MAX_BYTES = 20 * 1024 * 1024          # 이보다 큰 파일은 화면이 멈출 수 있어 열지 않는다
 EXTRA_KEYS = ("vel", "tcp", "force", "ext", "jt")
-RESULTS = ("완료", "중단", "오류", "끊김")
+RESULTS = ("완료", "중단", "오류", "끊김", "통 없음")   # 통 없음: 시작 전 통 확인에서 걸려 끝난 실행
 TEST_WORDS = ("테스트", "sig_test", "_key_move")     # 이름에 이게 들어 있으면 시험 기록으로 보고 목록에서 뺀다
 
 
@@ -189,15 +189,6 @@ def remaining_seconds(profile, num, phase_elapsed):
     return max(profile[num] - phase_elapsed, 0.0) + sum(v for k, v in profile.items() if k > num)
 
 
-def busiest_joint(s):
-    """가장 많이 움직인(최대-최소) 관절 -> (번호 1~6, 변화 각도). 데이터 없으면 None."""
-    if not s["rows"]:
-        return None
-    spans = [hi - lo for lo, hi in zip(s["min"], s["max"])]
-    i = max(range(len(spans)), key=spans.__getitem__)
-    return i + 1, spans[i]
-
-
 class RunStore:
     def __init__(self, cfg=None, runner=subprocess.run):
         self.cfg, self.runner = cfg if cfg is not None else load_config(), runner
@@ -247,6 +238,11 @@ def is_full_process(name):
     return name in ("full_process", "full_process2")
 
 
+def full_process_only(runs):
+    """'실행 기록' 목록에는 전체 과정만 보인다 (사용자 요청). MinIO 에서 지우는 것은 아니다."""
+    return [r for r in runs if program_key(r) == "full_process"]      # 없어진 full_process2 의 옛 기록도 뺀다
+
+
 def program_key(run):
     """실행 -> 프로그램 이름(pour_move 등). 파일 이름에서 날짜·시각·프로세스 번호·결과를 뺀 부분."""
     parts = run["stem"].split("_")
@@ -278,11 +274,19 @@ def resample(rows, get, step=0.5):
     return out
 
 
+TREND_MAX = 30     # 추이에 보이는 최근 실행 수
+
+
 def trend_items(runs, cache, program):
-    """프로그램 하나의 실행들을 오래된 것부터 [{"run","seconds","result"}] 로. cache: key -> rows (이미 읽은 것만 쓴다)."""
-    sel = [r for r in runs if program_key(r) == program][:20]
+    """프로그램 하나의 실행들을 오래된 것부터 [{"run","seconds","result","phase"}] 로. cache: key -> rows (이미 읽은 것만 쓴다)."""
+    sel = [r for r in runs if program_key(r) == program][:TREND_MAX]
     sel.reverse()
-    return [{"run": r, "result": r["result"], "seconds": summarize(cache[r["key"]])["seconds"] if r["key"] in cache else None} for r in sel]
+    out = []
+    for r in sel:
+        s = summarize(cache[r["key"]]) if r["key"] in cache else None
+        out.append({"run": r, "result": r["result"], "seconds": s["seconds"] if s else None,
+                    "phase": (s["phases"][-1] if s and s["phases"] else "")})       # 마지막으로 하던 단계 = 끝난(멈춘) 자리
+    return out
 
 
 def phase_stats(rows, segs):

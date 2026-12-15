@@ -15,8 +15,8 @@ from datetime import datetime
 from PyQt5.QtCore import QMetaObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QDoubleValidator
 from PyQt5.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+    QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QInputDialog, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QSpinBox,
     QPushButton, QScrollArea, QSlider, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
@@ -35,17 +35,17 @@ BAND_GREEN, BAND_RED = "#4CC9F0", "#FF7A7A"     # 짙은 회색 띠 위에서 �
 from ros_worker import RosWorker as RobotWorker
 from gripper import GripperReader
 from trend_page import TrendPage
-from tilt_page import TiltPage
+from j5_page import J5Page
 from weight_page import WeightPage
 from weight_store import last_weight, weight_line
 from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, remaining_seconds
 from run_tracker import korean
 from log_store import LogFile
-from task_control import PARTS, TaskState
+from task_control import PARTS, TaskState, start_command
+import alarm_text
 
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
-PAGE_ANALYSIS = 4          # 분석 화면(실행 기록, 붓기 비교)
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "명령 이력", "INFO", "WARN", "ERROR"]
 LOG_COLOR = {"INFO": INK, "WARN": "#8A5A00", "ERROR": RED}
@@ -104,12 +104,16 @@ def make_slider(lo, hi, value):
     return s
 
 
+RELEASABLE = ("SAFE_OFF", "SAFE_STOP")      # 서보 켜기(3·2)로 풀 수 있는 정지 상태 (한계 위반의 *2 상태는 복구 모드가 필요해 뺀다)
+
+
 class MainWindow(QMainWindow):
     # View -> Worker 명령 (스레드 사이를 큐로 안전하게 전달)
     req_pause = pyqtSignal()
     req_resume = pyqtSignal()
     req_stop = pyqtSignal()
     req_servo = pyqtSignal()
+    req_servo_off = pyqtSignal()
     req_estop = pyqtSignal()
     req_estop_reset = pyqtSignal()
     req_mode = pyqtSignal(str)
@@ -129,11 +133,13 @@ class MainWindow(QMainWindow):
         self._state = None
         self._mode = None                # 로봇에서 처음 받을 때까지 모름
         self._last = None               # 마지막으로 받은 데이터
+        self._cmd_busy = False           # 컨트롤러에 보낸 명령의 답을 기다리는 중
         self._dirty = False             # 사용자가 입력칸을 고쳤으면 True (자동 채우기를 멈춘다)
         self._move_sent_at = None       # 이동 명령을 보낸 시각 (이동이 끝날 때까지 입력칸을 다시 채우지 않는다)
         self._seen_moving = False
         self._need_fill = True          # 입력칸을 현재 값으로 한 번 채워야 하면 True (처음, 이동이 끝난 뒤, 방식을 바꿀 때)
         self._last_rx = None
+        self.collapser, self._lost_at = alarm_text.Collapser(), None
         self._locked = True
         self._jogging = None            # ("J"|"T", 축, 방향)
         self._logs = []
@@ -142,7 +148,7 @@ class MainWindow(QMainWindow):
         self._alarm_unseen = 0
         self._collision = False
         self._speed_mode = None                  # 마지막으로 본 로봇 속도 모드
-        self._soft_estop = False         # 비상정지 버튼을 눌렀고 아직 해제하지 않음 (STO 뒤에도 로봇 상태는 STANDBY 로 남기 때문)
+        self._soft_estop = False         # 비상정지 버튼을 눌렀고 아직 해제하지 않음 (예전에는 STO 뒤에도 로봇이 STANDBY 로 남았다. 지금은 정지 뒤 서보도 꺼서 로봇이 서보 꺼짐 상태가 된다)
         self._recent_store, self._recent_busy, self._recent_jobs, self._job_was_running = None, False, [], False
         self._alarm_count = 0
         self._eta_name, self._eta_profile, self._today_done, self._today_err = None, {}, 0, 0
@@ -251,16 +257,13 @@ class MainWindow(QMainWindow):
 
         self.joint_panel = JointPanel(); self.joint_panel.setMinimumHeight(6 * 40 + 16)
         left.addWidget(self.joint_panel, 1)
-        self.plot_joints = TrendPlot("관절 각도 최근 30초", "°", names=[f"J{i + 1}" for i in range(6)])
-        self.plot_joints.setMinimumHeight(130); self._plot_joints_t = 0.0
-        left.addWidget(self.plot_joints)
         lay.addLayout(left, 1)
 
         col = QVBoxLayout(); col.setSpacing(12)
 
         def card(rows_h=23):
             f, g = paper(QGridLayout, margins=(18, 8, 18, 8))
-            g.setHorizontalSpacing(8); g.setVerticalSpacing(0); f.setFixedWidth(290)
+            g.setHorizontalSpacing(8); g.setVerticalSpacing(0); f.setFixedWidth(260)
             return f, g, [0], rows_h
 
         def head(g, st, text):
@@ -308,25 +311,27 @@ class MainWindow(QMainWindow):
     def _task_row(self, lay):
         """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process 를 실행한다."""
         lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
-        row = QHBoxLayout(); row.setSpacing(10)
-        self.chk_parts = {}
-        for key, name in PARTS:
-            c = QCheckBox(name); c.setChecked(True); c.toggled.connect(lambda _v: self._update_task())
-            self.chk_parts[key] = c; row.addWidget(c)
+        row = QHBoxLayout(); row.setSpacing(8)
+        self.spin_g = {}                                        # 병마다 부을 자갈 g (web_runner 가 요구한다)
+        for k in ("a", "b"):
+            s = QSpinBox(); s.setRange(10, 320); s.setValue(120); s.setSuffix(" g"); s.setMinimumWidth(76)
+            row.addWidget(label(f"{k.upper()} 병", "cap")); row.addWidget(s); self.spin_g[k] = s
         row.addStretch()
         self.btn_task_start = button("작업 시작", "go", tip="잠금을 풀고 로봇이 대기 상태일 때 누를 수 있습니다")
         self.btn_task_resume = button("복구하고 이어서", "warn", tip="충돌 등으로 멈춘 작업을 이어서 합니다")
+        self.btn_task_restart = button("남은 부분 이어서", "warn", tip="중단·오류로 끝난 작업을 멈춘 부분의 처음부터 다시 합니다")
         self.btn_task_stop = button("작업 중단", "outline", tip="도는 작업을 멈추고 끝냅니다 (잠금과 무관)")
+        self.btn_task_restart.clicked.connect(self._task_restart)
         self.btn_task_start.clicked.connect(self._task_start)
         self.btn_task_resume.clicked.connect(self._task_resume)
         self.btn_task_stop.clicked.connect(self._task_stop)
-        for b in (self.btn_task_start, self.btn_task_resume, self.btn_task_stop):
+        for b in (self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
             row.addWidget(b)
         lay.addLayout(row)
         self.lbl_task = label("", "cap", wrap=True); lay.addWidget(self.lbl_task)
 
     def _parts(self):
-        return [k for k, _ in PARTS if self.chk_parts[k].isChecked()]
+        return [k for k, _ in PARTS]          # 늘 전체 과정을 돌린다 (사용자 요청)
 
     def _task_buttons(self):
         return self.task.buttons(time.monotonic(), not self._locked, self._state, self._parts())
@@ -335,6 +340,7 @@ class MainWindow(QMainWindow):
         b = self._task_buttons()
         self.btn_task_start.setEnabled(b["start"])
         self.btn_task_resume.setEnabled(b["resume"])
+        self.btn_task_restart.setEnabled(b["restart"])
         self.btn_task_stop.setEnabled(b["stop"])
         now = time.monotonic()
         self.lbl_task.setText(self.task.line(now))
@@ -355,7 +361,38 @@ class MainWindow(QMainWindow):
             self.add_log("WARN", "지금은 작업을 시작할 수 없습니다")
             return
         self.add_log("INFO", f"작업 시작: {names}", "command")
-        self._command(lambda: self.req_task.emit({"type": "start", "id": uuid.uuid4().hex, "parts": parts, "resume": True}))
+        cmd = start_command(uuid.uuid4().hex, parts, self._grams())
+        self._command(lambda: self.req_task.emit(cmd))
+
+    def _grams(self):
+        return {k: s.value() for k, s in self.spin_g.items()}
+
+    def _task_restart(self):
+        parts, bottles = self.task.restart_parts(), "AB"
+        if not parts:
+            return
+        if "pour" in parts:                                      # 이미 부은 병을 또 붓지 않게 묻는다
+            choices = {"A, B 둘 다 붓기": "AB", "A 병만 붓기": "A", "B 병만 붓기": "B", "붓기는 끝남 (뚜껑 닫기부터)": ""}
+            picked, ok = QInputDialog.getItem(self, "남은 부분 이어서", "아직 부어야 하는 병을 고르세요.\n"
+                                              "조금 부은 병은 먼저 A·B 칸의 값을 남은 양으로 줄이세요.", list(choices), 0, False)
+            if not ok:
+                return
+            bottles = choices[picked]
+            if not bottles:
+                parts = [p for p in parts if p != "pour"]
+        names = " → ".join(n for k, n in PARTS if k in parts)
+        grams = self._grams()
+        pour = ", ".join(f"{b} {grams[b.lower()]} g" for b in bottles) if "pour" in parts else ""
+        if not self._confirm("남은 부분 이어서", f"{names}" + (f"  ({pour})" if pour else "") +
+                             "\n\n멈춘 부분의 처음부터 합니다. 뚜껑을 세워 든 채라면 '뚜껑 닫기'가 잡는 동작을 건너뛰고 잇습니다.\n그 밖에 병·통을 들고 있으면 먼저 내려놓으세요 (시작할 때 벌립니다).\n"
+                             "병·뚜껑·통이 그 부분을 시작할 자리에 있는지 확인하고 비상정지 버튼에 손을 두세요.", "이어서 시작"):
+            return
+        if not self._task_buttons()["restart"]:
+            self.add_log("WARN", "지금은 이어서 시작할 수 없습니다")
+            return
+        self.add_log("INFO", f"남은 부분 이어서: {names}" + (f" ({pour})" if pour else ""), "command")
+        cmd = start_command(uuid.uuid4().hex, parts, grams, bottles)
+        self._command(lambda: self.req_task.emit(cmd))
 
     def _task_resume(self):
         if not self._confirm("복구하고 이어서", "사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n"
@@ -496,6 +533,7 @@ class MainWindow(QMainWindow):
         jl.addLayout(self._jog_grid(list("XYZ"), "T", self.task_vals))
         jl.addStretch()
         lay.addWidget(jog, 1)
+        self.jog_panel = jog
 
         # 오른쪽: 목표 이동. 숫자를 입력하고 Enter 또는 '이동 시작'으로만 움직인다 (끌어서 놓으면 바로 움직이는 슬라이더는 없앴다).
         mv, ml = paper(margins=(28, 20, 28, 20), spacing=8)
@@ -544,6 +582,7 @@ class MainWindow(QMainWindow):
         ml.addStretch()
         mv.setMinimumWidth(520)
         lay.addWidget(mv, 1)
+        self.move_panel = mv
         scroll.setWidget(inner)
         return scroll
 
@@ -616,7 +655,7 @@ class MainWindow(QMainWindow):
         g.setRowStretch(0, 1); g.setRowStretch(1, 1)
         lay.addLayout(g, 1)
 
-        f, sg = paper(QGridLayout, margins=(20, 12, 20, 12)); f.setFixedWidth(290)
+        f, sg = paper(QGridLayout, margins=(20, 12, 20, 12)); f.setFixedWidth(260)
         sg.setHorizontalSpacing(8); sg.setVerticalSpacing(0)
         r = 0
 
@@ -674,7 +713,7 @@ class MainWindow(QMainWindow):
         self.analysis_tabs.addTab(self._scrollable(RunsPage()), "실행 기록")
         self.analysis_tabs.addTab(self._scrollable(TrendPage()), "추이")
         self.analysis_tabs.addTab(self._scrollable(WeightPage()), "무게 추정")
-        self.analysis_tabs.addTab(self._scrollable(TiltPage()), "기울기 힘")
+        self.analysis_tabs.addTab(self._scrollable(J5Page()), "붓는 양 추정")
         return self.analysis_tabs
 
     def _alarm_visible(self):
@@ -706,13 +745,15 @@ class MainWindow(QMainWindow):
             b.setCheckable(True); grp.addButton(b)
             b.clicked.connect(lambda _=False, mode=m: self._command(lambda: self.req_mode.emit(mode)))
         self.btn_servo = button("서보 켜기")
+        self.btn_servo_off = button("서보 끄기", tip="서보를 끄고 브레이크를 겁니다. 대기 상태에서만 누를 수 있고, 다시 움직이려면 ‘서보 켜기’를 누르세요")
         self.btn_pause = button("일시정지", "warn")
         self.btn_resume = button("재개", "go")
         self.btn_stop = button("정지", tip="지금 하던 동작만 멈춥니다. 도는 작업(labper)이 있으면 그 작업도 함께 끄세요")
-        self.btn_home = button("홈 위치로", "outline", tip="잠금을 풀고 대기 상태일 때 누를 수 있습니다")
+        self.btn_home = button("홈 위치로", "outline", tip="잠금을 풀고 자동 모드의 대기 상태일 때 누를 수 있습니다")
         self.btn_estop = button("비상정지", "danger", "estop",
                                 tip="소프트웨어 정지입니다. 물리 비상정지 스위치를 대신하지 않습니다. 도는 작업이 다음 명령을 보내면 다시 움직일 수 있어 그 작업도 함께 끄세요")
         self.btn_servo.clicked.connect(lambda: self._command(self.req_servo.emit))
+        self.btn_servo_off.clicked.connect(self._confirm_servo_off)
         self.btn_pause.clicked.connect(lambda: self._command(self.req_pause.emit))
         self.btn_resume.clicked.connect(lambda: self._command(self.req_resume.emit))
         self.btn_stop.clicked.connect(lambda: self._command(self.req_stop.emit))
@@ -720,7 +761,7 @@ class MainWindow(QMainWindow):
         self.btn_estop.clicked.connect(self._estop_clicked)
         lay.addWidget(self.btn_lock); lay.addSpacing(8)
         lay.addWidget(self.btn_manual); lay.addWidget(self.btn_auto); lay.addSpacing(8)
-        for b in (self.btn_servo, self.btn_pause, self.btn_resume, self.btn_stop):
+        for b in (self.btn_servo, self.btn_servo_off, self.btn_pause, self.btn_resume, self.btn_stop):
             lay.addWidget(b)
         lay.addStretch(); lay.addWidget(self.btn_home); lay.addSpacing(8); lay.addWidget(self.btn_estop)
         return f
@@ -739,6 +780,14 @@ class MainWindow(QMainWindow):
         box.exec_()
         return box.clickedButton() is go
 
+    def _on_cmd_busy(self, busy):
+        self._cmd_busy = busy
+        self._update_controls()
+
+    def _confirm_servo_off(self):
+        if self._confirm("서보 끄기", "서보를 끄고 브레이크를 겁니다.\n다시 움직이려면 ‘서보 켜기’를 눌러야 합니다.", "서보 끄기"):
+            self._command(self.req_servo_off.emit)
+
     def _confirm_home(self):
         if self._confirm("홈 위치로 이동", "로봇이 홈 위치로 움직입니다.\n주변에 사람이나 장애물이 없는지 확인하세요.", "이동"):
             self._command(lambda: self.req_home.emit(self.move_slider.value()))
@@ -752,6 +801,9 @@ class MainWindow(QMainWindow):
                 self._apply_state(self._last["state"])
         elif self._state == "EMERGENCY_STOP":
             self.req_estop_reset.emit()
+        elif self._last and self._last["state"] in RELEASABLE:     # 비상정지로 서보가 꺼졌거나 보호 정지: 이 버튼이 '비상정지 해제' (서보 켜기)
+            self.add_log("INFO", "비상정지 해제: 서보 켜기")
+            self._command(self.req_servo.emit)
         else:
             self._soft_estop = True
             self.req_estop.emit()
@@ -854,21 +906,28 @@ class MainWindow(QMainWindow):
         idle = st == "STANDBY"
         busy = self.task.running(time.monotonic())      # 작업이 도는 동안에는 손으로 움직이는 버튼을 막는다
         can_move = ok and idle and not busy and (self._mode == "AUTO" or not MOVE_REQUIRES_AUTO)
-        self.btn_servo.setEnabled(ok and st in ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2"))
-        self.btn_pause.setEnabled(ok and st == "MOVING")
-        self.btn_resume.setEnabled(ok and st == "PAUSED")
-        self.btn_stop.setEnabled(ok and st in ("MOVING", "PAUSED"))
-        self.btn_home.setEnabled(can_move)
-        self.btn_goto.setEnabled(can_move)
+        real_stopped = bool(self._last and self._last["state"] in RELEASABLE)
+        self.btn_estop.setEnabled(ok or not real_stopped)      # 정지는 늘 켜 둔다. 해제(서보 켜기)는 잠금을 풀어야 누를 수 있다
+        wait = self._cmd_busy                                   # 보낸 명령의 답이 올 때까지 다른 명령 버튼은 막는다 (연타로 같은 명령이 겹치지 않게)
+        self.btn_servo.setEnabled(ok and not wait and st in ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2"))
+        self.btn_servo_off.setEnabled(ok and not wait and st == "STANDBY" and not busy)
+        self.btn_pause.setEnabled(ok and not wait and st == "MOVING")
+        self.btn_resume.setEnabled(ok and not wait and st == "PAUSED")
+        self.btn_stop.setEnabled(ok and not wait and st in ("MOVING", "PAUSED"))
+        self.btn_home.setEnabled(can_move and not wait)
+        self.btn_goto.setEnabled(can_move and not wait)
         self._can_move_ui = can_move
         for b in (self.btn_manual, self.btn_auto):
-            b.setEnabled(ok and st not in ("MOVING", "PAUSED"))
+            b.setEnabled(ok and not wait and st not in ("MOVING", "PAUSED"))
+        # 모드에 맞는 화면만 보인다: 수동 = 방향 제어, 자동 = 목표 이동 (모드를 아직 모르면 둘 다)
+        self.jog_panel.setVisible(not JOG_REQUIRES_MANUAL or self._mode in (None, "MANUAL"))
+        self.move_panel.setVisible(not MOVE_REQUIRES_AUTO or self._mode in (None, "AUTO"))
         jog_ok = ok and not busy and (self._mode == "MANUAL" or not JOG_REQUIRES_MANUAL) and (idle or self._jogging is not None)
         for b in self.jog_btns:
             b.setEnabled(jog_ok)
         self.slider.setEnabled(ok)
         self.move_slider.setEnabled(ok)
-        active = st == "EMERGENCY_STOP"
+        active = st == "EMERGENCY_STOP" or real_stopped
         self.btn_estop.setText("비상정지 해제" if active else "비상정지")
         self.btn_estop.setProperty("active", "true" if active else "false")
         self.btn_estop.style().unpolish(self.btn_estop); self.btn_estop.style().polish(self.btn_estop)
@@ -876,6 +935,17 @@ class MainWindow(QMainWindow):
 
     # ================= 로그 =================
     def add_log(self, level, msg, kind="event"):
+        lines = self.collapser.add(msg, time.monotonic()) if level == "WARN" and kind == "event" else [msg]
+        for line in lines:
+            tail = self._context() if level != "INFO" and kind == "event" and line == msg else ""
+            self._write_log(level, line + tail, kind)
+
+    def _context(self):
+        d = self._last or {}
+        cur = (d.get("runs") or {}).get("cur")
+        return alarm_text.context(self._job_lines(cur) if cur else None, state_style(self._state)[0], d.get("mode", "MANUAL"))
+
+    def _write_log(self, level, msg, kind):
         ts = datetime.now().strftime("%H:%M:%S")
         self._logs.append((ts, level, kind, msg))
         del self._logs[:-1000]
@@ -933,9 +1003,10 @@ class MainWindow(QMainWindow):
         self.worker.data_received.connect(self._on_data)
         self.worker.task_status.connect(self._on_task_status)
         self.worker.connection_changed.connect(self._on_conn)
+        self.worker.busy.connect(self._on_cmd_busy)
         self.worker.log.connect(lambda level, kind, msg: self.add_log(level, msg, kind))
         for sig, slot in ((self.req_pause, "pause"), (self.req_resume, "resume"), (self.req_stop, "stop"),
-                          (self.req_servo, "servo_on"), (self.req_estop, "estop"),
+                          (self.req_servo, "servo_on"), (self.req_servo_off, "servo_off"), (self.req_estop, "estop"),
                           (self.req_estop_reset, "reset_estop"), (self.req_mode, "set_mode"),
                           (self.req_home, "go_home"), (self.req_jog, "jog"),
                           (self.req_jog_task, "jog_task"), (self.req_jog_stop, "jog_stop"),
@@ -1010,7 +1081,15 @@ class MainWindow(QMainWindow):
                 led.set_color(OFF); txt.setText("--"); txt.setStyleSheet("")
         if prev is not None:
             level = "ERROR" if key in ALARM_STATES else ("WARN" if key == "PAUSED" else "INFO")
-            self.add_log(level, f"상태: {name}")
+            if stale:                                           # 왜 끊겼는지와 언제 돌아왔는지를 남긴다
+                self._lost_at = time.monotonic()
+                why = getattr(getattr(self, "worker", None), "rx_reason", "") or "원인 확인 안 됨"
+                self.add_log(level, f"상태: {name} - {why}")
+            else:
+                if self._lost_at is not None:
+                    self.add_log("INFO", f"수신 복구 ({time.monotonic() - self._lost_at:.0f}초 끊김)")
+                    self._lost_at = None
+                self.add_log(level, f"상태: {name}")
         self._update_controls()
 
     @staticmethod
@@ -1108,10 +1187,6 @@ class MainWindow(QMainWindow):
         if not (runs or {}).get("cur") and prog is not None:      # 돌고 있는 작업은 없지만 HMI 에서 보낸 이동이 있을 때
             self.bar_progress.setValue(int(prog))
             self.lbl_job_phase.setText("이동 완료" if prog >= 100 else f"HMI 이동 중 {prog:.0f}%")
-        if time.monotonic() - self._plot_joints_t >= 0.2:          # 0.2초마다 한 점 (가로 150칸 = 30초)
-            self._plot_joints_t = time.monotonic()
-            for i, v in enumerate(d["joints"]):
-                self.plot_joints.push(v, i)
         f3 = d.get("force")
         self.lbl_force.setText("--" if not f3 else f"{(f3[0] ** 2 + f3[1] ** 2 + f3[2] ** 2) ** 0.5:.1f} N")
         ctrl = (d.get("link") or {}).get("controller")
@@ -1155,6 +1230,8 @@ class MainWindow(QMainWindow):
             self.plot_lat.push(lat)
 
     def _on_tick(self):
+        for line in self.collapser.flush(time.monotonic()):
+            self._write_log("WARN", line, "event")
         self.clock.setText(datetime.now().strftime("%H:%M:%S"))
         self._update_task()                                      # 실행 노드 상태가 끊기면 버튼을 끈다
         if self.logfile.error != self._log_error_shown:
@@ -1176,6 +1253,8 @@ class MainWindow(QMainWindow):
         if not self.worker_thread.wait(2000):
             self.worker_thread.terminate()
             self.worker_thread.wait(500)
+        for line in self.collapser.flush_all():
+            self._write_log("WARN", line, "event")
         self.logfile.upload(self._store(), timeout=8)          # 마지막 줄까지 올리고 닫는다 (실패해도 파일은 남음)
         super().closeEvent(e)
 

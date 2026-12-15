@@ -4,6 +4,23 @@ CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # labper/web_runn
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"))
 
 
+def start_command(rid, parts, grams, bottles="AB"):
+    """web_runner 에 보낼 시작 명령. grams: {"a": g, "b": g}, bottles: 부을 병 ("AB", "A", "B")."""
+    cmd = {"type": "start", "id": rid, "parts": list(parts), "resume": True}
+    if "pour" in parts:
+        cmd.update({k: grams[k] for k in ("a", "b") if k.upper() in bottles})
+    return cmd
+
+
+def part_of(phase):
+    """단계 이름 -> 부분 키. 시작 전(통 확인)이거나 알 수 없으면 None."""
+    head = (phase or "").split(" ")[0]
+    if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
+        return "pour"
+    key = head.split("_")[0]
+    return key if key in ("open", "lid", "shake") else None
+
+
 class TaskState:
     def __init__(self):
         self.status, self.at = None, 0.0
@@ -36,15 +53,26 @@ class TaskState:
     def waiting(self, now):
         return self.running(now) and bool(self.status.get("waiting"))
 
+    def restart_parts(self):
+        """중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 []."""
+        st = self.status or {}
+        if st.get("state") != "idle" or st.get("result") not in ("중단", "오류"):
+            return []
+        keys = [k for k, _ in PARTS]
+        part = part_of(st.get("phase"))
+        return keys[keys.index(part):] if part else []
+
     def buttons(self, now, unlocked, robot_state, parts):
         idle = self.alive(now) and not self.running(now)
-        return {"start": bool(unlocked and idle and robot_state == "STANDBY" and parts),
+        ready = bool(unlocked and idle and robot_state == "STANDBY")
+        return {"start": bool(ready and parts),
+                "restart": bool(ready and self.restart_parts()),
                 "stop": self.running(now),                        # 멈추는 것은 잠겨 있어도 됨
                 "resume": bool(unlocked and self.waiting(now))}
 
     def line(self, now):
         if not self.alive(now):
-            return "실행 노드 꺼짐 · 로봇 노트북에서 ros2 run labper web_runner"
+            return "실행 노드 꺼짐"
         if self.waiting(now):
             return f"멈춤 · 복구를 기다림: {self.status.get('wait_what', '')}"
         if self.running(now):

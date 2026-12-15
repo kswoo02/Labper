@@ -51,20 +51,3 @@ def results(row):
     return {"a": a if a is not None else _diff(row.get("a_before_g"), row.get("a_after_g")),
             "b": b if b is not None else _diff(row.get("b_before_g"), row.get("b_after_g")),
             "recv": r if r is not None else _diff(row.get("recv_after_g"), row.get("recv_before_g"))}
-
-
-def completed(rows):
-    """load_runs() 결과 -> 완료된 실행 목록(시작 시각 순). 비교 화면용."""
-    return sorted((r for r in rows.values() if r.get("result") == "완료"), key=lambda r: r.get("started_at") or "")
-
-
-def by_speed(runs):
-    """옮기는 속도(mm/s)별로 묶어 [(속도, 횟수, 움직인 시간 평균, 받는 병 평균)]. 값이 없으면 None."""
-    groups = {}
-    for r in runs:
-        groups.setdefault(r.get("carry_speed"), []).append(r)
-    def mean(rs_, k):
-        v = [x[k] for x in rs_ if x.get(k) is not None]
-        return sum(v) / len(v) if v else None
-    return [(sp, len(g), mean(g, "motion_s"), mean(g, "recv_after_g"))
-            for sp, g in sorted(groups.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))]

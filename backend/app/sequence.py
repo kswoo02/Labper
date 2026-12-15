@@ -10,6 +10,24 @@ GOAL_MIN, GOAL_MAX = 10, 320                       # full_process 가 받는 병
 DEFAULT_GOALS = {"a": 120, "b": 120}
 
 
+def part_of(phase):
+    """실행 노드의 단계 이름 -> full_process 부분 이름. 시작 전(통 확인)이거나 알 수 없으면 None.
+    붓기 단계는 '9 ..' 또는 '3/10 ..' 처럼 숫자로 시작하고, 나머지는 open ..., lid_3 ..., shake_2 ... (HMI task_control.part_of 와 같은 규칙)"""
+    head = (phase or "").split(" ")[0]
+    if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
+        return "pour"
+    key = head.split("_")[0]
+    return key if key in ("open", "lid", "shake") else None
+
+
+def restart_parts(status):
+    """실행 노드 상태 -> 중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 []."""
+    if not status or status.get("state") != "idle" or status.get("result") not in ("중단", "오류"):
+        return []
+    part = part_of(status.get("phase"))
+    return list(PARTS[PARTS.index(part):]) if part else []
+
+
 def build_steps():
     """화면 단계. action 은 full_process 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님)."""
     return [{"id": n, "action": key, "label": label} for n, (key, label) in enumerate(STEPS, start=1)]

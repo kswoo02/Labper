@@ -30,15 +30,26 @@ function setHero(state, now, sub) {
 }
 
 // ---------- 컨트롤 ----------
-// 붓는 양: 고치는 중(포커스)에는 서버 값으로 덮지 않는다. 바꾸면(change) 서버에 보내고, 잘못된 값이면 서버 값으로 돌아온다
+// 붓는 양(병에서 덜어 낼 g): 고치는 중(포커스)에는 서버 값으로 덮지 않는다. 범위 밖이면 되돌리고 이유를 보여 준다
 const GOAL_IN = { a: $("goal-a"), b: $("goal-b") };
+let goalError = "";
 for (const [k, input] of Object.entries(GOAL_IN)) {
   input.onchange = () => {
     if (!snap) return;
     const g = Number(input.value), [lo, hi] = snap.goal_range;
-    if (input.value === "" || !(g >= lo && g <= hi)) { input.value = snap.goals[k]; return; }
-    send({ type: "set", goals: { [k]: g } });
+    if (input.value === "" || !(g >= lo && g <= hi)) {
+      goalError = `${k.toUpperCase()} 병: ${input.value || "빈 값"} 은 넣을 수 없어 ${snap.goals[k]} g 으로 되돌렸습니다 (${lo}~${hi} g)`;
+      input.value = snap.goals[k];
+    } else {
+      goalError = "";
+      send({ type: "set", goals: { [k]: g } });
+    }
+    renderControls();
   };
+}
+
+function partNames(parts) {
+  return parts.map((p) => (snap.steps.find((s) => s.action === p) || {}).label || p).join(" → ");
 }
 
 function renderControls() {
@@ -48,10 +59,16 @@ function renderControls() {
     input.min = lo; input.max = hi; input.disabled = !editable;
     if (document.activeElement !== input) input.value = snap.goals[k];
   }
-  $("goal-hint").textContent = `병마다 부을 자갈 무게 (${lo}~${hi} g)`;
+  $("goal-hint").textContent = goalError || `병에서 덜어 낼 양 (${lo}~${hi} g)`;
+  $("goal-hint").classList.toggle("bad", !!goalError);
   $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
     : snap.runner ? "" : "로봇 노트북에서 실행 노드(web_runner)를 켜야 시작할 수 있습니다";
+  const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
+  $("restart").hidden = !rest.length || snap.state === "running";
+  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error");
+  $("restart").title = rest.length ? `${partNames(rest)} 부분을 멈춘 곳의 처음부터 다시 합니다` : "";
+  $("resume").hidden = !snap.waiting;                                                    // 충돌 등으로 멈춰 복구를 기다릴 때만
   $("reset").disabled = snap.state === "running" || snap.state === "connecting";
   $("reset").lastChild.textContent = snap.state === "disconnected" ? "다시 연결" : "초기화";
   $("estop").disabled = false;
@@ -59,10 +76,41 @@ function renderControls() {
 }
 
 let boardSig = "", prevDone = 0;
+
+// 단계마다의 세부 동작. 지금 하는 것은 로봇이 보내는 단계 이름(external)으로 찾는다.
+// 뚜껑 열기는 신호가 'open' 하나뿐이라 세부 표시 없이 목록만 보여 준다
+const SUBSTEPS = {
+  check: ["A 병 자리", "B 병 자리", "섞는 통 자리"],
+  open: ["뚜껑 돌려 열기", "뚜껑 내려놓기"],
+  pour: ["A 병 들어 무게 재기", "A 병 붓고 제자리", "B 병 들어 무게 재기", "B 병 붓고 제자리"],
+  lid: ["뚜껑 집기", "통에 씌우기", "돌려 잠그기"],
+  shake: ["통 들어 옮기기", "손목 돌려 섞기", "제자리에 놓기"],
+};
+const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
+let bottle = "", lastSub = { action: "", i: -1 };
+function liveStep() {
+  const x = snap.external, action = x && PART_ACTION[x.part];
+  if (!action) { bottle = ""; lastSub = { action: "", i: -1 }; return null; }
+  const text = x.text || "", n = x.step || 0;
+  let i = -1;
+  if (action === "check") i = /A 자리|^A /.test(text) ? 0 : /B 자리|^B /.test(text) ? 1 : /통/.test(text) ? 2 : -1;
+  if (action === "pour") {
+    bottle = (text.match(/(?:^|\s)([AB]) /) || [])[1] || bottle;
+    const after = /붓기|내려놓|놓기|돌아가|올라가|물러나|빠지/.test(text), before = /힘 재기|무게 재기|잡기|내려가기|방향 맞추/.test(text);
+    if (bottle && (after || before)) i = (bottle === "B" ? 2 : 0) + (after ? 1 : 0);
+  }
+  if (action === "lid" && n) i = n <= 8 ? 0 : n <= 12 ? 1 : 2;          // lid_close 단계 번호
+  if (action === "shake" && n) i = n <= 10 ? 0 : n <= 18 ? 1 : 2;       // shake_move 단계 번호
+  if (i < 0 && lastSub.action === action) i = lastSub.i;                // 시작좌표 이동 같은 사이 동작은 앞의 것을 유지
+  lastSub = { action, i };
+  return { action, i };
+}
+
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function renderSteps() {
   const total = snap.steps.length;
-  const sig = [snap.state, snap.current, snap.done, snap.message, snap.steps.map((s) => s.label).join("|")].join("#");
+  const live = liveStep();
+  const sig = [snap.state, snap.current, snap.done, snap.message, live && live.action + live.i, snap.steps.map((s) => s.label).join("|")].join("#");
   if (sig === boardSig) return;                      // 바뀐 게 없으면 다시 그리지 않는다 (끝난 칸 효과가 끊기지 않게)
   boardSig = sig;
   const justDone = snap.done > prevDone ? snap.done - 1 : -1; prevDone = snap.done;
@@ -74,8 +122,15 @@ function renderSteps() {
     if (i < snap.done) { kind = "done"; mark = "✓"; }
     else if (stopped && i === snap.current) { kind = "fail"; mark = "✕"; }
     else if (running && i === snap.current) { kind = "now"; }
+    else if (!running && live && s.action === live.action) { kind = "now"; }      // 다른 곳에서 띄운 실행
     const c = el("li", "pt " + kind + (i === justDone ? " pop" : ""));
     c.append(el("i", "", mark), el("span", "", s.label));
+    const list = el("ul", "subs"), at = live && live.action === s.action ? live.i : -1;
+    (SUBSTEPS[s.action] || []).forEach((name, j) => {
+      const state = kind === "done" || (at >= 0 && j < at) ? "done" : j === at ? (kind === "fail" ? "fail" : "now") : "";
+      list.append(el("li", state, name));
+    });
+    c.append(list);
     box.append(c);
   });
   // 지나온 구간만 초록 선으로 채운다
@@ -91,9 +146,16 @@ function renderHero() {
     case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = `${snap.message}. 다시 연결을 눌러 주세요`; break;
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
-      else { now = "대기 중"; sub = snap.runner ? `A ${snap.goals.a} g · B ${snap.goals.b} g 붓습니다. 맞으면 혼합 시작을 누르세요` : "로봇 노트북의 실행 노드가 꺼져 있습니다 (ros2 run labper web_runner)"; }
+      else if (!snap.runner && !snap.external) {        // 시작 명령을 받을 실행 노드가 없으면 대기가 아니라 연결 안 됨이다
+        setHero("disconnected", "실행 노드가 연결되지 않았습니다", "로봇 노트북에서 ros2 run labper web_runner 를 켜야 시작할 수 있습니다");
+        $("pcount").textContent = snap.done; $("ptotal").textContent = total;
+        return;
+      }
+      else { now = "대기 중"; sub = snap.runner ? `A ${snap.goals.a} g · B ${snap.goals.b} g 붓습니다. 맞으면 혼합 시작을 누르세요` : ""; }
       break;
-    case "running": now = cur ? cur.label : "시작하는 중"; sub = cur ? `${cur.id}/${total}단계` : ""; break;
+    case "running":
+      if (snap.waiting) { setHero("error", "작업이 멈췄습니다", `${snap.wait_what || "충돌"} 중 멈춤 · 사람과 물건을 로봇에서 떼고 '복구하고 이어서'를 누르세요`); $("pcount").textContent = snap.done; $("ptotal").textContent = total; return; }
+      now = cur ? cur.label : "시작하는 중"; sub = cur ? `${cur.id}/${total}단계` : ""; break;
     case "estop": now = "비상정지"; sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요"; break;
     default: now = "동작이 중단되었습니다"; sub = snap.message;
   }
@@ -114,22 +176,15 @@ function renderExternal() {
   $("ext-time").textContent = `경과 ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function renderWeight() {
-  const w = snap.weight, box = $("weight");
-  box.hidden = !w;
-  if (!w) return;
-  $("weight-value").textContent = `병 무게 약 ${w.weight_g} g`;
-  const at = new Date(w.at * 1000).toTimeString().slice(0, 5);
-  const notes = [`액체 약 ${w.liquid_g} g`, `±${w.error_g} g`, `${at} 측정`];
-  if (!w.in_range) notes.push("확인한 범위(250~500 g) 밖");
-  if (!w.verified_position) notes.push("이 자리는 확인 안 됨");
-  $("weight-note").textContent = notes.join(" · ");
-  box.title = `${w.bottle} 자리에서 잰 병 포함 무게`;
+// 결과 통의 무게: 섞을 때 로봇이 마지막으로 들어 잰 값. 읽기 전용
+function renderResult() {
+  const w = (snap.bottles || {})["통"];
+  $("result-weight").textContent = w ? `${w.weight_g} g (${new Date(w.at * 1000).toTimeString().slice(0, 5)})` : "아직 안 잼";
 }
 
 function render() {
   renderExternal();
-  renderWeight();
+  renderResult();
   renderHero();
   renderControls();
   renderSteps();
@@ -138,6 +193,15 @@ function render() {
 
 $("start").onclick = () => {
   if (confirm(`A 병 ${GOAL_IN.a.value} g, B 병 ${GOAL_IN.b.value} g 을 붓고 섞습니다.\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+};
+$("restart").onclick = () => {
+  const rest = snap.restart || [];
+  if (!rest.length) return;
+  const pour = rest.includes("pour") ? `\n붓기는 A 병 ${GOAL_IN.a.value} g, B 병 ${GOAL_IN.b.value} g 을 처음부터 붓습니다 (이미 부은 병도 다시 붓습니다).` : "";
+  if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
+};
+$("resume").onclick = () => {
+  if (confirm("사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n누르면 로봇을 복구하고 멈춘 동작을 바로 이어서 합니다. (그리퍼는 잡은 채 그대로입니다)")) send({ type: "resume" });
 };
 $("reset").onclick = () => send({ type: "reset" });
 $("estop").onclick = () => send({ type: "estop" });

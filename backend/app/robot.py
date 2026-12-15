@@ -15,6 +15,11 @@ class RobotError(Exception):
     pass
 
 
+# 컨트롤러 서비스는 dsr_controller2 를 통한다 (CLAUDE.md). 접두어 없는 motion/move_stop 은 컨트롤러가 받는 이름이 아니라 정지가 닿지 않았다 (12-15)
+CONTROLLER = "dsr_controller2/"
+STOP_SRV, SERVO_OFF_SRV = CONTROLLER + "motion/move_stop", CONTROLLER + "system/servo_off"
+
+
 class DsrDriver:
     """두산 M0609. 이 PC 에서 DSR_ROBOT2 를 부르면 DDS 로 로봇 노트북에 전달된다."""
     name = "실제 로봇"
@@ -58,10 +63,11 @@ class DsrDriver:
         """정지·관절값·실행 노드 통신용 노드. 따로 도는 스레드라 다른 호출을 기다리는 중에도 정지를 보낼 수 있다."""
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
-        from dsr_msgs2.srv import MoveStop
-        self._MoveStop = MoveStop
+        from dsr_msgs2.srv import MoveStop, ServoOff
+        self._MoveStop, self._ServoOff = MoveStop, ServoOff
         self._stop_node = rclpy.create_node("labper_stop", namespace=self.ROBOT_ID)
-        self._stop_cli = self._stop_node.create_client(MoveStop, "motion/move_stop")
+        self._stop_cli = self._stop_node.create_client(MoveStop, STOP_SRV)
+        self._servo_off_cli = self._stop_node.create_client(ServoOff, SERVO_OFF_SRV)
         # 실제 관절값: dsr_controller2 가 내는 /dsr01/joint_states 를 그대로 구독한다
         from sensor_msgs.msg import JointState
         self._joints = None
@@ -115,7 +121,11 @@ class DsrDriver:
 
     def start_process(self, rid, parts, goals):
         """goals: {"a": g, "b": g} 병마다 부을 자갈 g (full_process a= b=)"""
-        self._send({"type": "start", "id": rid, "parts": parts, **goals})
+        self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
+
+    def resume(self):
+        """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""
+        self._send({"type": "resume"})
 
     def stop(self):
         if not self._connected:               # 연결 전에는 보낼 통로가 없다
@@ -125,6 +135,15 @@ class DsrDriver:
             req = self._MoveStop.Request()
             req.stop_mode = 1   # DR_QSTOP
             self._stop_cli.call_async(req)
+
+    def estop(self):
+        """비상정지: 프로그램을 끊고 지금 동작을 멈춘 뒤 서보도 꺼서, 화면의 비상정지와 로봇이 같은 상태(서보 꺼짐)가 되게 한다.
+        풀 때는 서보 켜기가 필요하다 (HMI 의 '비상정지 해제')."""
+        self.stop()
+        if self._connected and self._servo_off_cli.service_is_ready():
+            req = self._ServoOff.Request()
+            req.stop_type = 0   # STOP_TYPE_QUICK_STO
+            self._servo_off_cli.call_async(req)
 
     def close(self):
         import rclpy

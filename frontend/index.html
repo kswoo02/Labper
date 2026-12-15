@@ -30,9 +30,6 @@
       <p class="hero-count"><b id="pcount">0</b> / <span id="ptotal">0</span></p>
     </div>
   </section>
-    <div id="weight" class="weight" role="status" aria-live="polite" hidden>
-      <b id="weight-value"></b><span id="weight-note"></span>
-    </div>
     <span id="driver" class="driver real"></span>
   </header>
   <div id="ext" class="ext" role="status" aria-live="polite" hidden>
@@ -49,19 +46,23 @@
     </section>
 
     <aside class="side">
-      <section class="panel controls" aria-label="붓는 양 설정">
+      <section class="panel controls" aria-label="붓는 양과 병 무게">
         <h2>붓는 양</h2>
         <div class="goals">
           <label class="goal"><span>A 병</span><input id="goal-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
           <label class="goal"><span>B 병</span><input id="goal-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <p id="goal-hint" class="goal-hint"></p>
+          <p id="goal-hint" class="goal-hint" role="status" aria-live="polite"></p>
         </div>
-        <p class="flow">통 확인 → 뚜껑 열기 → 붓기 → 뚜껑 닫기 → 흔들어 섞기</p>
+        <h3 class="sub">결과 통 무게</h3>
+        <p class="result" id="result-weight">–</p>
+        <p class="bottle-note">섞을 때 로봇이 든 통 전체 무게 · 저울과 다를 수 있습니다</p>
 
         <div class="actions">
           <button id="start" class="primary" type="button">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z" fill="currentColor"/></svg>혼합 시작
           </button>
+          <button id="restart" class="primary warn" type="button" hidden>남은 부분 이어서</button>
+          <button id="resume" class="primary warn" type="button" hidden>복구하고 이어서</button>
           <button id="estop" class="danger" type="button">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l8 14H2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 8v3.5M10 14v.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>비상정지
           </button>

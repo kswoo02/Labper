@@ -15,8 +15,8 @@ RELOCK_S = 60             # 제어 잠금 해제 후 이 시간(초)이 지나�
 MOVE_SPEED_MIN, MOVE_SPEED_MAX, MOVE_SPEED_DEFAULT = 5, 50, 20  # 목표 이동 속도 [%]
 
 # 모드 규칙 (실제 컨트롤러 동작과 다르면 여기서 끈다)
-JOG_REQUIRES_MANUAL = False   # True 면 조그는 수동 모드에서만 (False: 모드와 무관하게 시도)
-MOVE_REQUIRES_AUTO = False    # True 면 홈/목표 이동은 자동 모드에서만 (False: 모드와 무관하게 시도)
+JOG_REQUIRES_MANUAL = True    # True 면 조그는 수동 모드에서만 (컨트롤러는 모드로 막지 않음: 우리가 정한 규칙, 12-15 사용자)
+MOVE_REQUIRES_AUTO = True     # True 면 홈/목표 이동은 자동 모드에서만 (컨트롤러는 모드로 막지 않음: 우리가 정한 규칙, 12-15 사용자)
 
 FORCE_PLOT_MAX_N = 120        # 외력 그래프 위쪽 끝 [N]
 LATENCY_PLOT_MAX_MS = 200     # 지연 그래프 위쪽 끝 [ms]

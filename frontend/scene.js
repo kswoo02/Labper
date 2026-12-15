@@ -1,11 +1,14 @@
 // 랩퍼 3D 작업 공간. 두산 M0609 실제 메시 + URDF 관절 구조로 그린다.
-// 팔은 서버가 보내는 실제 관절값을 따르고, 병·통·저울 같은 주변 물건은 제자리에 고정해 둔다.
+// 팔은 서버가 보내는 실제 관절값을 따른다. 병·뚜껑·통은 단계 이름에 맞춰 그리퍼를 따라가고(props.js), 저울 같은 나머지는 고정.
 import * as THREE from "three";
 import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createProps, OPEN_X } from "./props.js";
 
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e" };
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
+const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
+const LID_ON_JAR_Z = 0.206;
 const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중" };
 
 // ---- 작업대 배치 (미터, z 위쪽, 로봇 베이스가 원점) ----
@@ -153,9 +156,9 @@ export function createBench(host) {
     ring.position.set(pos.x, pos.y, 0.002); scene.add(ring);
   }
   // 1,3 칸: 통 + 뚜껑 (lid_open). 뚜껑은 위에서 잡는 점(z)에 얇은 원판으로 표시
-  const jar = new THREE.Mesh(cylZ(0.04, 0.04, 0.2, 40), glass());
+  const jar = new THREE.Mesh(cylZ(0.05, 0.05, 0.2, 40), glass());
   jar.position.set(ANSWER.x, ANSWER.y, 0.1); scene.add(jar);
-  const lid = new THREE.Mesh(cylZ(0.042, 0.042, 0.012, 40), solid("#2fb6e0"));
+  const lid = new THREE.Mesh(cylZ(0.052, 0.052, 0.012, 40), solid("#2fb6e0"));
   lid.position.set(ANSWER.x, ANSWER.y, 0.2 + 0.006); scene.add(lid);       // 통 꼭대기 한가운데에 얹는다 (잡는 점 좌표는 통 중심에서 약 8 mm 벗어나 있어 그대로 쓰면 삐뚤어져 보인다)
 
   // ---- 로봇 ----
@@ -203,13 +206,15 @@ export function createBench(host) {
   }
   [mount, neck, body, ...fingers, ...arms].forEach((m) => robotEdge(m, 30));
   rot[5].add(mount, neck, body, ...fingers, ...arms);
-  const fingerX = 0.05;                                 // 벌린 상태의 손가락 위치
-  [-1, 1].forEach((sg, i) => {
-    fingers[i].position.set(sg * fingerX, 0, BODY_TOP + FING_H / 2);
-    const x0 = 0.04, len = Math.max(0.02, Math.abs(fingerX - x0) + 0.007);   // 몸체 안쪽(x0)에서 손가락까지
-    arms[i].scale.x = len;
-    arms[i].position.set(sg * (x0 + (fingerX - x0) / 2), 0, BODY_TOP + 0.008);
-  });
+  function setFingers(fingerX) {
+    [-1, 1].forEach((sg, i) => {
+      fingers[i].position.set(sg * fingerX, 0, BODY_TOP + FING_H / 2);
+      const x0 = 0.04, len = Math.max(0.02, Math.abs(fingerX - x0) + 0.007);   // 몸체 안쪽(x0)에서 손가락까지
+      arms[i].scale.x = len;
+      arms[i].position.set(sg * (x0 + (fingerX - x0) / 2), 0, BODY_TOP + 0.008);
+    });
+  }
+  setFingers(OPEN_X);
 
   // ---- 병 ----
   function makeBottle(key) {          // 투명한 유리병 + 안의 시약 + 마개
@@ -225,6 +230,13 @@ export function createBench(host) {
     return g;
   }
   const bottles = { cuso4: makeBottle("cuso4"), methyl: makeBottle("methyl") };
+  // 잡는 점(TCP) 높이에서 물건 중심까지: 병은 옆에서 z 104.7 mm, 통도 같은 높이, 뚜껑은 위에서 204.3 mm
+  const item = (obj, grip, width) => ({ obj, grip, width, home: { x: obj.position.x, y: obj.position.y, z: obj.position.z } });
+  const gripZ = bottle00.z / 1000;
+  const props = createProps({ THREE, scene, tool, setFingers, items: {
+    A: item(bottles.cuso4, BOTTLE_HALF - gripZ, 0.037), B: item(bottles.methyl, BOTTLE_HALF - gripZ, 0.037),
+    jar: item(jar, 0.1 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
+  } });
 
   function setQ(vals) { for (let i = 0; i < 6; i++) rot[i].rotation.z = vals[i]; }
   setQ(HOME_Q);                       // 관절값을 받기 전에 보이는 자세
@@ -266,6 +278,7 @@ export function createBench(host) {
   function update(snap) {
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
+    props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);
     const cur = snap.current >= 0 ? snap.steps[snap.current] : null;
     tagAct.textContent = !cur ? "" : snap.state === "estop" ? "정지" : DOING[cur.action];
   }

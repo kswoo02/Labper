@@ -17,8 +17,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
-from weight import read_weight
-from sequence import DEFAULT_GOALS, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_goals
+from weight import read_bottles, read_weight
+from sequence import DEFAULT_GOALS, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_goals, restart_parts
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,8 +52,11 @@ class Labper:
             "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
             "steps": self.steps, "current": self.current, "done": self.done,
             "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
+            "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
+            "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
+            "bottles": read_bottles(),     # A·B 병마다 마지막으로 잰 무게 (화면 표시)
         }
 
     def joints(self):
@@ -129,6 +132,10 @@ class Labper:
             self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
         elif t == "start" and self.state == "ready":
             self._start()
+        elif t == "restart" and self.state in ("ready", "error") and self._restart_parts():
+            self._start(self._restart_parts())
+        elif t == "resume" and self._waiting():
+            self.driver.resume()
         elif t == "estop":
             self._estop()
         elif t == "reset":
@@ -137,14 +144,26 @@ class Labper:
     def _runner_status(self):
         return self.driver.runner_status() if self.driver and self.state != "connecting" else None
 
-    def _start(self):
+    def _waiting(self):
+        """돌던 작업이 충돌 등으로 멈춰 '복구하고 이어서' 를 기다리는가."""
+        st = self._runner_status()
+        return bool(self.state == "running" and st and st.get("waiting"))
+
+    def _restart_parts(self):
+        """실행 노드가 기억한 마지막 실행(중단·오류)에서 이어 할 부분. 다른 작업이 돌거나 실행 노드가 없으면 []."""
+        st = self._runner_status()
+        return [] if read_status() else restart_parts(st)
+
+    def _start(self, parts=None):
         st = self._runner_status()
         if read_status() or not st or st.get("state") != "idle":
             print("[server] 실행 노드가 없거나 다른 작업이 도는 중이라 시작 요청을 무시함", flush=True)
             return                             # 둘이 동시에 명령하면 위험
-        self.current, self.done = -1, 0
+        parts = list(parts or PARTS)
+        self.current = -1
+        self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
-        self.driver.start_process(self.run_id, list(PARTS), self.goals)
+        self.driver.start_process(self.run_id, parts, self.goals)
         self._set("running", "동작 중")
 
     def follow_run(self):
@@ -179,7 +198,7 @@ class Labper:
 
     def _estop(self):
         if self.driver:
-            self.driver.stop()
+            self.driver.estop()
         self._set("estop", "비상정지 상태")
 
     def _reset(self):
