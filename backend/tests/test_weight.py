@@ -160,10 +160,7 @@ def test_mixing_jar_is_weighed_during_shake():
 
 
 def test_a_zero_from_below_uses_raw_z():
-    """A 도 빈손을 아래에서 올라와 재면 보정식 없이 Z 그대로 (12-15). 단계 이름은 pour_move 가 내는 것."""
-    import pathlib
-    src = (pathlib.Path(__file__).parents[2] / "labper/src/labper/labper/pour_move.py").read_text(encoding="utf-8")
-    assert "아래에서 올라와 " in src
+    """단계 이름에 '아래에서 올라와' 가 있으면 A 도 보정식 없이 Z 그대로. (지금 pour_move 는 A 를 J2+J3 토크로 재고 이 이름을 내지 않는다 - 12-15 합친 뒤)"""
     e = w.WeightEstimator()
     e.feed("3 A 자리 위 240 mm (병을 들 자세) 로 관절 이동, 아래에서 올라와 빈손 힘 재기", force=[0, 0, 0.0], jt=[0] * 6)
     e.feed("5 그 자리에서 240 mm 들기, 무게 재기", force=[0, 0, -500 * 9.80665 / 1000], jt=[0, 0, 0, 1, 1, 1])
