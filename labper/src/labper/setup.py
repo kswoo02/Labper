@@ -31,6 +31,7 @@ setup(
             "weigh_lift = labper.weigh_lift:main",
             "tilt_probe = labper.tilt_probe:main",
             "pour_target = labper.pour_target:main",
+            "hyst_test = labper.hyst_test:main",
         ],
     },
 )
