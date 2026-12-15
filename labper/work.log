@@ -666,3 +666,4 @@
 2026-12-15 15:19 | 확인 | git pull(rebase): origin 의 92e522c(A 무게를 J2+J3 토크로, 붓기 위치, launch)와 충돌 4곳. pour_move.py·weigh_lift.py 는 origin 것을 택하고 내가 넣었던 A '아래에서 올라와 Z 그대로' 동작 변경은 뺌(패치는 작업 폴더 밖에 보관). work.log·lid_open_troubles.md 는 양쪽 다 남김. backend/tests/test_weight.py 의 pour_move 글자 확인 줄 삭제 | backend 66 통과, HMI 46 통과. 수집기(weight.py)는 A 를 아직 예전 식으로 추정하므로 pour_move 의 A 토크 식과 다를 수 있음(맞추는 일은 안 함)
 2026-12-15 15:19 | 변경 | (사용자 요청) 웹 비상정지 뒤 백엔드가 dsr_controller2 get_robot_state 서비스로 로봇 상태를 확인(0.7초 간격 최대 6번, 이후 3초마다)하고 snapshot.robot 으로 화면에 보냄. 화면: 멈춤 확인 / 아직 안 멈춤 / 확인 중 (server.py _verify_estop, robot.py robot_state, app.js) | backend 시험 68개 통과, 웹 서버 재시작 전, 실제 로봇 시험 안 함
 2026-12-15 15:20 | 변경 | (사용자 요청) 5639d7d 푸시, rd2-backend 재시작(pm2): 웹 비상정지 서비스 이름·서보 끄기·로봇 상태 확인 적용 | 재시작함
+2026-12-15 15:22 | 확인 | 사용자 확인: 웹 비상정지 → 로봇 서보 꺼짐(15:21 HMI 로그 SAFE_OFF 일치), 재시작한 HMI 의 비상정지 해제 동작 (실제 로봇) | 됨
