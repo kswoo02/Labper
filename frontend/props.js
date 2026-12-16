@@ -3,11 +3,11 @@
 // three 를 import 하지 않고 받아 쓴다 (node 에서 실행 기록을 재생해 시험할 수 있게).
 
 export const OPEN_X = 0.065;                // 벌린 손가락 위치. 통(반지름 50 mm)과 뚜껑보다 넓어야 겹치지 않는다
-const LID_PLACE = { x: 0.72325, y: -0.07121, z: 0.006 };   // 연 뚜껑을 내려놓는 곳 (lid_open.py PLACE_X)
+const LID_PLACE = { x: 0.418, y: -0.229, z: 0.006 };   // 연 뚜껑을 내려놓는 곳 (full_abc.py LID_PLACE_X)
 const LID_ON_JAR_Z = 0.206;
 
 /**
- * items: { A, B, jar, lid } 각각 { obj, home: {x,y,z}, grip: 잡는 점 높이에서 물건 중심까지(z), width: 손가락 위치 }
+ * items: { A, B, C, jar, lid } 각각 { obj, home: {x,y,z}, grip: 잡는 점 높이에서 물건 중심까지(z), width: 손가락 위치 }
  * scene/tool: 물건을 놓을 곳과 그리퍼 끝(TCP). setFingers(x): 손가락 벌림
  */
 export function createProps({ THREE, scene, tool, items, setFingers }) {
@@ -54,7 +54,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
 
   function reset() {
     held = ""; bottle = ""; lidAtJar = false;
-    for (const name of ["A", "B", "jar"]) put(name, items[name].home);
+    for (const name of ["A", "B", "C", "jar"]) put(name, items[name].home);
     put("lid", lidHome());
     grip(OPEN_X);
   }
@@ -72,7 +72,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
       if (part === "pour" && held !== "lid") put("lid", LID_PLACE);
       if (part === "shake" && held !== "lid") put("lid", lidHome());
     }
-    bottle = (text.match(/(?:^|\s)([AB]) /) || [])[1] || bottle;
+    bottle = (text.match(/(?:^|\s)([ABC]) /) || [])[1] || bottle;
 
     if (part === "check") {                 // 통 확인: 들지 않고 잡아 보기만 한다
       if (/잡아|잡기|닫/.test(text)) grip(items[/통/.test(text) ? "jar" : bottle || "A"].width);
@@ -85,7 +85,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
       if (held === "lid" && Math.hypot(tcp.x - LID_PLACE.x, tcp.y - LID_PLACE.y) < 0.03 && tcp.z < 0.06) drop();
     } else if (part === "pour") {
       if (/그리퍼 놓기|다 벌리/.test(text)) drop();
-      else if (bottle && /^[AB] 잡기$|무게 재기$/.test(text) && !/빈손/.test(text)) take(bottle);
+      else if (bottle && /^[ABC] 잡기$|무게 재기$/.test(text) && !/빈손/.test(text)) take(bottle);
     } else if (part === "lid" && n) {       // lid_close 단계 번호: 6 잡기 ~ 11 내리기, 12 부터는 통 위에 놓인 뚜껑
       if (n >= 6 && n < 12) take("lid");
       else if (n >= 12 && held === "lid") drop();

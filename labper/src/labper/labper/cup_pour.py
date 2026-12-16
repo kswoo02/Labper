@@ -12,7 +12,7 @@
 # [실행] 처음엔 빈 컵으로 길과 미끄러짐부터 볼 것
 #   ros2 run labper cup_pour                       받는 병이 180 g (병 포함) 될 때까지 쏟기
 #   ros2 run labper cup_pour target=200            target = 다 부은 뒤 받는 병 무게 (g, 병 80 g 포함. 12-16 사용자)
-#   ros2 run labper cup_pour site=a                컵을 A 자리에 꽂았을 때 (기본 b). 옮기는 길이 B 자리 위를 낮게 지나니 B 는 비울 것
+#   ros2 run labper cup_pour site=a                컵을 A 자리에 꽂았을 때 (기본 b, C 자리는 site=c). 옮기는 길이 B 자리 위를 낮게 지나니 B 는 비울 것
 #   ros2 run labper cup_pour check=10              붓지 않고 무게만 10 번 재서 얼마나 흔들리는지 봄 (60° 까지 기울였다 세우며 잼). 기록 logs/cup_check.csv
 #   ros2 run labper cup_pour up=37                 입구를 더 낮게 (기본 42). 닿으면 up=47 처럼 올림
 #   부은 뒤 병까지 잰 값 + Enter = 바로 다음 붓기 (각도는 알아서), r = 관절 값으로 이어 감, q = 끝 (컵을 제자리에 놓음) (12-16 사용자)
@@ -52,6 +52,7 @@ PRE, MID = 60.0, 90.0          # 세운 자세에서 바로 가는 각도, 중�
 PRE_UP = 21.6                  # PRE 에서는 입구를 이만큼 더 위로 (MID 까지 고르게 줄임). TEACH 자세에서 입구 Z 238.5 가 되는 값
 FIRST, FIRST_MAX, STEP_MAX, MAX = 90.0, 120.0, 10.0, 135.0   # 첫 추천 각도 (12-16: 09:13 110° 에서 안 나오고 09:22 112° 쯤에서 쏟아짐, 09:27 은 110° 에서 182 g 이 다 나옴, 09:34 는 100° 에서도 다 나옴 -> 90 부터 2° 씩), 처음에 넣을 수 있는 가장 큰 각도, 그 뒤 한 번에 더 갈 수 있는 각도, 가장 깊은 각도
 TILT_V, MOVE_V, LIN_V, LIN_MOVE = 5.0, 30.0, 20.0, 40.0   # 붓는 회전·옮기는 회전 (deg/s), 붓는·옮기는 손끝 속도 (mm/s)
+GRAB_C_J = [-10.8, 45.4, 118.1, -9.2, -72.9, 93.1]      # C 자리 (모형으로 계산한 값, 12-16)
 GRAB_J = [10.8, 45.55, 117.74, 13.5, -72.97, 86.4]   # B 자리에서 컵을 잡을 때 관절값 (실제 로봇 기록)
 GUARD, GUARD_T = 120.0, 0.5    # 기울이는 중 Fz 가 GUARD_T 초 사이에 이만큼(g) 갑자기 늘면 멈추고 돌아옴 (닿음·한꺼번에 나옴)
 GUARD_ALL = 400.0              # 서서히 늘어도 이만큼(g) 넘으면 멈춤. 자세가 바뀌면 Fz 가 저절로 밀림: 12-15 21:36 자갈 든 컵이 70° 에서 두 번 잘못 멈춤
@@ -271,11 +272,12 @@ def new_state(**kw):
 def cup_coords(lift=None):
     """pour_move 의 잡는 좌표·붓는 좌표·힘을 이 안에서만 컵 값으로 바꿈 (cup_pour 와 통합 실행이 같이 씀). 끝나면 되돌림
     lift: 드는 높이도 바꿀 때 (통합 실행)"""
-    names = ("B_X", "A_DOWN", "POUR_X", "POUR_ABOVE", "GRIP_FORCE", "LIFT")
+    names = ("B_X", "C_X", "A_DOWN", "POUR_X", "POUR_ABOVE", "GRIP_FORCE", "LIFT")
     keep = {n: getattr(pour_move, n) for n in names}
     pour = stand(YAW, GRIP_TO_LIP)
     try:
         pour_move.B_X = pour_move.at(keep["B_X"], 0, 0, -GRIP_DOWN)
+        pour_move.C_X = pour_move.at(keep["C_X"], 0, 0, -GRIP_DOWN)
         pour_move.A_DOWN = GRIP_DOWN
         pour_move.POUR_X, pour_move.POUR_ABOVE = list(pour), list(pour)   # 위에 들르지 않고 든 자리에서 붓는 위치로 바로 감 (12-15 사용자)
         pour_move.GRIP_FORCE = GRIP_N
@@ -579,8 +581,8 @@ def check_start(node):
     if dr.get_robot_system() == 0:                              # 실제 로봇
         pour_move.Gripper().status()                            # 잠겼으면 여기서 오류
     q = [float(v) for v in dr.get_current_posj()]
-    if any(max(abs(a - b) for a, b in zip(q, j)) < 12.0 for j in (GRAB_J, pour_move.A_J)):
-        raise RuntimeError("로봇이 A 나 B 자리에 내려가 있음 (이대로 시작하면 부딪힘). 그리퍼를 벌리고 펜던트로 똑바로 위로 240 mm 올린 뒤 다시 실행")
+    if any(max(abs(a - b) for a, b in zip(q, j)) < 12.0 for j in (GRAB_J, GRAB_C_J, pour_move.A_J)):
+        raise RuntimeError("로봇이 A, B, C 자리에 내려가 있음 (이대로 시작하면 부딪힘). 그리퍼를 벌리고 펜던트로 똑바로 위로 240 mm 올린 뒤 다시 실행")
 
 
 def save_db(row, st, **more):
@@ -616,7 +618,7 @@ def check_scale(st):
 
 def main():
     opts = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
-    usage = "쓰는 법: cup_pour [target=180] [up=42] [back=0] [stand=235] [check=10] [site=a]  (target = 다 부은 뒤 받는 병 무게 g, 병 80 g 포함, 90~230. site = 컵을 꽂은 자리 a 나 b, 기본 b)"
+    usage = "쓰는 법: cup_pour [target=180] [up=42] [back=0] [stand=235] [check=10] [site=a]  (target = 다 부은 뒤 받는 병 무게 g, 병 80 g 포함, 90~230. site = 컵을 꽂은 자리 a, b, c, 기본 b)"
     if any("=" not in a for a in sys.argv[1:]) or set(opts) - {"target", "up", "back", "stand", "check", "site"}:
         sys.exit(usage)
     try:
@@ -631,7 +633,7 @@ def main():
         sys.exit(usage)
 
     site = opts.get("site", SITE).upper()
-    if site not in ("A", "B"):
+    if site not in ("A", "B", "C"):
         sys.exit(usage)
     globals()["SITE"] = site                    # 컵을 꽂은 자리 (12-16 사용자: A 자리로도)
     globals()["STAND_Z"] = stand_z

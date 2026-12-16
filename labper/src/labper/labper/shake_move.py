@@ -61,6 +61,7 @@ TWIST_VEL, TWIST_ACC = 220.0, 600.0   # J6 회전 속도 (deg/s, deg/s^2). M0609
 CLEAR = 30.0           # 이동하는 동안 그리퍼(와 잡은 통)가 병과 이만큼(mm) 이상 떨어져야 함
 BOTTLE_R = 31.65       # 병 몸통 반지름 (지름 63.3)
 # 실제로 놓여 있는 병: A(0,0), B(1,0), 빈 통(3,1). 다른 칸에 병을 놓으면 여기에 추가할 것
+CHECK_JUMP = True               # 관절값이 기준과 크게 다르면 (팔 모양) 멈출지. full_abc 만 끔 (12-16 사용자)
 BOTTLES = [A_X[:2], B_X[:2], BODY_X[:2]]
 
 
@@ -157,7 +158,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
         if abs(q[4]) < WRIST_MIN:
             raise RuntimeError(f"{name} 이 손목 특이점 근처: J5 {q[4]:.1f}°")
         jump = max(abs(v - p) for v, p in zip(q, ref_j))
-        if jump > jump_limit:
+        if CHECK_JUMP and jump > jump_limit:
             raise RuntimeError(f"{name} 관절값이 기준과 {jump:.0f}° 다름 (팔 모양이 바뀜)")
         return q
 
@@ -182,7 +183,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
         r = rot_zyz(*x[3:6])
         pts = [[x[k] + sum(r[k][m] * p[m] for m in range(3)) for k in range(3)] for p in gripper_points(width)]
         best = (1e9, None)
-        for n, xy in zip(("A", "B", "빈 통"), BOTTLES):
+        for n, xy in zip(("A", "B", "빈 통", "C"), BOTTLES):
             if skip_body and n == "빈 통":
                 continue
             d = min(bottle_gap(p, xy) for p in pts)
@@ -212,6 +213,8 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
     up_j = path(BODY_X, up, body_j, f"통 자리 -> 위 {LIFT:g} mm")
     high_j = path(up, high, up_j, "통 위 -> 높은 곳")
     mix_j = path(high, mix, high_j, "통 위 높은 곳 -> 섞는 곳")
+    if max(abs(a - b) for a, b in zip(path(up, mix, up_j, "통 위 -> 섞는 곳"), mix_j)) > 5.0:     # 들고 갈 때는 바로 감 (12-16 사용자)
+        raise RuntimeError("통 위 -> 섞는 곳: 도착 관절값이 검사한 자세와 다름 (팔 모양이 바뀜)")
     twist_j = mix_j[:5] + [mix_j[5] + TWIST_DEG]      # 시계방향
     twist2_j = mix_j[:5] + [mix_j[5] - TWIST_DEG]     # 반시계방향
     for q6 in (twist_j[5], twist2_j[5]):
@@ -223,7 +226,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
         check_clear(joint_poses(start_up_j, high_j), OPEN_WIDTH, False, "시작좌표 위 -> 통 위 높은 곳"),
         check_clear(line_poses(high, up), OPEN_WIDTH, False, "통 위 높은 곳 -> 통 위"),
         check_clear(line_poses(up, BODY_X), OPEN_WIDTH, True, "통 위 -> 잡는 곳 (빈 통 빼고)"),
-        check_clear(line_poses(up, high) + line_poses(high, mix), 2 * BOTTLE_R, True, "통 들고 섞는 곳으로"),
+        check_clear(line_poses(up, mix) + line_poses(mix, high) + line_poses(high, up), 2 * BOTTLE_R, True, "통 들고 섞는 곳으로, 돌아오기"),
         check_clear(joint_poses(high_j, start_up_j), OPEN_WIDTH, False, "통 위 높은 곳 -> 시작좌표 위"),
     ]
     if short is not None:
@@ -455,8 +458,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: line(BODY_X, SLOW)),
         ("통", "잡기", "통 세워 잡기", grip),
         ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기", lambda: (carry(up, SLOW), settle())),
-        ("통", "옮기기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 들기", lambda: carry(high, FAST)),
-        ("통", "옮기기", f"잡은 자세 그대로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),
+        ("통", "옮기기", f"잡은 자세 그대로 비스듬히 바로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),   # 통 위 높은 곳에 안 들름 (12-16 사용자)
     ] + mixing + [
         ("통", "옮기기", "통 위 높은 곳으로 돌아가기", lambda: carry(high, FAST)),
         ("통", "옮기기", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: carry(up, FAST)),

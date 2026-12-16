@@ -59,7 +59,9 @@ A_X = [717.55, 221.38, 104.70, 178.07, -90.82, -89.55]    # 격자 (0,0)
 A_J = [29.79, 43.12, 108.75, 35.43, -65.73, 74.41]
 A_DOWN = 0.0     # A 자리에서 이만큼 더 아래를 잡음 (mm). cup_pour site=a 만 40 으로 바꿔 씀 (A_X 는 TCP 확인에도 쓰여서 못 바꿈)
 B_X = [717.55, 71.38, 104.70, 178.07, -90.82, -89.55]     # 격자 (1,0) = A 에서 -Y 150mm
-# B 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
+C_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]    # 격자 (2,0) (걸레질·웹 표기로는 (0,2)). 12-15 사용자가 key_move 로 딴 값. 컵 통합(full_abc)만 씀
+                                                           # (뚜껑 놓는 옛 자리와 같은 곳: full_abc 는 뚜껑을 격자 (2,3) 에 놓음)
+# B·C 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
 EMPTY_XY = [567.55, -228.62]   # 빈 병 = 격자 (3,1): 그 병을 A 와 같은 자세로 잡을 때의 TCP X, Y
 MOUTH_Z = 230.95               # 병 입구 맨 위 Z (펜던트로 잰 값. 병은 박스에 꽂혀 바닥에서 떠 있음)
 
@@ -115,6 +117,7 @@ SIM_POS_TOL, SIM_JOINT_TOL = 2.0, 1.0   # 가상 로봇만: 역산한 TCP 근사
 JUMP_LIMIT = 90.0             # 기준 관절값과 이보다 크게 다르면 팔 모양이 바뀐 것으로 보고 멈춤
 PATH_MM, PATH_DEG = 50.0, 10.0  # 직선 경로 검사 간격: 이동 거리 50mm 또는 회전 10° 마다 중간 지점 검사
 STEP_JUMP = 20.0              # 경로 검사에서 이웃한 중간 지점끼리 관절이 이보다 크게 바뀌면 (특이점/팔 모양 바뀜) 멈춤
+CHECK_JUMP = True               # 위 두 검사를 할지. full_abc 만 끔 (12-16 사용자)
 WRIST_MIN = 10.0              # |J5| 가 이보다 작으면 손목 특이점 근처로 보고 멈춤
 # 관절 한계 (deg, ±). URDF 는 J3 ±150 이지만 실제 로봇은 더 좁음:
 # J3 131.4° 는 통과, 134.8° 부터 NOT REACHABLE -> 여유를 두고 130° 로 검사
@@ -180,6 +183,9 @@ class RunLog:
         append_csv(self.prefix + "steps.csv", row)
 
     def finish(self, result, error="", note=""):
+        if any(r[0] == "C" for r in self.rows):     # runs.csv 는 칸이 정해져 있어 C 는 메모에 (12-16)
+            t = sum(r[2] for r in self.rows if r[0] == "C")
+            note = (note + " | " if note else "") + f"C 시간 {t:.1f} s, 잡은 폭 {r2(self.grip.get('C'))} mm, 놓은 폭 {r2(self.release.get('C'))} mm"
         total = time.monotonic() - self.t0
         motion = sum(r[2] for r in self.rows)
         wait = sum(r[3] for r in self.rows)
@@ -333,7 +339,7 @@ def feel(rg, real, name, found, log):
 
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
         check=None, skip_open=False, lift_weigh=True):
-    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
+    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. "C" = (0,2), 컵만. pour_unit 이 하나만 씀)
     tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
     weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
                 바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
@@ -419,7 +425,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         if abs(q[4]) < WRIST_MIN:
             raise RuntimeError(f"{name} 이 손목 특이점 근처: J5 {q[4]:.1f}° (|J5| < {WRIST_MIN:g}°)")
         jump = max(abs(v - p) for v, p in zip(q, ref_j))
-        if jump > jump_limit:
+        if CHECK_JUMP and jump > jump_limit:
             raise RuntimeError(f"{name} 관절값이 기준과 {jump:.0f}° 다름 (팔 모양이 바뀜): {[round(v, 1) for v in q]}")
         return q
 
@@ -447,7 +453,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     print("경로 검사 중...", flush=True)
     t_check = time.monotonic()
     turn_j, up_j = {}, {}
-    for name, P_X, P_J in (("A", at(A_X, 0, 0, -A_DOWN), A_J), ("B", B_X, B_J)):
+    for name, P_X, P_J in (("A", at(A_X, 0, 0, -A_DOWN), A_J), ("B", B_X, B_J)) + ((("C", C_X, solve(C_X, A_J, "C 자리")),) if "C" in bottles else ()):
         turn = at(P_X, -TURN_X, 0, TURN_Z)
         front, up = at(P_X, -BACK), at(P_X, 0, 0, LIFT)
         turn_j[name] = solve(turn, P_J, f"{name} 자리 뒤 위쪽")   # 관절 이동 목표
@@ -700,7 +706,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     steps = (
         ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J))])
         + ([] if from_here and skip_open else [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)])
-        + sum([per_bottle(b, {"A": at(A_X, 0, 0, -A_DOWN), "B": B_X}[b]) for b in bottles], [])
+        + sum([per_bottle(b, {"A": at(A_X, 0, 0, -A_DOWN), "B": B_X, "C": C_X}[b]) for b in bottles], [])
         + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))] if to_home else [])
     )
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "

@@ -10,7 +10,7 @@
 #     붓기          : 첫 벌리기 -> 없앰 (열기 끝에서 이미 벌림)
 #     섞기 -> 걸레질 : 섞기 끝 시작좌표 위·시작좌표, 걸레질 첫 시작좌표 -> 없앰. 통 위 높은 곳(Z 520)에서 바로 걸레 위로 관절 이동
 #                     (출발 전에 그 관절 이동을 충돌 모형으로 보고, 걸리면 예전처럼 시작좌표 위·시작좌표를 거침). 끝은 시작좌표
-#   걸레질 (12-15 사용자): 맨 끝. 시작 전에 Enter 를 기다림 (나중에 웹 닦기 신호로 바꿀 자리, auto 여도 기다림)
+#   걸레질 (12-15 사용자): 맨 끝. 시작 전에 Enter 를 기다림 (나중에 웹 닦기 신호로 바꿀 자리, auto 여도 기다림. nonstop 이면 안 기다림, 12-16 사용자)
 #     (1,3) 병 여유는 wipe_move 기본 50 mm. 옵션: wipe_move 와 같은 이름 (press= vel= pitch= m13= 등)
 #   붓는 통 (12-16 사용자): A·B 자리에 병 대신 컵. 잡는 자리·붓는 자리·붓는 방법은 cup_pour 와 같음 (cup_pour.run_full), 관절 값으로만 판단.
 #     드는 높이만 40 mm 늘려서 자리 위 높이(Z 344.7)와 앞뒤 길은 병 때와 같음. 병으로 하려면 full_process
@@ -21,6 +21,8 @@
 # [실행] full_process 와 같은 옵션
 #   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
 #   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
+#   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 5초 세고 출발해 걸레질까지 끝까지 (컵 무게도 안 물음 -> cup_a= cup_b= 로 줄 것)
+#                                                       충돌 복구, 뚜껑이 높은 곳에서 멈춤 같은 안전 확인은 그대로 Enter 를 기다림
 #   cup_a=198 cup_b=198                                 자갈 담은 컵 무게 (컵 18 g 포함). 안 주면 물어봄 (nonstop 은 198 로 봄)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
@@ -38,7 +40,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import cup_pour, lid_close, pour_move, run_signal, shake_move, wipe_move
+from labper import collision, cup_pour, lid_close, pour_move, run_signal, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
@@ -70,7 +72,7 @@ def open_lid(node, auto, log, short=False):
 
 
 def wait_wipe_signal():
-    """걸레질 시작 신호. 지금은 Enter (12-15 사용자: 웹 닦기 신호는 아직 없음 -> 만들면 여기를 바꿈). auto 여도 기다림"""
+    """걸레질 시작 신호. 지금은 Enter (12-15 사용자: 웹 닦기 신호는 아직 없음 -> 만들면 여기를 바꿈). auto 여도 기다림 (nonstop 은 main 에서 안 부름)"""
     input("\n걸레질 시작 신호 대기: Enter = 걸레질 시작 (Ctrl+C = 여기서 끝냄) ")
 
 
@@ -97,7 +99,7 @@ class Missing(RuntimeError):
 
 
 def check_bottles(node, auto, chosen, goals):
-    """시작 전 통 확인 (12-14 사용자): 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 Missing 을 내서 아무것도 시작하지 않음"""
+    """시작 전 통 확인 (12-14 사용자): 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 시작좌표로 돌아와 Missing 을 냄 (wait_bottles 가 기다렸다 다시 봄)"""
     need = set(goals) if "pour" in chosen else set()
     if any(n in chosen for n in ("open", "lid", "shake")):
         need.add("통")
@@ -116,10 +118,26 @@ def check_bottles(node, auto, chosen, goals):
         print("\n" + "!" * 60, flush=True)
         for b in missing:
             print(f"!! 통이 없음: {WHERE[b]}", flush=True)
-        print("!! 통을 넣고 처음부터 다시 실행하세요. 작업을 시작하지 않고 끝냄", flush=True)
+        print("!! 작업을 시작하지 않고 시작좌표에서 기다림", flush=True)
         print("!" * 60, flush=True)
         raise Missing("통이 없음: " + ", ".join(WHERE[b] for b in missing))
     print("통 확인: 모두 있음 -> 작업 시작", flush=True)
+
+
+def wait_bottles(node, auto, chosen, goals):
+    """통 확인. 없으면 끝내지 않고 기다렸다가, 답(터미널 Enter, 웹은 '다시 확인' 버튼)을 받으면 통 확인을 처음부터 다시 함 (12-16 사용자).
+    모두 있으면 돌아와서 작업을 끝까지 이어 감. 그만두려면 Ctrl+C (웹은 비상정지)"""
+    while True:
+        try:
+            return check_bottles(node, auto, chosen, goals)
+        except Missing as e:
+            run_signal.phase("check_0 통을 넣기를 기다림")
+            collision.wait_answer(str(e), "   통을 넣고 손을 뺀 뒤 Enter: 바로 로봇이 움직여 통 확인부터 다시 하고 끝까지 감  (그만두려면 Ctrl+C) ")
+        print("\n========== [시작 전] 통이 있는지 다시 확인 ==========", flush=True)
+        if "pour" in chosen:
+            cup_pour.check_start(node)                   # 기다리는 동안 로봇·그리퍼가 바뀌었을 수 있음
+
+
 WORDS = ("auto", "nonstop", "nocheck")   # = 없이 쓰는 옵션
 NONSTOP_WAIT = 5      # nonstop: 출발 전에 세는 초 (이때 Ctrl+C 로 취소)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -235,7 +253,7 @@ def main():
             cup_pour.check_start(node)                   # 그리퍼가 잠겼거나 자리에 내려가 있으면 시작하지 않음
         if "nocheck" not in args:
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
-            check_bottles(node, auto, chosen, goals)
+            wait_bottles(node, auto, chosen, goals)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
@@ -251,7 +269,10 @@ def main():
                   "wipe": {"from_here": True}}.get(name, {})    # 어디서든 지금 자리에서 검사한 관절 이동 (part=wipe 로 다시 할 때도)
             print(f"\n========== [{k}/{len(chosen)}] {title} ==========", flush=True)
             if name == "wipe":
-                wait_wipe_signal()
+                if nonstop:
+                    print("nonstop: 걸레질 신호를 기다리지 않고 바로 시작", flush=True)
+                else:
+                    wait_wipe_signal()
             log = RunLog(auto, prefix=prefix)
             res, err = "오류", ""
             try:
@@ -278,8 +299,6 @@ def main():
         print("\n중단", flush=True)
         result, error = "중단", "Ctrl+C"
         stop_robot(node)
-    except Missing as e:
-        result, error = "통 없음", str(e)
     except Exception as e:
         print(f"\n오류로 멈춤: {e}", flush=True)
         error = str(e)

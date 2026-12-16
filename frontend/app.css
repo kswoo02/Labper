@@ -306,6 +306,12 @@ body { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .goal input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; text-align: right;
   font: 800 24px var(--ui); color: #0a1736; font-variant-numeric: tabular-nums; }
 .goal input:disabled { color: #8a96b0; }
+.goal[hidden] { display: none; }
+.pick { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 12px; border: 1.5px solid #b8c6e4; border-radius: 10px; background: #fff; }
+.pick span { flex: 1; font-size: 16px; font-weight: 700; color: #51607f; }
+.pick button { width: 44px; height: 40px; border: 1.5px solid #b8c6e4; border-radius: 10px; background: #fff; font: inherit; font-size: 18px; font-weight: 800; color: #51607f; cursor: pointer; }
+.pick button[aria-pressed="true"] { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.pick button:disabled { opacity: .5; cursor: default; }
 .goal em { font-style: normal; font-size: 16px; color: #51607f; flex: none; }
 .goal-hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: #51607f; }
 .goal-hint.bad { color: #c4001d; font-weight: 700; }

@@ -33,7 +33,7 @@ def test_open_part_without_number():
 
 def test_full_process2_shows_parts_like_full_process():
     for phase, part in (("open 뚜껑 열고 내려놓기", "뚜껑 열기"), ("9 붓기 위치로", "붓기"),
-                        ("lid_3 뚜껑 쪽으로 이동", "뚜껑 닫기"), ("shake_11 돌리기", "섞기")):
+                        ("lid_3 뚜껑 쪽으로 이동", "뚜껑 닫기"), ("shake_11 돌리기", "섞기"), ("wipe_5 [1] 문지르기", "닦기")):
         d = rs.describe("full_process2", phase)
         assert (d["label"], d["part"]) == ("전체 과정", part)
 

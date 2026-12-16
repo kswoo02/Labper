@@ -5,7 +5,7 @@ import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createProps, OPEN_X } from "./props.js";
 
-const COLORS = { cuso4: "#2563eb", methyl: "#f0641e" };
+const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
 const LID_ON_JAR_Z = 0.206;
@@ -17,13 +17,14 @@ const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫�
 const GRID = await fetch("/api/grid").then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!GRID) console.error("격자 좌표(/api/grid)를 읽지 못했다. 맵의 통 위치가 기본값으로 그려진다.");
 // 읽지 못했을 때의 기본값: 위 파일의 실측 기준 좌표(통 0,0 / 통 1,3 / 뚜껑 1,3)와 0,1 = 0,0 에서 y -150
-const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
+const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
                    lid: { "1,3": { x: 576.73, y: -219.56, z: 204.26 } } };
 const cellOf = (kind, key) => (GRID && GRID[kind] && GRID[kind][key]) || FALLBACK[kind === "통_옆으로_잡기" ? "bottle" : "lid"][key];
-const bottle00 = cellOf("통_옆으로_잡기", "0,0"), bottle01 = cellOf("통_옆으로_잡기", "0,1");
+const bottle00 = cellOf("통_옆으로_잡기", "0,0"), bottle01 = cellOf("통_옆으로_잡기", "0,1"), bottle02 = cellOf("통_옆으로_잡기", "0,2");
 const bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
 const SLOT_Z = 0;                                                // 바닥에 둔다 (선반 높이는 코드에 없다)
-const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z) };
+const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z),
+                extra: new THREE.Vector3(bottle02.x / 1000, bottle02.y / 1000, SLOT_Z) };
 const ANSWER = new THREE.Vector3(bottle13.x / 1000, bottle13.y / 1000, SLOT_Z);   // 1,3 칸
 const BOTTLE_HALF = 0.061;                  // 병 중심에서 마개 끝까지
 const HOME_Q = [0, 0, Math.PI / 2, 0, Math.PI / 2, 0];
@@ -150,8 +151,8 @@ export function createBench(host) {
     const pan = new THREE.Mesh(cylZ(0.08, 0.08, 0.006, 48), solid("#c3cbd2")); pan.position.set(0, 0.03, 0.043);
     sc.add(base, panel, digits, pan); sc.position.set(-0.3, 0.0, 0); scene.add(sc); }
 
-  // 격자 칸 표시: 요청한 세 칸(0,0 / 0,1 / 1,3)만 바닥에 원으로 그린다
-  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [ANSWER, "#4cc9f0"]]) {
+  // 격자 칸 표시: 네 칸(0,0 / 0,1 / 0,2 / 1,3)만 바닥에 원으로 그린다
+  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [SLOT.extra, "#6f86b8"], [ANSWER, "#4cc9f0"]]) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.04, 0.05, 48), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
     ring.position.set(pos.x, pos.y, 0.002); scene.add(ring);
   }
@@ -229,12 +230,13 @@ export function createBench(host) {
     scene.add(g);
     return g;
   }
-  const bottles = { cuso4: makeBottle("cuso4"), methyl: makeBottle("methyl") };
+  const bottles = { cuso4: makeBottle("cuso4"), methyl: makeBottle("methyl"), extra: makeBottle("extra") };
   // 잡는 점(TCP) 높이에서 물건 중심까지: 병은 옆에서 z 104.7 mm, 통도 같은 높이, 뚜껑은 위에서 204.3 mm
   const item = (obj, grip, width) => ({ obj, grip, width, home: { x: obj.position.x, y: obj.position.y, z: obj.position.z } });
   const gripZ = bottle00.z / 1000;
   const props = createProps({ THREE, scene, tool, setFingers, items: {
     A: item(bottles.cuso4, BOTTLE_HALF - gripZ, 0.037), B: item(bottles.methyl, BOTTLE_HALF - gripZ, 0.037),
+    C: item(bottles.extra, BOTTLE_HALF - gripZ, 0.037),
     jar: item(jar, 0.1 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
   } });
 
@@ -244,7 +246,7 @@ export function createBench(host) {
   // ---- 라벨 (DOM) ----
   const labelBox = host.querySelector(".stage-labels");
   const mk = (cls, text = "") => { const d = document.createElement("div"); d.className = "tag " + cls; d.textContent = text; labelBox.append(d); return d; };
-  const tagCu = mk("tag-cu", "0,0 · 통"), tagMo = mk("tag-mo", "0,1 · 통"), tagAnswer = mk("tag-answer", "1,3 · 정답 위치");
+  const tagCu = mk("tag-cu", "A 컵"), tagMo = mk("tag-mo", "B 컵"), tagExtra = mk("tag-mo", "C 컵"), tagAnswer = mk("tag-answer", "1,3 · 정답 위치");
   const tagAct = mk("tag-act");
 
   const proj = new THREE.Vector3();
@@ -261,6 +263,7 @@ export function createBench(host) {
     renderer.render(scene, camera);
     bottles.cuso4.getWorldPosition(wp); place(tagCu, wp.add(V(0, 0, 0.075)));
     bottles.methyl.getWorldPosition(wp); place(tagMo, wp.add(V(0, 0, 0.075)));
+    bottles.extra.getWorldPosition(wp); place(tagExtra, wp.add(V(0, 0, 0.075)));
     place(tagAnswer, V(ANSWER.x, ANSWER.y, 0.04));
     tool.getWorldPosition(wp); place(tagAct, wp, 22, -26);
     requestAnimationFrame(frame);
@@ -275,7 +278,17 @@ export function createBench(host) {
   requestAnimationFrame(frame);
 
   // ---- 서버 상태 반영 ----
+  const CUPS = { A: [bottles.cuso4, tagCu], B: [bottles.methyl, tagMo], C: [bottles.extra, tagExtra] };
+  const CUP_COLOR = { A: COLORS.cuso4, B: COLORS.methyl, C: COLORS.extra };
+  function setPicked(picked) {                          // 안 고른 컵은 흐리게
+    for (const [n, [obj, tag]] of Object.entries(CUPS)) {
+      const on = picked.includes(n);
+      obj.children[2].material.color.set(on ? CUP_COLOR[n] : "#9aa5b3");
+      tag.style.opacity = on ? "1" : "0.45";
+    }
+  }
   function update(snap) {
+    if (snap.picked) setPicked(snap.picked);
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
     props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);
