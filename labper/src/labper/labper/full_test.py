@@ -2,7 +2,7 @@
 # ============================================================
 # full_test: full_process 시험본 (2026-12-15 사용자). 순서·옵션은 full_process 와 같고, 필요 없는 동선만 뺐음. 좌표 개선도 여기서.
 #   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (1,2) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
-#   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 통 확인부터 다시 함
+#   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 없던 자리만 다시 확인함
 #   full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
 #   뺀 것:
 #     A/B 확인 끝   : 시작좌표로 복귀 -> 없앰. 마지막 병 위에서 바로 통 위로
@@ -154,13 +154,16 @@ class Missing(RuntimeError):
     pass
 
 
-def check_bottles(node, auto, chosen, goals):
-    """시작 전 통 확인 (12-14 사용자): 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 시작좌표로 돌아와 Missing 을 냄 (wait_bottles 가 기다렸다 다시 봄)"""
+def check_bottles(node, auto, chosen, goals, only=None):
+    """시작 전 통 확인 (12-14 사용자): 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 시작좌표로 돌아와 Missing 을 냄 (wait_bottles 가 기다렸다 다시 봄).
+    only: 이 자리들만 봄 (다시 확인할 때). 반환: 시작좌표 위(Z 450)에서 끝났으면 True (받는 통까지 확인한 경우) -> 열기의 짧은 길을 쓸 수 있음"""
     need = set(goals) if "pour" in chosen else set()
     if any(n in chosen for n in ("open", "lid", "shake")):
         need.add("통")
+    if only is not None:
+        need &= only
     if not need:                                         # 걸레질만: 확인할 통 없음
-        return
+        return False
     found = {}
     if need & set(SITES):
         with cup_pour.full_coords():                     # 컵 높이에서 잡아 봄 (12-16)
@@ -176,20 +179,25 @@ def check_bottles(node, auto, chosen, goals):
             print(f"!! 통이 없음: {WHERE[b]}", flush=True)
         print("!! 작업을 시작하지 않고 시작좌표에서 기다림", flush=True)
         print("!" * 60, flush=True)
-        raise Missing("통이 없음: " + ", ".join(WHERE[b] for b in missing))
+        e = Missing("통이 없음: " + ", ".join(WHERE[b] for b in missing))
+        e.sites = set(missing)
+        raise e
     print("통 확인: 모두 있음 -> 작업 시작", flush=True)
+    return "통" in need
 
 
 def wait_bottles(node, auto, chosen, goals):
-    """통 확인. 없으면 끝내지 않고 기다렸다가, 답(터미널 Enter, 웹은 '다시 확인' 버튼)을 받으면 통 확인을 처음부터 다시 함 (12-16 사용자).
-    모두 있으면 돌아와서 작업을 끝까지 이어 감. 그만두려면 Ctrl+C (웹은 비상정지)"""
+    """통 확인. 없으면 끝내지 않고 기다렸다가, 답(터미널 Enter, 웹은 '다시 확인' 버튼)을 받으면 없던 자리만 다시 확인함 (12-16 사용자).
+    모두 있으면 돌아와서 작업을 끝까지 이어 감. 반환은 check_bottles 와 같음. 그만두려면 Ctrl+C (웹은 비상정지)"""
+    only = None
     while True:
         try:
-            return check_bottles(node, auto, chosen, goals)
+            return check_bottles(node, auto, chosen, goals, only)
         except Missing as e:
+            only = e.sites
             run_signal.phase("check_0 통을 넣기를 기다림")
-            collision.wait_answer(str(e), "   통을 넣고 손을 뺀 뒤 Enter: 바로 로봇이 움직여 통 확인부터 다시 하고 끝까지 감  (그만두려면 Ctrl+C) ")
-        print("\n========== [시작 전] 통이 있는지 다시 확인 ==========", flush=True)
+            collision.wait_answer(str(e), "   통을 넣고 손을 뺀 뒤 Enter: 바로 로봇이 움직여 없던 자리만 다시 확인하고 끝까지 감  (그만두려면 Ctrl+C) ")
+        print(f"\n========== [시작 전] 없던 자리만 다시 확인: {', '.join(b for b in (*SITES, '통') if b in only)} ==========", flush=True)
         if "pour" in chosen:
             cup_pour.check_start(node)                   # 기다리는 동안 로봇·그리퍼가 바뀌었을 수 있음
 
@@ -305,9 +313,10 @@ def main():
     try:
         if "pour" in chosen:
             cup_pour.check_start(node)                   # 그리퍼가 잠겼거나 자리에 내려가 있으면 시작하지 않음
+        above = False
         if "nocheck" not in args:
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
-            wait_bottles(node, auto, chosen, goals)
+            above = wait_bottles(node, auto, chosen, goals)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
@@ -317,7 +326,7 @@ def main():
             # 부분 사이에 시작좌표 들르지 않기 (12-14 저녁 사용자: 쓸데없는 궤적 빼기, 백업 backup_20261214_1740)
             prev = chosen[k - 2] if k > 1 else None
             nxt = chosen[k] if k < len(chosen) else None
-            kw = {"open": {"short": "nocheck" not in args},     # 통 확인이 시작좌표 위(Z 450)에서 끝나 있음
+            kw = {"open": {"short": above},     # 통 확인이 시작좌표 위(Z 450)에서 끝났을 때만 짧은 길. 컵만 다시 확인했으면 시작좌표에서 끝나 예전 길
                   "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open"},   # C 하나만이면 시작좌표를 거침
                   "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe"},
                   "wipe": {"from_here": True}}.get(name, {})    # 어디서든 지금 자리에서 검사한 관절 이동 (part=wipe 로 다시 할 때도)
