@@ -97,11 +97,15 @@ def _from_pg():
 
 
 def load_steps():
-    """(단계 목록, 출처 글). PostgreSQL 이 되면 거기서, 아니면 이 PC 의 CSV"""
+    """(단계 목록, 출처 글). PostgreSQL 이 되면 거기서 읽고, 거기에 아직 없는 실행(아직 못 올라간 최근 것)은 이 PC 의 CSV 로 채운다.
+    PostgreSQL 이 안 되면 이 PC 의 CSV 만"""
     pg = _from_pg()
-    if pg is not None:
-        return pg, "PostgreSQL"
-    return _from_csv(), "이 PC 의 CSV"
+    local = _from_csv()
+    if pg is None:
+        return local, "이 PC 의 CSV"
+    have = {s["run_id"] for s in pg}
+    extra = [s for s in local if s["run_id"] not in have]
+    return pg + extra, "PostgreSQL" + (" + 이 PC 의 CSV" if extra else "")
 
 
 def group_runs(steps):

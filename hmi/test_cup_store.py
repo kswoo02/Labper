@@ -35,6 +35,18 @@ class CupStoreTest(unittest.TestCase):
         steps, src = cup_store.load_steps()
         self.assertEqual(src, "이 PC 의 CSV")
 
+    def test_pg_missing_recent_run_is_filled_from_csv(self):
+        pg = [{"run_id": "R1", "pc": "x", "n": 1}]
+        orig = cup_store._from_pg
+        cup_store._from_pg = lambda: pg
+        try:
+            steps, src = cup_store.load_steps()
+        finally:
+            cup_store._from_pg = orig
+        self.assertEqual(sorted({s["run_id"] for s in steps}), ["R1", "R2"])      # R1 은 PG, R2 는 CSV 에서
+        self.assertEqual(len([s for s in steps if s["run_id"] == "R1"]), 1)      # CSV 의 R1 은 겹쳐 넣지 않음
+        self.assertIn("CSV", src)
+
 
 if __name__ == "__main__":
     unittest.main()
