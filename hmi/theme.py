@@ -95,7 +95,7 @@ QPushButton[kind="seg"]:checked {{ background: {INK}; color: white; }}
 #lock:checked {{ background: {AMBER}; color: {INK}; }}
 #jog {{ min-width: 70px; min-height: 42px; font-size: 20px; padding: 0 10px; }}
 #jog:pressed {{ background: {BLUE}; }}
-QPushButton:disabled {{ background: #D5DDEE; color: #52618A; border-color: #D5DDEE; }}
+QPushButton:disabled {{ background: #E6EBF5; color: #5F6E94; border-color: #E6EBF5; }}      /* 눌러도 되는 버튼(진한 색)과 확실히 구분되게 더 옅게 */
 QPushButton[kind="seg"]:disabled {{ background: transparent; color: #52618A; border-color: #9AA6C0; }}
 QPushButton[kind="seg"]:checked:disabled {{ background: #6B7898; color: {PANEL}; }}
 QHeaderView::section {{ background: {PANEL}; color: {INK}; font-weight: 700; padding: 6px 14px; border: none; border-bottom: 1px solid {RULE}; }}

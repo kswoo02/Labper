@@ -5,6 +5,7 @@
 구조: View(이 파일) <-signal/slot-> 워커(QThread: ros_worker) <-> M0609
 """
 import html
+import re
 import signal
 import sys
 import threading
@@ -12,12 +13,12 @@ import time
 import uuid
 from datetime import datetime
 
-from PyQt5.QtCore import QMetaObject, Qt, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QDoubleValidator
+from PyQt5.QtCore import QMetaObject, QRectF, Qt, QThread, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QDoubleValidator, QPainter
 from PyQt5.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QInputDialog, QLineEdit, QListWidget, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QSpinBox,
-    QPushButton, QScrollArea, QSlider, QStackedWidget, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget, QStyledItemDelegate, QTabWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from config import (
@@ -26,11 +27,12 @@ from config import (
     MOVE_SPEED_MAX, MOVE_SPEED_MIN, RELOCK_S, RX_TIMEOUT, SOURCES,
 )
 from theme import (
-    ALARM_STATES, GREEN, INK, MUTED, RED, STATE_HINT, STYLE, band_qss, state_style,
+    ALARM_STATES, GREEN, INK, MUTED, NAVY2, RED, STATE_HINT, STYLE, band_qss, state_style,
 )
 from widgets import Led, TrendPlot, OFF
 
-BAND_GREEN, BAND_RED = "#4CC9F0", "#FF7A7A"     # 짙은 회색 띠 위에서 읽히는 색
+OFF_BG = "#E6EBF5"                                  # 값이 아직 없을 때 칩 바탕
+BAND_GREEN, BAND_RED = "#3DDC84", "#FF7A7A"     # 짙은 회색 띠 위에서 읽히는 색
 
 from ros_worker import RosWorker as RobotWorker
 from trend_page import TrendPage
@@ -43,6 +45,7 @@ from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, TaskSt
 import alarm_text
 
 BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
+STRIP = (("check", "통 확인"),) + PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료)
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
@@ -104,6 +107,24 @@ def make_slider(lo, hi, value):
 
 
 RELEASABLE = ("SAFE_OFF", "SAFE_STOP")      # 서보 켜기(3·2)로 풀 수 있는 정지 상태 (한계 위반의 *2 상태는 복구 모드가 필요해 뺀다)
+
+
+class _NavDelegate(QStyledItemDelegate):
+    """왼쪽 메뉴: 항목 오른쪽에 안 읽은 알람 수를 빨간 배지로 그린다 (Qt.UserRole 에 수)."""
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        n = index.data(Qt.UserRole) or 0
+        if not n:
+            return
+        painter.save(); painter.setRenderHint(QPainter.Antialiasing)
+        text = str(n) if n < 100 else "99+"
+        w, h = max(22, 10 + 8 * len(text)), 22
+        rect = QRectF(option.rect.right() - w - 12, option.rect.center().y() - h / 2, w, h)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(RED)); painter.drawRoundedRect(rect, h / 2, h / 2)
+        painter.setPen(QColor("white")); f = painter.font(); f.setBold(True); f.setPixelSize(13); painter.setFont(f)
+        painter.drawText(rect, Qt.AlignCenter, text)
+        painter.restore()
 
 
 class MainWindow(QMainWindow):
@@ -175,7 +196,7 @@ class MainWindow(QMainWindow):
             return page                      # 제어·모니터링 쪽은 이미 스크롤, 분석 쪽은 탭 안의 쪽이 각자 다룬다
         sc = QScrollArea(); sc.setWidgetResizable(True); sc.setFrameShape(QFrame.NoFrame)
         sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        sc.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        sc.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; } QScrollArea QFrame#paper { background: white; }")      # 카드(흰 바탕)까지 투명해지지 않게
         sc.setWidget(page)
         return sc
 
@@ -188,6 +209,7 @@ class MainWindow(QMainWindow):
         body = QHBoxLayout(); body.setContentsMargins(0, 16, 18, 14); body.setSpacing(16)
         self.menu = QListWidget(); self.menu.setObjectName("nav")
         self.menu.addItems(["대시보드", "제어", "모니터링", "알람", "분석"])
+        self.menu.setItemDelegate(_NavDelegate(self.menu))
         self.menu.currentRowChanged.connect(self._on_page)
         body.addWidget(self.menu)
         self.pages = QStackedWidget()
@@ -198,9 +220,9 @@ class MainWindow(QMainWindow):
         root.addLayout(body, 1)
 
         root.addWidget(self._control_bar())
-        self.log_mini = QPlainTextEdit(); self.log_mini.setReadOnly(True); self.log_mini.setFixedHeight(84)
-        lw = QHBoxLayout(); lw.setContentsMargins(18, 12, 18, 12); lw.addWidget(self.log_mini)
-        root.addLayout(lw)
+        # 맨 아래 한 줄 로그는 뺐다: 진행·무게·알람은 대시보드 카드에, 전체 기록은 알람·로그 화면에 있다.
+        # 예전 코드가 쓰는 이름이라 보이지 않는 위젯으로만 남긴다.
+        self.log_mini = QPlainTextEdit(self); self.log_mini.setMaximumBlockCount(200); self.log_mini.hide()
         self.menu.setCurrentRow(0)
 
     def _alarm_banner(self):
@@ -230,7 +252,7 @@ class MainWindow(QMainWindow):
         self.lbl_rate = QLabel("-- Hz"); self.lbl_rate.setObjectName("clock")
         self.conn = QLabel("연결 끊김")
         self._set_conn_style(False)
-        self.clock = QLabel("--:--:--"); self.clock.setObjectName("clock")
+        self.clock = QLabel(datetime.now().strftime("%H:%M:%S")); self.clock.setObjectName("clock")
         lay.addWidget(self.lbl_rate); lay.addSpacing(28); lay.addWidget(self.conn)
         lay.addSpacing(28); lay.addWidget(self.clock)
         self.band = f
@@ -238,29 +260,51 @@ class MainWindow(QMainWindow):
 
     # ---------- 대시보드 ----------
     def _dashboard_page(self):
-        page = QWidget(); lay = QHBoxLayout(page); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(16)
+        page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(16)
+        # 구성: 위에 과정 한 줄(전체 과정·진행 목록), 아래 왼쪽은 지금 하는 일·받는 병 무게·로그, 아래 오른쪽은 작업 조작 (좁은 칸)
+        body = QHBoxLayout(); body.setSpacing(16)
         left = QVBoxLayout(); left.setSpacing(16)
 
-        # 현재 작업: /labper/run 신호로 지금 어떤 프로그램의 몇 번째 단계인지 보여 준다
+        # 위 카드: 작업 이름·부분 목록·컵 고르기·버튼. 아래 카드: 지금 하는 일을 크게 (설명·시간·진행 막대)
         prog, pl = paper(margins=(20, 12, 20, 14), spacing=4)
-        top = QHBoxLayout()
-        self.lbl_job = label("작업 없음", "pageTitle"); top.addWidget(self.lbl_job); top.addStretch()
-        self.lbl_job_time = label("", "cap"); top.addWidget(self.lbl_job_time)
-        pl.addLayout(top)
-        self.lbl_job_phase = label("지금 도는 작업이 없습니다", "cap", wrap=True); pl.addWidget(self.lbl_job_phase)
-        self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
-        pl.addSpacing(4); pl.addWidget(self.bar_progress); self.bar_progress.hide()      # 작업이 도는 동안만 보임
-        self.lbl_progress = self.lbl_job_time          # 예전 코드가 쓰던 이름 (이동 진행 문구)
-        self._task_row(pl)
-        left.addWidget(prog)
+        head_row = QHBoxLayout(); head_row.setSpacing(8)
+        self.lbl_job = label("작업 없음", "pageTitle"); head_row.addWidget(self.lbl_job); head_row.addStretch()
+        self.led_d_conn, self.led_d_coll = Led(), Led()             # 연결·충돌은 점 두 개로만 (자세한 값은 모니터링)
+        for led, name in ((self.led_d_coll, "충돌"),):               # 로봇 연결은 맨 위 띠에 초록 글자로 있다
+            head_row.addWidget(led); head_row.addWidget(label(name, "cap")); head_row.addSpacing(10)
+        pl.addLayout(head_row)
+        self._build_step_strip(pl)
+        prog.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)          # 위 카드는 내용 높이만큼만, 남는 높이는 아래 카드가 가진다
+        lay.addWidget(prog)
 
-        # 관절값은 제어 화면에 있어 대시보드에는 두지 않는다. 그 자리에는 지금 어떤 과정이 어디까지 갔는지, 무게는 얼마인지, 경고·오류를 시간순으로 보여 준다
-        feed, fl = paper(margins=(20, 12, 20, 14), spacing=6)
-        fl.addWidget(label("진행 · 무게 · 알람", "head"))
-        self.log_run = QPlainTextEdit(); self.log_run.setReadOnly(True); self.log_run.setMaximumBlockCount(300)
+        feed, fl = paper(margins=(24, 16, 24, 18), spacing=8)
+        fl.addWidget(label("진행 상황", "head"))
+        self.lbl_job_phase = label("지금 도는 작업이 없습니다", None, wrap=True)
+        self.lbl_job_phase.setStyleSheet("font-size: 28px; font-weight: 800;")
+        fl.addWidget(self.lbl_job_phase)
+        self.lbl_job_time = label("", None)                        # 예전 코드가 이동 진행 문구로도 쓰던 이름 (lbl_progress)
+        self.lbl_job_time.setStyleSheet(f"font-size: 20px; color: {MUTED};")
+        self.lbl_progress = self.lbl_job_time
+        fl.addWidget(self.lbl_job_time)
+        self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
+        self.bar_progress.setStyleSheet("QProgressBar { min-height: 22px; max-height: 22px; border-radius: 11px; } QProgressBar::chunk { border-radius: 11px; }")
+        fl.addSpacing(6); fl.addWidget(self.bar_progress); self.bar_progress.hide()      # 작업이 도는 동안만 보임
+        self.lbl_weight = label("", None)                          # 받는 병 무게 (로봇 추정, 붓기 기록이 올 때마다 갱신)
+        self.lbl_weight.setStyleSheet("font-size: 24px; font-weight: 800;"); self.lbl_weight.hide()
+        fl.addSpacing(6); fl.addWidget(self.lbl_weight)
+        fl.addSpacing(8); fl.addWidget(label("최근 진행 · 무게 · 알람", "cap"))
+        self.log_run = QPlainTextEdit(); self.log_run.setReadOnly(True); self.log_run.setMaximumBlockCount(300)       # 진행 과정·무게 줄과 경고·오류만 (_write_log 가 채움)
+        self.log_run.setMinimumHeight(70)
         fl.addWidget(self.log_run, 1)
         left.addWidget(feed, 1)
-        lay.addLayout(left, 1)
+        body.addLayout(left, 1)
+
+        ctl, cl = paper(margins=(18, 14, 18, 14), spacing=6); ctl.setFixedWidth(310)
+        cl.addWidget(label("작업", "head"))
+        self._task_row(cl)
+        cl.addStretch(1)
+        body.addWidget(ctl)
+        lay.addLayout(body, 1)
 
         col = QVBoxLayout(); col.setSpacing(12)
 
@@ -283,7 +327,7 @@ class MainWindow(QMainWindow):
         head(g, st, "안전·연결")
         self.lbl_d_conn, self.lbl_d_alarm, self.lbl_d_coll = QLabel("--"), QLabel("0건"), QLabel("--")
         self.lbl_gw, self.lbl_gs, self.lbl_mode, self.lbl_force = QLabel("--"), QLabel("--"), QLabel("--"), QLabel("--")
-        row(g, st, h, "로봇 연결", self.lbl_d_conn); row(g, st, h, "알람 (이번 실행)", self.lbl_d_alarm)
+        row(g, st, h, "알람 (이번 실행)", self.lbl_d_alarm)      # 로봇 연결은 상단 띠에 있어 여기서는 뺀다 (lbl_d_conn 은 갱신 코드용으로만 만들어 둠)
         row(g, st, h, "충돌", self.lbl_d_coll); row(g, st, h, "TCP 외력", self.lbl_force); row(g, st, h, "그리퍼", self.lbl_gs)
         row(g, st, h, "그리퍼 폭", self.lbl_gw); row(g, st, h, "모드", self.lbl_mode, rule=False)
         self.safety_card = f
@@ -307,23 +351,26 @@ class MainWindow(QMainWindow):
         g.addWidget(self.lbl_recent, st[0], 0, 1, 2)
         self.recent_card = f
         col.addWidget(f)
-        col.addStretch()
-        lay.addLayout(col)
+        # 대시보드에는 진행 과정(작업 카드·진행 목록)만 둔다. 오른쪽 카드 셋은 갱신 코드가 값을 넣으므로 만들되 숨긴다
+        # (안전·연결 값은 모니터링, TCP 위치는 제어, 최근 실행은 분석 > 실행 기록에서 본다)
+        hidden = QWidget(); hidden.setLayout(col); hidden.hide()
+        lay.addWidget(hidden)
         return page
 
     def _task_row(self, lay):
         """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process 를 실행한다."""
-        lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
-        row = QHBoxLayout(); row.setSpacing(8)
+        self.pick_row = QWidget(); grid = QGridLayout(self.pick_row); grid.setContentsMargins(0, 0, 0, 0); grid.setHorizontalSpacing(8); grid.setVerticalSpacing(4)
         self.spin_g, self.pick_btn = {}, {}                     # 컵마다 부을 자갈 g (web_runner 가 요구한다), 부을 컵 고르기 (A·B·C 중 정확히 2개)
-        for k in ("a", "b", "c"):
-            pb = QPushButton(f"{k.upper()} 컵"); pb.setCheckable(True); pb.setMinimumWidth(84); pb.setProperty("kind", "seg")     # 눌린 컵은 진한 색 (theme 의 seg)
+        for i, k in enumerate(("a", "b", "c")):
+            pb = QPushButton(f"{k.upper()} 컵"); pb.setCheckable(True); pb.setMinimumWidth(84); pb.setMinimumHeight(38); pb.setProperty("kind", "seg")     # 눌린 컵은 진한 색 (theme 의 seg)
             pb.setToolTip("부을 컵을 눌러 고릅니다 (A·B·C 중 2개)")
-            s = QSpinBox(); s.setRange(GOAL_MIN, GOAL_MAX); s.setValue(GOAL_DEFAULT); s.setSuffix(" g"); s.setMinimumWidth(76)
-            row.addWidget(pb); row.addWidget(s); self.spin_g[k] = s; self.pick_btn[k] = pb
-        row.addStretch()
-        lay.addLayout(row)                                      # 윗줄: 부을 컵과 양. 작업 버튼은 아랫줄로 (한 줄이면 화면 폭을 넘음)
-        row = QHBoxLayout(); row.setSpacing(8)
+            s_ = QSpinBox(); s_.setRange(GOAL_MIN, GOAL_MAX); s_.setValue(GOAL_DEFAULT); s_.setSuffix(" g"); s_.setMinimumHeight(32)
+            grid.addWidget(pb, i, 0); grid.addWidget(s_, i, 1); self.spin_g[k] = s_; self.pick_btn[k] = pb
+        grid.setColumnStretch(1, 1)
+        self.pick_row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        lay.addWidget(self.pick_row)                            # 부을 컵과 양. 작업 중에는 접고 아래 요약만 보인다
+        self.lbl_pick_sum = label("", "cap"); self.lbl_pick_sum.hide(); lay.addWidget(self.lbl_pick_sum)
+        lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
         self.btn_task_start = button("작업 시작", "go", tip="잠금을 풀고 로봇이 대기 상태일 때 누를 수 있습니다")
         self.btn_task_resume = button("복구하고 이어서", "warn", tip="충돌 등으로 멈춘 작업을 이어서 합니다")
         self.btn_task_restart = button("남은 부분 이어서", "warn", tip="중단·오류로 끝난 작업을 멈춘 부분의 처음부터 다시 합니다")
@@ -333,10 +380,8 @@ class MainWindow(QMainWindow):
         self.btn_task_resume.clicked.connect(self._task_resume)
         self.btn_task_stop.clicked.connect(self._task_stop)
         for b in (self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
-            row.addWidget(b)
-        row.addStretch()
-        lay.addLayout(row)
-        self.lbl_task = label("", "cap", wrap=True); lay.addWidget(self.lbl_task)
+            b.setMinimumHeight(44); lay.addWidget(b)            # 좁은 칸이라 세로로 쌓는다 (칸 너비를 꽉 채움)
+        self.lbl_task = label("", "cap", wrap=True); self.lbl_task.setMinimumHeight(22); lay.addWidget(self.lbl_task)      # 못 누르는 이유 (버튼 아래)
 
     def _parts(self):
         return [k for k, _ in PARTS]          # 늘 전체 과정을 돌린다 (사용자 요청)
@@ -346,7 +391,6 @@ class MainWindow(QMainWindow):
         compact = self.height() < 780                                  # 노트북 작은 화면: 아래 로그와 버튼 높이를 줄인다
         if compact != getattr(self, "_compact", None):
             self._compact = compact
-            self.log_mini.setFixedHeight(44 if compact else 84)
             slim = "min-height: 38px; padding: 0 16px;" if compact else ""             # 작업·컵 버튼 높이도 줄인다
             for b in (*self.pick_btn.values(), self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
                 b.setStyleSheet(slim)
@@ -368,6 +412,11 @@ class MainWindow(QMainWindow):
             else:
                 self.add_log("WARN", "실행 노드(web_runner) 신호가 끊겼습니다: 로봇 컴퓨터에서 꺼졌거나 네트워크가 끊겼는지 확인하세요")
         self._runner_was_alive = alive
+        running = self.task.running(now)
+        self.pick_row.setVisible(not running)
+        picked = [f"{k.upper()} {self.spin_g[k].value()} g" for k in ("a", "b", "c") if self.pick_btn[k].isChecked()]
+        self.lbl_pick_sum.setText("붓는 컵: " + (" · ".join(picked) if picked else "없음"))
+        self.lbl_pick_sum.setVisible(running and bool(picked))                 # 웹에서 시작해 HMI 에서 고른 컵이 없으면 안 보임
         self.lbl_task.setText(self.task.line(now))
         self.lbl_task.setStyleSheet(f"color: {RED}; font-weight: 700; font-size: 15px;" if self.task.waiting(now)
                                     else "color: #8A5A00; font-weight: 700; font-size: 15px;" if not b["start"] and not self.task.running(now) else "")   # 시작을 못 누르는 이유를 진한 색으로
@@ -501,34 +550,82 @@ class MainWindow(QMainWindow):
             return ""
         return f"  ·  오늘 완료 {self._today_done}" + (f" · 오류 {self._today_err}" if self._today_err else "")
 
+    def _build_step_strip(self, lay):
+        """전체 과정의 부분 목록 칩. 전체 과정이 도는 동안만 보인다."""
+        self.step_strip = QWidget(); sl = QHBoxLayout(self.step_strip); sl.setContentsMargins(0, 2, 0, 2); sl.setSpacing(6)
+        self.step_chips = {}
+        for key, name in STRIP:
+            c = QLabel(name); c.setAlignment(Qt.AlignCenter); self.step_chips[key] = c; sl.addWidget(c)
+        lay.addWidget(self.step_strip); self.step_strip.hide()
+        self._part_now, self._part_start, self._part_dur = None, 0.0, {}     # 부분마다 걸린 시간 (작업 시작부터 잰 초)
+
+    @staticmethod
+    def _mmss(sec):
+        sec = max(0, int(sec))
+        return f"{sec // 60}:{sec % 60:02d}"
+
+    def _update_steps(self, part, elapsed=None):
+        """진행 목록 칸. part = 지금 하는 부분의 한글 이름(없으면 목록을 숨김, "완료" 면 모두 끝난 모습), elapsed = 작업 시작부터 지난 초.
+        끝난 부분은 걸린 시간을, 지금 하는 부분은 흐르는 시간을 칸에 붙인다."""
+        names = [n for _, n in STRIP]
+        if part not in names:
+            self.step_strip.hide()
+            self._part_now, self._part_dur = None, {}
+            return
+        finished = part == "완료"
+        if elapsed is not None and not finished:
+            if elapsed < self._part_start:                       # 새 작업이 시작됨
+                self._part_now, self._part_dur = None, {}
+            if part != self._part_now:
+                if self._part_now is not None:
+                    self._part_dur[self._part_now] = elapsed - self._part_start
+                self._part_now, self._part_start = part, elapsed
+        at = names.index(part)
+        base = "padding: 5px 8px; border-radius: 8px; font-size: 14px; "                 # 로봇 옆에서 멀리 보므로 14px, 글자 대비 4.5:1 이상
+        for i, (key, name) in enumerate(STRIP):
+            c = self.step_chips[key]
+            if i < at or finished:
+                t = None if key == "done" else self._part_dur.get(name)
+                c.setText(f"✓ {name}" + (f" {self._mmss(t)}" if t is not None else ""))
+                c.setStyleSheet(base + "background: #D3EFE2; color: #0B5C37; font-weight: 700;" if key == "done"
+                                else base + "background: #DDF3EA; color: #0B5C37;")
+            elif i == at:
+                c.setText(name + (f" {self._mmss(elapsed - self._part_start)}" if elapsed is not None else ""))
+                c.setStyleSheet(base + f"background: {NAVY2}; color: #FFFFFF; font-weight: 700;")
+            else:
+                c.setText(name); c.setStyleSheet(base + "background: #EEF2F9; color: #4A5878;")
+        self.step_strip.show()
+
     def _update_job(self, runs):
         """현재 작업 칸. runs = 작업 추적기의 snapshot()."""
         cur, last = (runs or {}).get("cur"), (runs or {}).get("last")
         if cur:
             self._job_was_running = True
             self.bar_progress.show()
-            self.lbl_job.setText(cur["label"] + "  ● 실행 중")
-            self.lbl_job.setStyleSheet(f"color: {GREEN};")
+            self.lbl_job.setText(cur["label"])                          # 부분 이름·시간은 진행 목록과 상단 띠가 보여 준다 (같은 글자를 여러 곳에 두지 않는다)
+            self.lbl_job.setStyleSheet("")
             if cur["name"] != self._eta_name:
                 self._start_eta(cur["name"])
             sec = int(cur["elapsed"]); txt = f"경과 {sec // 60:02d}:{sec % 60:02d}"
             rem = remaining_seconds(self._eta_profile, cur["num"], cur["phase_elapsed"]) if cur["num"] is not None else None
             if rem is not None:
                 txt += f"  ·  남은 약 {int(rem) // 60:02d}:{int(rem) % 60:02d}"
-            self.lbl_job_time.setText(txt)
+            self._job_time_text = txt                                  # 상단 띠가 보여 준다
+            self._update_steps(cur.get("part"), cur["elapsed"])
             if cur.get("part"):                                  # 통합 실행: 어느 부분을 하는 중인지 먼저 보여 준다
-                self.lbl_job.setText(f"{cur['label']} · {cur['part']}  ● 실행 중")
                 total = max(self._eta_profile) if self._eta_profile else 0
-                self.lbl_job_phase.setText(f"{cur['part']} {cur['step']}단계  {cur['text']}" if cur["step"] else f"{cur['part']}  {cur['text']}")
+                self.lbl_job_phase.setText(self._job_time_text)          # 과정·단계 글자는 맨 위 띠와 진행 목록이 보여 주므로 여기서는 시간을 크게
                 self.bar_progress.setValue(int(100 * cur["num"] / total) if total else 0)
+                self.lbl_job_time.setText(f"전체 {self.bar_progress.value()} %" if total else "")        # 단계 번호는 부분마다 다시 시작해 '몇 / 몇'으로 쓸 수 없다
             elif cur["num"] is not None:
                 total = cur["total"] or (max(self._eta_profile) if self._eta_profile else 0)     # 이름에 전체 수가 없으면 지난 기록의 단계 수
-                self.lbl_job_phase.setText((f"{cur['num']}/{total}" if total else f"{cur['num']}") + f"  {cur['text']}")
+                self.lbl_job_phase.setText(self._job_time_text)
                 self.bar_progress.setValue(int(100 * cur["num"] / total) if total else 0)
             else:
-                self.lbl_job_phase.setText(cur["text"] or "시작하는 중")
+                self.lbl_job_phase.setText(self._job_time_text)
                 self.bar_progress.setValue(0)
             return
+        self._update_steps("완료" if last and last.get("result") == "완료" and last.get("name") in ("full_process", "full_process2") else None)     # 방금 끝났으면 완료 칸까지 체크된 모습을 남긴다
         self.lbl_job.setStyleSheet("")
         self.lbl_job.setText("작업 없음")
         self.bar_progress.setValue(0); self.bar_progress.hide()
@@ -576,10 +673,7 @@ class MainWindow(QMainWindow):
         # 오른쪽: 목표 이동. 숫자를 입력하고 Enter 또는 '이동 시작'으로만 움직인다 (끌어서 놓으면 바로 움직이는 슬라이더는 없앴다).
         mv, ml = paper(margins=(28, 20, 28, 20), spacing=8)
         ml.addWidget(label("목표 이동", "pageTitle"))
-        ml.addWidget(label("숫자를 입력하고 Enter 를 누르거나 ‘이동 시작’을 누르면 그 위치로 이동합니다. "
-                           "관절은 도(°), 직선은 mm 입니다.", "pageHint", wrap=True))
-        ml.addSpacing(6)
-        ml.addWidget(label("이동 방식", "cap"))
+        ml.addWidget(label("숫자를 넣고 Enter 또는 ‘이동 시작’ · 관절은 도(°), 직선은 mm", "pageHint", wrap=True))
         self.cmb_move = SegChoice(["관절 (J1~J6)", "직선 (X, Y, Z)"])
         ml.addWidget(self.cmb_move)
         self.move_stack = QStackedWidget()
@@ -589,14 +683,16 @@ class MainWindow(QMainWindow):
         for ed in self.edit_j + self.edit_t:
             v = QDoubleValidator(-9999, 9999, 2); v.setNotation(QDoubleValidator.StandardNotation)
             ed.setValidator(v); ed.setAlignment(Qt.AlignRight)
-            ed.setMinimumWidth(110); ed.setMinimumHeight(34)
+            ed.setMinimumWidth(90); ed.setMinimumHeight(36)
         for stack_page, edits, names in (
                 (QWidget(), self.edit_j, [f"J{i + 1}" for i in range(6)]),
                 (QWidget(), self.edit_t, ["X", "Y", "Z"])):
-            g = QGridLayout(stack_page); g.setContentsMargins(0, 6, 0, 6); g.setHorizontalSpacing(12); g.setVerticalSpacing(10)
-            g.setColumnStretch(2, 1)
+            g = QGridLayout(stack_page); g.setContentsMargins(0, 4, 0, 4); g.setHorizontalSpacing(10); g.setVerticalSpacing(8)
+            per = 3                                              # 관절 6개는 3줄×2열, XYZ 는 한 줄 (세로로 길어 잘리던 것을 줄임)
             for i, (n, ed) in enumerate(zip(names, edits)):
-                g.addWidget(label(n, "head"), i, 0); g.addWidget(ed, i, 1)
+                c = (i // per) * 2
+                g.addWidget(label(n, "head"), i % per, c); g.addWidget(ed, i % per, c + 1)
+                g.setColumnStretch(c + 1, 1)
             self.move_stack.addWidget(stack_page)
         self.cmb_move.currentIndexChanged.connect(self.move_stack.setCurrentIndex)
         self.cmb_move.currentIndexChanged.connect(lambda _i: (self._mark_clean(), self._auto_fill()))
@@ -618,7 +714,7 @@ class MainWindow(QMainWindow):
             ed.textEdited.connect(self._mark_dirty)
             ed.textEdited.connect(lambda _t: self._relock_timer.isActive() and self._relock_timer.start(RELOCK_S * 1000))
         ml.addStretch()
-        mv.setMinimumWidth(520)
+        mv.setMinimumWidth(400)
         lay.addWidget(mv, 1)
         self.move_panel = mv
         scroll.setWidget(inner)
@@ -626,11 +722,13 @@ class MainWindow(QMainWindow):
 
     def _jog_grid(self, names, kind, value_list):
         """이름, −, +, 현재값 한 묶음을 2열로 배치한다."""
-        g = QGridLayout(); g.setHorizontalSpacing(28); g.setVerticalSpacing(8)
+        g = QGridLayout(); g.setHorizontalSpacing(28); g.setVerticalSpacing(6)
         for i, name in enumerate(names):
             row = QHBoxLayout(); row.setSpacing(8)
             n = label(name, "head"); n.setFixedWidth(26)
             minus, plus = button("−", name="jog"), button("+", name="jog")
+            for _b in (minus, plus):
+                _b.setStyleSheet("min-height: 38px; max-height: 38px; padding: 0 10px;")       # 작은 창에서도 Z 줄까지 보이게
             for b, d in ((minus, -1), (plus, +1)):
                 b.pressed.connect(lambda k=kind, i=i, d=d: self._jog_press(k, i, d))
                 b.released.connect(self._jog_release)
@@ -647,41 +745,80 @@ class MainWindow(QMainWindow):
         """어떤 토픽·서비스에서 데이터를 받아 어디에 쓰는지 보여 주는 표."""
         f, fl = paper(QGridLayout, margins=(20, 10, 20, 10))
         fl.setHorizontalSpacing(14); fl.setVerticalSpacing(0)
-        for c, t in enumerate(("", "수신 대상", "종류", "주기", "마지막 수신", "시간 초과", "화면에서 쓰는 곳")):
-            fl.addWidget(label(t, "cap"), 0, c)
         self.flow_rows = {}
-        for i, (key, kind, name, use) in enumerate(SOURCES, start=1):
+        self.lbl_flow_sum = QLabel("통신 상태를 기다리는 중"); self.lbl_flow_sum.setMinimumHeight(78)       # 한눈에 보는 결과 (정상 / 이상)
+        self.lbl_flow_sum.setStyleSheet(self._chip_css(OFF_BG, MUTED))
+        fl.addWidget(self.lbl_flow_sum, 0, 0, 1, 7); fl.setRowMinimumHeight(0, 82)
+        fl.addWidget(h_rule(), 1, 0, 1, 7)
+        for c, t in enumerate(("", "수신 대상", "종류", "주기", "마지막 수신", "시간 초과", "화면에서 쓰는 곳")):
+            fl.addWidget(label(t, "cap"), 2, c)
+        for i, (key, kind, name, use) in enumerate(SOURCES, start=3):
             led = Led()
             hz, age, fail = label("--", "value"), label("--", "value"), label("--", "value")
             for w in (hz, age, fail):
                 w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             fl.addWidget(led, i, 0)
-            fl.addWidget(label(name, "cap"), i, 1); fl.addWidget(label(kind, "cap"), i, 2)
+            nm = label(name, "cap")
+            fl.addWidget(nm, i, 1); fl.addWidget(label(kind, "cap"), i, 2)
             fl.addWidget(hz, i, 3); fl.addWidget(age, i, 4); fl.addWidget(fail, i, 5)
             fl.addWidget(label(use, "cap"), i, 6)
             fl.setRowMinimumHeight(i, 26)
-            self.flow_rows[key] = (led, hz, age, fail)
+            self.flow_rows[key] = (led, hz, age, fail, nm, use)
         fl.setColumnStretch(6, 1)
         return f
 
+    @staticmethod
+    def _chip_css(bg, fg):
+        return f"background: {bg}; color: {fg}; border-radius: 12px; padding: 8px 16px; font-size: 20px; font-weight: 800;"
+
+    def _comm_summary(self, sources):
+        """통신 전체를 한 줄로: (글자, 정상 여부 True/False/None, 이상 항목 이름들). 화면에서 쓰지 않는 확인용 항목은 이상이어도 세지 않는다."""
+        if not sources:
+            return "수신 없음", None, []
+        bad = []
+        for s in sources:
+            row = self.flow_rows.get(s["key"])
+            if row is None or row[5].startswith("("):
+                continue
+            if s["age"] is None or s["age"] >= 5.0:
+                bad.append(row[5])
+        total = sum(1 for s in sources if (r_ := self.flow_rows.get(s["key"])) is not None and not r_[5].startswith("("))
+        if bad:
+            return f"통신 이상 · {len(bad)}개 끊김", False, bad
+        return f"통신 정상 · {total}개 모두 수신 중", True, []
+
     def _update_flow(self, sources):
+        text, ok, bad = self._comm_summary(sources)
+        if ok is not None:
+            names = " · ".join(dict.fromkeys(bad[:4]))
+            self.lbl_flow_sum.setText(text + (f"<br><span style='font-size:14px; font-weight:600'>{names}{' …' if len(bad) > 4 else ''}</span>" if bad else ""))
+            self.lbl_flow_sum.setStyleSheet(self._chip_css("#DDF3EA", "#0B5C37") if ok else self._chip_css("#FBE3E4", "#A82A2F"))
+        else:
+            self.lbl_flow_sum.setText(text); self.lbl_flow_sum.setStyleSheet(self._chip_css(OFF_BG, MUTED))
+        self._set_comm_chip(text, ok)
         for s in sources or []:
             row = self.flow_rows.get(s["key"])
             if row is None:
                 continue
-            led, hz, age, fail = row
+            led, hz, age, fail, nm, _use = row
             a = s["age"]
-            led.set_color(GREEN if a is not None and a < 5.0 else RED)
+            good = a is not None and a < 5.0
+            led.set_color(GREEN if good else RED)
+            nm.setStyleSheet("" if good else f"color: {RED}; font-weight: 700;")          # 끊긴 줄은 이름을 빨갛게
             hz.setText("--" if s["hz"] is None else f"{s['hz']:.1f} Hz")
             age.setText("없음" if a is None else f"{a:.1f}초 전")
             fail.setText(str(s["fail"]) if s["fail"] else "0")
+
+    def _set_comm_chip(self, text, ok):
+        self.lbl_comm_chip.setText(text.replace("모두 수신 중", "수신 중") if ok is not None else "통신 --")
+        self.lbl_comm_chip.setStyleSheet(self._chip_css("#DDF3EA", "#0B5C37") if ok else self._chip_css("#FBE3E4", "#A82A2F") if ok is False else self._chip_css(OFF_BG, MUTED))
 
     def _monitor_page(self):
         # 내용이 세로로 길어서(최소 높이 약 740) 그대로 두면 창이 그보다 작아지지 않는다 -> 스크롤 영역에 넣는다
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        page = QWidget(); lay = QHBoxLayout(page); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(16)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; } QScrollArea QFrame#paper { background: white; }")      # 카드(흰 바탕)까지 투명해지지 않게
+        page = QWidget(); lay = QVBoxLayout(page); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(16)
         g = QGridLayout(); g.setSpacing(16)
         self.plot_speed = TrendPlot("TCP 선속도", "mm/s", ymin=0, ymax=1000, decimals=0)
         self.plot_force = TrendPlot("TCP 외력", "N", ymin=0, ymax=FORCE_PLOT_MAX_N)
@@ -692,51 +829,44 @@ class MainWindow(QMainWindow):
         g.setRowStretch(0, 1); g.setRowStretch(1, 1)
         lay.addLayout(g, 1)
 
-        f, sg = paper(QGridLayout, margins=(20, 12, 20, 12)); f.setFixedWidth(260)
-        sg.setHorizontalSpacing(8); sg.setVerticalSpacing(0)
-        r = 0
+        # 통신이 건강한지 보는 진단 줄. 맨 위에 가로로 둔다. 연결·수신 주기(Hz)는 상단 띠에 있어 여기서는 뺀다
+        f = QFrame(); f.setObjectName("paper")
+        row_l = QHBoxLayout(f); row_l.setContentsMargins(18, 8, 18, 8); row_l.setSpacing(22)
 
-        def head(text):
-            nonlocal r
-            sg.addWidget(label(text, "head"), r, 0, 1, 3); sg.setRowMinimumHeight(r, 30); r += 1
+        def cell(name, led=None, txt=None):
+            c = QVBoxLayout(); c.setSpacing(2)
+            c.addWidget(label(name, "cap"))
+            h = QHBoxLayout(); h.setSpacing(6)
+            if led is not None:
+                h.addWidget(led)
+            txt.setAlignment(Qt.AlignLeft | Qt.AlignVCenter); h.addWidget(txt); h.addStretch()
+            c.addLayout(h); row_l.addLayout(c)
 
-        def led_row(name, rule=True):
-            nonlocal r
-            led, txt = Led(), label("--", "value")
-            txt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            sg.addWidget(label(name, "cap"), r, 0); sg.addWidget(led, r, 1); sg.addWidget(txt, r, 2)
-            sg.setRowMinimumHeight(r, 34); r += 1
-            if rule:
-                sg.addWidget(h_rule(), r, 0, 1, 3); r += 1
-            return led, txt
+        def led_pair():
+            return Led(), label("--", "value")
 
-        def val_row(name, rule=True):
-            nonlocal r
-            txt = label("--", "value"); txt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            sg.addWidget(label(name, "cap"), r, 0); sg.addWidget(txt, r, 1, 1, 2)
-            sg.setRowMinimumHeight(r, 34); r += 1
-            if rule:
-                sg.addWidget(h_rule(), r, 0, 1, 3); r += 1
-            return txt
+        self.lbl_comm_chip = QLabel("통신 --")                       # 통신 전체를 한 글자 묶음으로 (자세한 표는 '통신 상태' 탭)
+        self.lbl_comm_chip.setStyleSheet(self._chip_css(OFF_BG, MUTED)); self.lbl_comm_chip.setToolTip("자세한 표는 ‘통신 상태’ 탭")
+        row_l.addWidget(self.lbl_comm_chip)
 
-        head("통신")
-        self.led_ros, self.t_ros = led_row("ROS2 토픽")
-        self.led_ctrl, self.t_ctrl = led_row("컨트롤러")
-        self.led_grip, self.t_grip = led_row("그리퍼 (RG2)")
-        self.t_hz = val_row("수신 주기")
-        self.t_lat = val_row("지연")
-        self.t_loss = val_row("손실률", rule=False)
-        sg.setRowMinimumHeight(r, 16); r += 1
-        head("안전")
-        self.led_estop, self.t_estop = led_row("비상정지")
-        self.led_coll, self.t_coll = led_row("충돌 감지")
-        self.led_limit, self.t_limit = led_row("속도 제한")        # 로봇이 알려 주는 속도 모드 (일반 / 감속)
-        t_cap = val_row("HMI 속도 상한", rule=False)
-        t_cap.setStyleSheet("font-size:13px;")
-        t_cap.setText(f"조그 {JOG_SPEED_MAX}% · 이동 {MOVE_SPEED_MAX}%")
+        self.led_ros, self.t_ros = led_pair()
+        self.led_ctrl, self.t_ctrl = led_pair()
+        self.led_grip, self.t_grip = led_pair()
+        self.led_limit, self.t_limit = led_pair()
+        self.led_estop, self.t_estop = led_pair()
+        self.led_coll, self.t_coll = led_pair()
+        self.t_hz, self.t_lat, self.t_loss = label("--", "value"), label("--", "value"), label("--", "value")
+        cell("ROS2 토픽", self.led_ros, self.t_ros)
+        cell("컨트롤러", self.led_ctrl, self.t_ctrl)
+        cell("그리퍼 통신", self.led_grip, self.t_grip)
+        cell("지연", None, self.t_lat)
+        cell("손실률", None, self.t_loss)
+        cell("속도 제한", self.led_limit, self.t_limit)
+        cell("비상정지", self.led_estop, self.t_estop)
+        cell("충돌 감지", self.led_coll, self.t_coll)
+        row_l.addStretch()
         self.status_panel = f
-        col = QVBoxLayout(); col.addWidget(f); col.addStretch()
-        lay.addLayout(col)
+        lay.insertWidget(0, f)
         scroll.setWidget(page)
         self.monitor_tabs = QTabWidget()
         self.monitor_tabs.addTab(scroll, "운영")
@@ -989,13 +1119,19 @@ class MainWindow(QMainWindow):
         tag = "› " if kind == "command" else ""
         lvl = "" if level == "INFO" else f"[{LEVEL_KO.get(level, level)}] "
         self.log_mini.appendPlainText(f"{ts}  {lvl}{tag}{msg}")
+        if kind == "step":
+            m = re.search(r"받는 병 약 (\d+) g \((.+?)\)", msg)
+            if m:
+                self.lbl_weight.setText(f"받는 병 약 {m.group(1)} g  ·  {m.group(2)}"); self.lbl_weight.show()
+            elif msg.startswith("작업 시작"):
+                self.lbl_weight.hide()                           # 새 작업이면 지난 무게는 지움
         if kind == "step" or level != "INFO":                    # 대시보드 큰 로그: 진행 과정·무게와 경고·오류만 (안내성 줄은 뺌)
             self.log_run.appendPlainText(f"{ts}  {lvl}{msg}")
         if self._matches(level, kind):
             self.log_view.append(self._html(ts, level, kind, msg))
         self.logfile.write(level, kind, msg)
         if level == "ERROR":
-            self.lbl_banner.setText(f"● {ts}  {msg}")
+            self.lbl_banner.setText(f"● {ts}  {msg.split(' [작업:')[0]}")         # 당시 상황([작업: … | 로봇: …])은 로그에 있다
             self.alarm_banner.show()
             self._banner_still = self._banner_check(msg)
             self._alarm_count += 1
@@ -1047,8 +1183,9 @@ class MainWindow(QMainWindow):
     def _update_nav_badge(self):
         item = self.menu.item(PAGE_ALARM)
         n = self._alarm_unseen
-        item.setText(f"알람  ({n})" if n else "알람")
-        item.setForeground(QColor(RED) if n else QColor(MUTED))
+        item.setText("알람")
+        item.setData(Qt.UserRole, n)                              # 숫자는 _NavDelegate 가 빨간 배지로 그린다
+        self.menu.viewport().update()
 
     # ================= 워커 =================
     def _start_worker(self):
@@ -1103,7 +1240,7 @@ class MainWindow(QMainWindow):
         self.conn.setStyleSheet(f"color: {BAND_GREEN if ok else BAND_RED}; font-weight: 700;")
 
     def _on_conn(self, ok):
-        self.conn.setText("● 연결됨" if ok else "연결 끊김")
+        self.conn.setText("● 로봇 연결됨" if ok else "● 로봇 연결 끊김")
         self._set_conn_style(ok)
 
     def _apply_state(self, key):
@@ -1115,6 +1252,8 @@ class MainWindow(QMainWindow):
         self.lbl_sub.setText(STATE_HINT.get(key, "M0609"))
         stale = key == "NO_DATA"
         self._on_conn(not stale)
+        if stale:
+            self.led_d_conn.set_color(RED)
         self.readout.setEnabled(not stale)
         self.status_panel.setEnabled(not stale)
         if stale:
@@ -1151,10 +1290,10 @@ class MainWindow(QMainWindow):
         """맨 위 띠: 작업이 도는 중이고 로봇이 정상이면 '대기' 대신 지금 하는 작업을 크게 보여 준다.
         작업 사이사이에 컨트롤러가 잠깐 대기라고 답해도 작업이 도는 동안은 작업이 보인다. 정지·알람 상태는 그대로 우선한다."""
         if cur and key in ("STANDBY", "MOVING", "PAUSED"):
-            title, detail = self._job_lines(cur)
+            main, sub = self._job_lines(cur)                          # 맨 위에는 어떤 과정의 어느 단계인지를 크게 (대시보드 카드는 같은 글자를 안 쓴다)
             if key == "PAUSED":
-                title += " (일시정지)"
-            main, sub = title, detail or "실행 중"
+                main += " (일시정지)"
+            sub = sub or "실행 중"
         else:
             main, sub = state_style(key)[0], self.lbl_sub.text() if not cur else STATE_HINT.get(key, "M0609")
             if cur and key not in ("STANDBY", "MOVING", "PAUSED") and not self._collision:
@@ -1234,8 +1373,10 @@ class MainWindow(QMainWindow):
         ctrl = (d.get("link") or {}).get("controller")
         self.lbl_d_conn.setText("연결됨" if ctrl else "끊김")
         self.lbl_d_conn.setStyleSheet(f"color: {GREEN if ctrl else RED}; font-weight: 700;")
+        self.led_d_conn.set_color(GREEN if ctrl else RED)
         self.lbl_d_coll.setText("감지" if coll else "정상")
         self.lbl_d_coll.setStyleSheet(f"color: {RED if coll else GREEN}; font-weight: 700;")
+        self.led_d_coll.set_color(RED if coll else GREEN)
 
         # 제어 페이지의 현재값
         for lbl, v in zip(self.jog_vals, d["joints"]):
@@ -1275,6 +1416,7 @@ class MainWindow(QMainWindow):
         for line in self.collapser.flush(time.monotonic()):
             self._write_log("WARN", line, "event")
         self.clock.setText(datetime.now().strftime("%H:%M:%S"))
+        self.lbl_rate.setVisible(self._state != "NO_DATA")          # 데이터가 없을 때 "-- Hz" 는 보이지 않는다
         self._refresh_banner()
         self._update_task()                                      # 실행 노드 상태가 끊기면 버튼을 끈다
         if self.logfile.error != self._log_error_shown:
