@@ -104,7 +104,7 @@ class CupPage(QFrame):
 
 class _CupErrorPage(QFrame):
     """컵 기록으로 추정이 저울과 맞는지 보는 화면의 공통 부분 (표 + 오차 요약). 읽기 전용."""
-    TITLE, NOTE, COLS, MAKE = "", "", [], None
+    TITLE, COLS, MAKE = "", [], None
 
     def __init__(self):
         super().__init__()
@@ -116,7 +116,6 @@ class _CupErrorPage(QFrame):
         btn = QPushButton("새로 읽기"); btn.clicked.connect(self.refresh); head.addWidget(btn)
         root.addLayout(head)
         self.status = QLabel(""); self.status.setStyleSheet(f"color:{MUTED}"); root.addWidget(self.status)
-        note = QLabel(self.NOTE); note.setWordWrap(True); root.addWidget(note)
         self.summary = QLabel(""); self.summary.setStyleSheet(f"color:{INK};font-weight:700"); root.addWidget(self.summary)
         self.table = _table(self.COLS); self.table.setMinimumHeight(420); root.addWidget(self.table)
 
@@ -155,7 +154,6 @@ class _CupErrorPage(QFrame):
 
 class CupWeightPage(_CupErrorPage):
     TITLE = "무게 추정 (컵)"
-    NOTE = "컵으로 붓는 동안 로봇이 J4·J5 손목 토크로 잰 받는 병 무게(누적 + 빈 병 80 g)가 저울 총 무게와 얼마나 맞는지 봅니다. 오차 = 로봇 − 저울."
     COLS = ["실행", "단계", "로봇이 잰 무게(g)", "저울 총(g)", "오차(g)"]
     MAKE = staticmethod(cup_store.weight_rows)
 
@@ -166,7 +164,6 @@ class CupWeightPage(_CupErrorPage):
 
 class CupPourPage(_CupErrorPage):
     TITLE = "붓는 양 추정 (컵)"
-    NOTE = "붓기 전에 예상한 양이 저울로 잰 실제 나온 양과 얼마나 맞는지 봅니다. 오차 = 예상 − 실제."
     COLS = ["실행", "단계", "실제 각도", "예상 양(g)", "나온 양(g)", "오차(g)"]
     MAKE = staticmethod(cup_store.pour_rows)
 
