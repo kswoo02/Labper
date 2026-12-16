@@ -125,7 +125,6 @@ def group_runs(steps):
     return out
 
 
-EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (labper/pour_target.py 의 EMPTY_G 와 같음). 저울 총 = 병 + 자갈
 
 
 def _stat(errs):
@@ -149,14 +148,14 @@ def base_weights(steps):
 
 def weight_rows(steps):
     """무게 추정: 로봇이 J4·J5 토크로 잰 받는 병 무게(로봇 누적 + 1단계 붓기 전 무게) 와 저울 총(g) 비교.
-    1단계 붓기 전 무게를 모르는 실행은 빈 병 EMPTY_G 로 대신한다.
+    1단계 붓기 전 무게를 모르는 실행은 기준이 없으므로 뺀다.
     -> (줄 목록 [{run_id, n, robot_total, scale_g, err}], 통계)"""
     rows = []
     base = base_weights(steps)
     for s in steps:
-        if s.get("robot_g") is None or s.get("scale_g") is None:
+        if s.get("robot_g") is None or s.get("scale_g") is None or s["run_id"] not in base:
             continue
-        total = s["robot_g"] + base.get(s["run_id"], EMPTY_G)
+        total = s["robot_g"] + base[s["run_id"]]
         rows.append({"run_id": s["run_id"], "pc": s["pc"], "n": s["n"], "robot_total": total, "scale_g": s["scale_g"], "err": total - s["scale_g"]})
     rows.sort(key=lambda r: (r["run_id"], r["n"] is None, r["n"]), reverse=True)
     return rows, _stat([r["err"] for r in rows])
@@ -180,8 +179,8 @@ def last_line(steps):
     if not rows:
         return ""
     s = max(rows, key=lambda x: (x["run_id"], x["n"] or 0))
-    base = base_weights(steps).get(s["run_id"], EMPTY_G)
-    text = f"컵 붓기 {int(s['n']) if s['n'] else '?'}번 · 받는 병 로봇이 잰 무게 약 {s['robot_g'] + base:.0f} g"
+    base = base_weights(steps).get(s["run_id"])
+    text = f"컵 붓기 {int(s['n']) if s['n'] else '?'}번" + (f" · 받는 병 로봇이 잰 무게 약 {s['robot_g'] + base:.0f} g" if base is not None else "")
     if s.get("scale_g") is not None:
         text += f" (저울 {s['scale_g']:.0f} g)"
     return text + f" · {s['run_id']}"
