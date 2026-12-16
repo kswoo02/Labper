@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import (
 )
 
 from widgets import TimeSeriesPlot
-from runs_store import (PART_LABEL, full_process_only, RunStore, RunStoreError, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
+from runs_store import (PART_LABEL, UNNUMBERED, full_process_only, RunStore, RunStoreError, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
                         resample, summarize)
 from theme import MUTED, RED
 
@@ -245,11 +245,11 @@ class RunsPage(QFrame):
         self.segs = segs = phase_segments(rows)
         full = is_full_process(program_key(run))                # 통합 실행이면 단계 앞에 어느 부분(붓기·뚜껑 닫기·섞기)인지 붙인다
         for g in segs:
-            known = full and (g["numbered"] or g["part"] == "open")
+            known = full and (g["numbered"] or g["part"] in UNNUMBERED)
             g["tag"] = (PART_LABEL[g["part"]][0] if known else "") + (str(g["step"]) if g["step"] else "")
             g["label"] = (PART_LABEL[g["part"]] if known else "") + ((" " if known else "") + str(g["step"]) if g["step"] else "") + (f"/{g['total']}" if g["total"] else "")
         where = ""
-        if segs and run["result"] != "완료" and full and (segs[-1]["numbered"] or segs[-1]["part"] == "open"):
+        if segs and run["result"] != "완료" and full and (segs[-1]["numbered"] or segs[-1]["part"] in UNNUMBERED):
             st = segs[-1]["step"]
             where = f"  ·  {PART_LABEL[segs[-1]['part']]}" + (f" {st}단계" if st else "") + " 중에 끝남"
         elif segs and run["result"] != "완료" and segs[-1]["total"]:

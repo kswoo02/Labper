@@ -4,7 +4,7 @@
 CSV·SQLite 기록은 그대로 남고, 이 모듈은 같은 줄을 한 번 더 알리기만 함. 로봇 동작에 영향 없게 별도 ROS 컨텍스트·스레드를 쓰고,
 어떤 오류도 예외로 내지 않음. 끄려면 환경변수 LABPER_RECORD=0 (run_signal 과 같음).
 
-토픽 /labper/record (std_msgs/String, JSON): {"pc": PC 이름, "kind": "run"|"step"|"csv", "name": CSV 이름(csv 일 때), "row": {...}}
+토픽 /labper/record (std_msgs/String, JSON): {"pc": PC 이름, "kind": "run"|"step"|"row", "name": 기록 이름(row 일 때. 확장자 없이: "cup_pour6"), "row": {...}}
 수집기가 꺼져 있던 동안의 줄은 못 받음 -> `ros2 run labper pg_import` 로 나중에 채움 (중복 없음).
 """
 import atexit
@@ -24,13 +24,18 @@ _lock = threading.Lock()
 _ready = threading.Event()
 
 
+def record_name(name):
+    """파일 이름('cup_pour6.csv') -> 기록 이름('cup_pour6'). 보내는 이름에는 확장자를 붙이지 않는다."""
+    return os.path.splitext(os.path.basename(name or ""))[0]
+
+
 def publish(kind, row, name=""):
     """기록 한 줄을 보냄 (dict). 못 보내도 조용히 지나감"""
     global _thread
     if os.environ.get("LABPER_RECORD", "1") == "0":
         return False
     try:
-        msg = json.dumps({"pc": PC, "kind": kind, "name": name, "row": row}, ensure_ascii=False, default=str)
+        msg = json.dumps({"pc": PC, "kind": kind, "name": record_name(name), "row": row}, ensure_ascii=False, default=str)
         with _lock:
             if _thread is None:
                 _thread = threading.Thread(target=_run, name="record_pub", daemon=True)

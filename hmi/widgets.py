@@ -311,3 +311,46 @@ class BarChart(QWidget):
 
 
 TrendPlot = TimeSeriesPlot      # 예전 이름(실시간 그래프). main.py 는 그대로 쓴다
+
+
+class StepTrack(QWidget):
+    """전체 과정이 어디까지 왔는지 한 줄로 보여 준다: 끝난 단계는 초록 체크, 지금 단계는 주황, 남은 단계는 회색. 마지막 칸은 '완료'."""
+    DONE, NOW, WAIT, BAD = QColor("#1E9E5A"), QColor("#C2410C"), QColor("#C9D1E3"), QColor("#D3281F")
+
+    def __init__(self, names):
+        super().__init__()
+        self.names, self.at, self.finished, self.failed = list(names), -1, False, False
+        self.setMinimumHeight(66)
+
+    def set_state(self, at, finished=False, failed=False):
+        """at: 지금 단계 번호(0부터, 없으면 -1), finished: 모두 끝남, failed: 지금 단계에서 멈춤"""
+        if (at, finished, failed) != (self.at, self.finished, self.failed):
+            self.at, self.finished, self.failed = at, finished, failed
+            self.update()
+
+    def paintEvent(self, event):
+        n = len(self.names)
+        if not n:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, cell = self.width(), self.width() / n
+        cy, r = 18, 11
+        done_to = n if self.finished else max(self.at, 0)             # 이 번호 앞은 모두 끝남
+        p.setPen(QPen(self.WAIT, 4)); p.drawLine(QPointF(cell / 2, cy), QPointF(w - cell / 2, cy))
+        if done_to > 0:
+            p.setPen(QPen(self.DONE, 4)); p.drawLine(QPointF(cell / 2, cy), QPointF(cell / 2 + (min(done_to, n - 1)) * cell, cy))
+        f = QFont(self.font()); f.setPixelSize(13); p.setFont(f)
+        for i, name in enumerate(self.names):
+            cx = cell * i + cell / 2
+            if i < done_to:
+                color, mark = self.DONE, "\u2713"
+            elif i == self.at and not self.finished:
+                color, mark = (self.BAD, "\u2715") if self.failed else (self.NOW, str(i + 1))
+            else:
+                color, mark = self.WAIT, str(i + 1)
+            p.setPen(Qt.NoPen); p.setBrush(color); p.drawEllipse(QPointF(cx, cy), r, r)
+            p.setPen(QColor("white") if color != self.WAIT else QColor(MUTED))
+            p.drawText(QRectF(cx - r, cy - r, 2 * r, 2 * r), Qt.AlignCenter, mark)
+            p.setPen(QColor(INK) if color != self.WAIT else QColor(MUTED))
+            p.drawText(QRectF(cx - cell / 2, cy + r + 4, cell, 20), Qt.AlignHCenter | Qt.AlignTop, name)

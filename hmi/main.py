@@ -28,12 +28,11 @@ from config import (
 from theme import (
     ALARM_STATES, GREEN, INK, MUTED, RED, STATE_HINT, STYLE, band_qss, state_style,
 )
-from widgets import JointPanel, Led, TrendPlot, OFF
+from widgets import Led, TrendPlot, OFF
 
 BAND_GREEN, BAND_RED = "#4CC9F0", "#FF7A7A"     # 짙은 회색 띠 위에서 읽히는 색
 
 from ros_worker import RosWorker as RobotWorker
-from gripper import GripperReader
 from trend_page import TrendPage
 from cup_page import CupPourPage, CupWeightPage
 from runs_page import Job, RESULT_COLOR, RunsPage
@@ -43,6 +42,7 @@ from log_store import LogFile
 from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, TaskState, start_command
 import alarm_text
 
+BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
@@ -151,6 +151,7 @@ class MainWindow(QMainWindow):
         self._soft_estop = False         # 비상정지 버튼을 눌렀고 아직 해제하지 않음 (예전에는 STO 뒤에도 로봇이 STANDBY 로 남았다. 지금은 정지 뒤 서보도 꺼서 로봇이 서보 꺼짐 상태가 된다)
         self._recent_store, self._recent_busy, self._recent_jobs, self._job_was_running = None, False, [], False
         self._alarm_count = 0
+        self._banner_still = None                # 맨 위 알람 줄이 아직 유효한지 (원인이 풀리면 줄이 사라진다)
         self._eta_name, self._eta_profile, self._today_done, self._today_err = None, {}, 0, 0
         self._build_ui()
         self._apply_state("NO_DATA")
@@ -210,7 +211,7 @@ class MainWindow(QMainWindow):
         f.setFixedHeight(40)
         self.lbl_banner = QLabel(""); lay.addWidget(self.lbl_banner, 1)
         b_view = button("알람 보기", "outline"); b_view.clicked.connect(lambda: self.menu.setCurrentRow(PAGE_ALARM))
-        b_ack = button("확인", "outline"); b_ack.clicked.connect(f.hide)
+        b_ack = button("확인", "outline"); b_ack.clicked.connect(lambda: (f.hide(), setattr(self, "_banner_still", None)))
         for b in (b_view, b_ack):
             b.setFixedHeight(28); b.setMinimumWidth(80); b.setStyleSheet("padding: 0 14px; font-size: 13px; min-height: 0; border-radius: 8px;")
         lay.addWidget(b_view); lay.addWidget(b_ack)
@@ -253,8 +254,12 @@ class MainWindow(QMainWindow):
         self._task_row(pl)
         left.addWidget(prog)
 
-        self.joint_panel = JointPanel(); self.joint_panel.setMinimumHeight(6 * 40 + 16)
-        left.addWidget(self.joint_panel, 1)
+        # 관절값은 제어 화면에 있어 대시보드에는 두지 않는다. 그 자리에는 지금 어떤 과정이 어디까지 갔는지, 무게는 얼마인지, 경고·오류를 시간순으로 보여 준다
+        feed, fl = paper(margins=(20, 12, 20, 14), spacing=6)
+        fl.addWidget(label("진행 · 무게 · 알람", "head"))
+        self.log_run = QPlainTextEdit(); self.log_run.setReadOnly(True); self.log_run.setMaximumBlockCount(300)
+        fl.addWidget(self.log_run, 1)
+        left.addWidget(feed, 1)
         lay.addLayout(left, 1)
 
         col = QVBoxLayout(); col.setSpacing(12)
@@ -338,12 +343,11 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        compact = self.height() < 780                                  # 노트북 작은 화면: 대시보드 관절 막대가 더 보이게 아래 로그와 막대 높이를 줄인다
+        compact = self.height() < 780                                  # 노트북 작은 화면: 아래 로그와 버튼 높이를 줄인다
         if compact != getattr(self, "_compact", None):
             self._compact = compact
             self.log_mini.setFixedHeight(44 if compact else 84)
-            self.joint_panel.setMinimumHeight(6 * 30 + 16 if compact else 6 * 40 + 16)
-            slim = "min-height: 38px; padding: 0 16px;" if compact else ""             # 작업·컵 버튼 높이도 줄여 관절 막대 자리를 만든다
+            slim = "min-height: 38px; padding: 0 16px;" if compact else ""             # 작업·컵 버튼 높이도 줄인다
             for b in (*self.pick_btn.values(), self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
                 b.setStyleSheet(slim)
 
@@ -657,7 +661,6 @@ class MainWindow(QMainWindow):
             fl.addWidget(label(use, "cap"), i, 6)
             fl.setRowMinimumHeight(i, 26)
             self.flow_rows[key] = (led, hz, age, fail)
-        self._grip_flow = {"n": 0, "fail": 0, "last": None, "t0": time.monotonic()}
         fl.setColumnStretch(6, 1)
         return f
 
@@ -986,18 +989,38 @@ class MainWindow(QMainWindow):
         tag = "› " if kind == "command" else ""
         lvl = "" if level == "INFO" else f"[{LEVEL_KO.get(level, level)}] "
         self.log_mini.appendPlainText(f"{ts}  {lvl}{tag}{msg}")
+        if kind == "step" or level != "INFO":                    # 대시보드 큰 로그: 진행 과정·무게와 경고·오류만 (안내성 줄은 뺌)
+            self.log_run.appendPlainText(f"{ts}  {lvl}{msg}")
         if self._matches(level, kind):
             self.log_view.append(self._html(ts, level, kind, msg))
         self.logfile.write(level, kind, msg)
         if level == "ERROR":
             self.lbl_banner.setText(f"● {ts}  {msg}")
             self.alarm_banner.show()
+            self._banner_still = self._banner_check(msg)
             self._alarm_count += 1
             self.lbl_d_alarm.setText(f"{self._alarm_count}건")
             self.lbl_d_alarm.setStyleSheet(f"color: {RED}; font-weight: 700;")
         if level == "ERROR" and not self._alarm_visible():
             self._alarm_unseen += 1
             self._update_nav_badge()
+
+    def _banner_check(self, msg):
+        """맨 위 알람 줄이 아직 유효한지 알려 주는 함수를 만든다. 원인이 풀리면 False 가 되어 줄이 저절로 사라진다.
+        지금 상태로 알 수 있는 것(충돌·정지·수신 끊김·복구 대기)은 그 상태가 풀릴 때까지, 한 번 일어나고 끝나는 일은 10초만 보인다."""
+        if msg.startswith("충돌 감지"):
+            return lambda: self._collision
+        if msg.startswith("상태: "):
+            return lambda: self._state in ALARM_STATES
+        if msg.startswith("작업이 멈춰 복구를 기다립니다"):
+            return lambda: self.task.waiting(time.monotonic())
+        until = time.monotonic() + BANNER_ONCE_S
+        return lambda: time.monotonic() < until
+
+    def _refresh_banner(self):
+        if self.alarm_banner.isVisible() and self._banner_still is not None and not self._banner_still():
+            self.alarm_banner.hide()
+            self._banner_still = None
 
     def _matches(self, level, kind):
         f = self.cmb_filter.currentText()
@@ -1050,29 +1073,16 @@ class MainWindow(QMainWindow):
         self.worker_thread.start()
 
     def _start_gripper(self):
-        """RG2 상태를 읽기 전용으로 1초마다 읽는다 (별도 스레드, 로봇 제어 경로와 무관)."""
+        """RG2 폭·동작 여부를 ROS 토픽(/dsr01/gripper_joint_states)에서 받는다. 그리퍼 컨트롤러에 직접 접속하지 않는다."""
         self._grip_prev = None             # (연결, 잡음) 이전 값. 바뀔 때만 로그에 남긴다
-        self.grip_thread = QThread(self)
-        self.grip = GripperReader()
-        self.grip.moveToThread(self.grip_thread)
-        self.grip_thread.started.connect(self.grip.start)
-        self.grip.reading.connect(self._on_gripper)
-        self.grip_thread.start()
+        self.worker.gripper.connect(self._on_gripper)
 
     def _on_gripper(self, r):
         ok, gripped = r["ok"], r["gripped"]
-        gf, now = self._grip_flow, time.monotonic()
-        if ok:
-            gf["n"] += 1; gf["last"] = now
-        else:
-            gf["fail"] += 1
-        self._update_flow([{"key": "gripper_modbus", "n": gf["n"], "fail": gf["fail"],
-                            "hz": gf["n"] / max(now - gf["t0"], 1.0),
-                            "age": None if gf["last"] is None else now - gf["last"]}])
         self._set_led(self.led_grip, self.t_grip, ok, "연결됨", "끊김")
         if ok:
             self.lbl_gw.setText(f"{r['width']:.1f} mm")
-            text = "동작 중" if r["busy"] else ("물체 잡음" if gripped else "빈손")
+            text = "동작 중" if r["busy"] else ("물체 잡음" if gripped else "빈손" if gripped is False else "정지")      # 토픽에는 '잡음' 상태가 없어 gripped 는 None
             self.lbl_gs.setText(text)
             self.lbl_gs.setStyleSheet(f"color: {GREEN if gripped else INK}; font-weight: 700;")
         else:
@@ -1084,7 +1094,7 @@ class MainWindow(QMainWindow):
                     self.add_log("INFO", "그리퍼(RG2) 연결됨")
                 else:
                     self.add_log("WARN", f"그리퍼(RG2) 읽기 실패: {r['error']}")
-            elif ok:
+            elif ok and gripped is not None:
                 self.add_log("INFO", "그리퍼: 물체를 잡음" if gripped else "그리퍼: 물체를 놓음")
             self._grip_prev = cur
 
@@ -1105,7 +1115,6 @@ class MainWindow(QMainWindow):
         self.lbl_sub.setText(STATE_HINT.get(key, "M0609"))
         stale = key == "NO_DATA"
         self._on_conn(not stale)
-        self.joint_panel.set_stale(stale)
         self.readout.setEnabled(not stale)
         self.status_panel.setEnabled(not stale)
         if stale:
@@ -1210,7 +1219,6 @@ class MainWindow(QMainWindow):
         self._refresh_band(key, (d.get("runs") or {}).get("cur"))
 
         # 대시보드
-        self.joint_panel.set_values(d["joints"])
         for lbl, v in zip(self.lbl_tcp, d["tcp"]):
             lbl.setText(f"{v:+.1f}")
         self.lbl_speed.setText("--" if d["tcp_speed"] is None else f"{d['tcp_speed']:.0f} mm/s")
@@ -1267,6 +1275,7 @@ class MainWindow(QMainWindow):
         for line in self.collapser.flush(time.monotonic()):
             self._write_log("WARN", line, "event")
         self.clock.setText(datetime.now().strftime("%H:%M:%S"))
+        self._refresh_banner()
         self._update_task()                                      # 실행 노드 상태가 끊기면 버튼을 끈다
         if self.logfile.error != self._log_error_shown:
             self._log_error_shown = self.logfile.error
@@ -1281,8 +1290,6 @@ class MainWindow(QMainWindow):
         # (동작 정지 -> 노드 정리). 스레드를 먼저 끝내면 정지 명령이 나가지 않는다.
         if self.worker_thread.isRunning():
             QMetaObject.invokeMethod(self.worker, "shutdown", Qt.BlockingQueuedConnection)
-        QMetaObject.invokeMethod(self.grip, "stop", Qt.BlockingQueuedConnection)
-        self.grip_thread.quit(); self.grip_thread.wait(1500)
         self.worker_thread.quit()
         if not self.worker_thread.wait(2000):
             self.worker_thread.terminate()

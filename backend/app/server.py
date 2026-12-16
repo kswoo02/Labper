@@ -41,6 +41,7 @@ class Labper:
         self.driver_factory = driver_factory
         self.driver = None
         self.lock = threading.Lock()          # 로봇 호출 직렬화
+        self.signal_lost = False              # 실행 중 신호가 끊겨 error 로 바꾼 상태인가 (다시 오면 되돌림)
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
         self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_test a= b=)
@@ -111,16 +112,28 @@ class Labper:
     def connect_async(self):
         threading.Thread(target=self._connect, daemon=True).start()
 
+    CONNECT_SLOW_S = 15.0                        # 연결이 이만큼 걸리면 화면에 "응답하지 않습니다"를 띄운다 (연결은 계속 기다림)
+
+    def _connect_slow(self):
+        if self.state == "connecting":
+            step = getattr(self.driver, "connect_step", "") or "알 수 없음"
+            print(f"[server] 로봇 연결이 {self.CONNECT_SLOW_S:g}초 넘게 끝나지 않음: 멈춘 단계 = {step}", flush=True)
+            self._set("connecting", "로봇이 응답하지 않습니다")
+
     def _connect(self):
         self._set("connecting", "로봇에 연결하는 중")
+        slow = threading.Timer(self.CONNECT_SLOW_S, self._connect_slow)
+        slow.daemon = True; slow.start()
         try:
             with self.lock:
                 self.driver = self.driver_factory()
                 self.driver.connect()
             self._set("ready", "준비 완료")
         except Exception as e:                   # 자세한 이유는 서버 로그에만 남기고 화면에는 짧게만 보인다
-            print(f"[server] 로봇 연결 실패: {e}", flush=True)
+            print(f"[server] 로봇 연결 실패 ({type(e).__name__}, 단계: {getattr(self.driver, 'connect_step', '') or '알 수 없음'}): {e}", flush=True)
             self._set("disconnected", "로봇에 연결하지 못했습니다")
+        finally:
+            slow.cancel()
 
     def watch_connection(self):
         """대기 중일 때만 연결 상태를 확인한다 (동작 중 서비스 호출과 겹치지 않게)."""
@@ -199,11 +212,25 @@ class Labper:
 
     def follow_run(self):
         """실행 노드의 상태를 보고 진행 단계와 끝을 반영한다. 10Hz 로 불린다."""
-        if self.state != "running" or self.estop_pending:      # 비상정지 확인 중에는 화면 상태를 건드리지 않는다
+        if self.estop_pending:                                 # 비상정지 확인 중에는 화면 상태를 건드리지 않는다
+            return
+        if self.signal_lost:                                   # 신호가 잠깐 끊겨 오류로 바꿨던 것: 같은 실행의 신호가 다시 오면 정상으로 되돌린다
+            st = self._runner_status()
+            if self.state == "error" and st and st.get("id") == self.run_id and st.get("state") == "running":
+                print("[server] 실행 노드의 신호가 다시 옴: 동작 중으로 되돌림", flush=True)
+                self.signal_lost = False
+                self._set("running", "동작 중")
+            elif self.state != "error":
+                self.signal_lost = False                       # 사용자가 다른 일을 해서 상태가 바뀜
+            else:
+                return
+        if self.state != "running":
             return
         st = self._runner_status()
         if not st or st.get("id") != self.run_id:
             if self.acked:
+                print("[server] 실행 노드의 신호가 3.5초 넘게 안 옴 (실행 노드 발행은 1초마다)", flush=True)
+                self.signal_lost = True
                 self._set("error", "실행 노드의 신호가 끊겼습니다. 로봇이 멈췄는지 직접 확인하세요")
             elif time.time() - self.started_at > ACK_TIMEOUT_S:
                 self.driver.stop()             # 늦게 받아 시작하는 일이 없게

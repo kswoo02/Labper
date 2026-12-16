@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-from runs_store import PART_BASE, PART_LABEL, is_full_process, split_phase_name
+from runs_store import PART_BASE, PART_LABEL, UNNUMBERED, is_full_process, split_phase_name
 
 NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "lid_close": "뚜껑 닫기", "shake_move": "섞기",
          "full_process": "전체 과정", "full_process2": "전체 과정", "slot_move": "슬롯 이동", "key_move": "키 이동"}
@@ -108,7 +108,7 @@ class RunTracker:
         num, total, text = split_phase(c["phase"])
         sp = split_phase_name(c["phase"])
         part = step = None
-        if sp and sp[1] == 0 and sp[0] != "open":
+        if sp and sp[1] == 0 and sp[0] not in UNNUMBERED:
             sp = None
         if sp:                                       # 통합 실행이면 지금 어느 부분(붓기·뚜껑 닫기·섞기)인지, 부분 안에서 몇 번째 단계인지
             step, text, total = sp[1], sp[3], sp[2]

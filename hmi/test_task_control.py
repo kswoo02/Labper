@@ -107,10 +107,12 @@ def test_start_command_is_accepted_by_web_runner():
 
 def test_restart_parts_start_from_the_part_that_ended():
     ended = lambda phase, result="중단": state(dict(IDLE, result=result, phase=phase)).restart_parts()
-    assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake"]
-    assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == ["pour", "lid", "shake"]
-    assert ended("lid_10 통 위로 이동") == ["lid", "shake"]
-    assert ended("shake_3 올라가기") == ["shake"]
+    assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake", "hand", "wipe"]
+    assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == ["pour", "lid", "shake", "hand", "wipe"]
+    assert ended("lid_10 통 위로 이동") == ["lid", "shake", "hand", "wipe"]
+    assert ended("shake_3 올라가기") == ["shake", "hand", "wipe"]
+    assert ended("handover 건네는 자리로 내밀기") == ["hand", "wipe"]
+    assert ended("wipe_11 [2] 문지르기 (점 11 개)") == ["wipe"]
     assert ended("check_3 확인") == [] and ended("") == []
     assert ended("lid_1 위로", "완료") == []
     assert state(RUN).restart_parts() == []

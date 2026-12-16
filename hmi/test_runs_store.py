@@ -243,3 +243,9 @@ def test_fetch_many_gets_all_and_remembers(monkeypatch):
     s.fetch_many([dict(runs[0], size=2)])
     assert len(calls) == 10                                 # 파일이 바뀌면 다시 받는다
     assert s.fetch_many([]) == {}
+
+
+def test_hand_and_wipe_parts_are_named():
+    assert rs.split_phase_name("handover 잡지 마세요 · 힘 재는 중") == ("hand", 0, 0, "잡지 마세요 · 힘 재는 중")
+    assert rs.split_phase_name("wipe_11 문지르기")[:2] == ("wipe", 11)
+    assert rs.PART_LABEL["hand"] == "건네기" and rs.PART_BASE["wipe"] > rs.PART_BASE["hand"] > rs.PART_BASE["shake"]

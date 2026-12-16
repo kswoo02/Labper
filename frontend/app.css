@@ -352,3 +352,6 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 /* 화면이 낮아 조작 칸이 스크롤돼도 시작·이어서·비상정지 버튼은 늘 보이게 */
 .controls .actions { position: sticky; bottom: 0; background: #fff; z-index: 2; }
 .actions [hidden] { display: none; }
+
+/* 3D 작업 화면에는 글자를 쓰지 않는다 (컵·뚜껑·걸레 이름표, 하는 일 표시, 조작 안내). scene.js 는 그대로 두고 화면에서만 숨긴다 */
+.stage-labels, .stage-hint { display: none; }

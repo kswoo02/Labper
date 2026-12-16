@@ -136,10 +136,11 @@ def summarize(rows):
 
 # 통합 실행(full_process)은 붓기 -> 뚜껑 닫기 -> 섞기를 이어서 한다. 단계 이름이 붓기는 '9 설명', 뚜껑 닫기는 'lid_3 설명', 섞기는 'shake_2 설명'.
 # 부분마다 번호가 1부터 다시 시작하므로 부분 번호 * 100 을 더한 값을 num 으로 써서 전체 순서가 이어지게 한다.
-PART_BASE = {"open": -100, "": 0, "lid": 100, "shake": 200}
-PART_LABEL = {"open": "뚜껑 열기", "": "붓기", "lid": "뚜껑 닫기", "shake": "섞기"}
-PHASE_RE = re.compile(r"^\s*(?:(open|lid|shake)_)?(\d+)(?:\s*/\s*(\d+))?\s+(.*)$")
-OPEN_RE = re.compile(r"^\s*open\s+(.*)$")             # 뚜껑 열기 부분은 번호 없이 'open 설명' 으로 온다
+PART_BASE = {"check": -200, "open": -100, "": 0, "lid": 100, "shake": 200, "hand": 300, "wipe": 400}
+PART_LABEL = {"check": "통 확인", "open": "뚜껑 열기", "": "붓기", "lid": "뚜껑 닫기", "shake": "섞기", "hand": "건네기", "wipe": "닦기"}
+UNNUMBERED = ("open", "hand")                          # 번호 없이 'open 설명' · 'handover 설명' 으로 오는 부분
+PHASE_RE = re.compile(r"^\s*(?:(check|open|lid|shake|wipe)_)?(\d+)(?:\s*/\s*(\d+))?\s+(.*)$")
+OPEN_RE = re.compile(r"^\s*(open|handover)\s+(.*)$")   # 뚜껑 열기·건네기 부분은 번호 없이 'open 설명' · 'handover 설명' 으로 온다
 
 
 def split_phase_name(ph):
@@ -148,7 +149,7 @@ def split_phase_name(ph):
     if m:
         return (m.group(1) or "", int(m.group(2)), int(m.group(3) or 0), m.group(4))
     o = OPEN_RE.match(ph or "")
-    return ("open", 0, 0, o.group(1)) if o else None          # 단계 번호가 없으면 0
+    return ("open" if o.group(1) == "open" else "hand", 0, 0, o.group(2)) if o else None          # 단계 번호가 없으면 0
 
 
 def phase_segments(rows):

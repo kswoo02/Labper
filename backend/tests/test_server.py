@@ -188,6 +188,23 @@ def test_silent_runner_is_reported_and_stop_sent(app, monkeypatch):
     assert app.state == "error" and "멈췄는지" in app.message
 
 
+def test_run_returns_to_running_when_signal_comes_back(app):
+    app.handle({"type": "start"})
+    report(app, "running", phase="lid_3 내려감")
+    saved = app.driver.runner
+    app.driver.runner = None
+    app.follow_run()
+    assert app.state == "error"
+    app.follow_run()
+    assert app.state == "error"                       # 아직 신호 없음
+    app.driver.runner = saved                         # 같은 실행의 신호가 다시 옴
+    app.follow_run()
+    assert app.state == "running" and not app.signal_lost
+    report(app, "idle", result="완료")
+    app.follow_run()
+    assert app.state == "ready"
+
+
 def test_resume_is_sent_only_while_the_run_waits_for_recovery(app):
     app.handle({"type": "start"})
     report(app, "running", phase="3 이동")
@@ -285,3 +302,16 @@ def test_estop_unconfirmed_becomes_an_error_that_blocks_start(app):
 def test_estop_when_the_controller_does_not_answer(app):
     press_estop(app, states=(None, None))
     assert app.state == "error" and "답하지 않음" in app.message
+
+
+def test_slow_connect_shows_short_message_and_logs_step(capsys):
+    class Slow(Fake):
+        connect_step = "로봇 상태 묻기 (get_robot_state)"
+    app = server.Labper(lambda: Slow()) if hasattr(server, "Labper") else None
+    if app is None:
+        pytest.skip("Labper 이름이 다름")
+    app.driver = Slow()
+    app._set("connecting", "로봇에 연결하는 중")
+    app._connect_slow()
+    assert app.state == "connecting" and app.message == "로봇이 응답하지 않습니다"      # 화면에는 짧은 말만
+    assert "로봇 상태 묻기" in capsys.readouterr().out                                # 자세한 단계는 서버 로그에

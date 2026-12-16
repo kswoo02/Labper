@@ -156,18 +156,46 @@ def read_bottles(path=None, now=None):
     return out
 
 
+class CupEstimator:
+    """컵 붓기 기록 줄을 차례로 받아 받는 병 무게(병 포함)를 낸다. 로봇 프로그램(cup_pour.py)이 화면에 내는 값과 같게:
+    받는 병 80 g + 앞 컵들이 이미 부은 자갈 + 지금 컵의 누적. '로봇 누적(g)' 은 지금 컵만의 값이라 앞 컵 것을 더해 준다.
+    한 실행 안에서 단계 번호가 이전 줄보다 커지지 않으면 다음 컵으로 본다. 저울 값이 없어도 된다."""
+
+    def __init__(self):
+        self.run, self.n, self.before, self.cup = None, None, 0.0, 0.0     # 실행ID, 마지막 단계, 앞 컵들이 부은 양, 지금 컵 누적
+
+    def feed(self, row):
+        """줄 하나 -> {run, n, weight_g, poured_g}. 로봇 누적 칸이 없으면 None (상태는 안 바꿈)"""
+        try:
+            robot = float(row["로봇 누적(g)"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        try:
+            n = int(float(row.get("단계")))
+        except (TypeError, ValueError):
+            n = None
+        run = row.get("실행ID")
+        if run != self.run:
+            self.run, self.before, self.cup = run, 0.0, 0.0
+        elif n is not None and self.n is not None and n <= self.n:        # 단계 번호가 처음으로 돌아오면 다음 컵
+            self.before += self.cup
+            self.cup = 0.0
+        self.n = n
+        try:
+            scale = float(row["저울 총(g)"])                              # 저울 값이 있으면 그걸 따른다 (저울 총 = 병 + 이 컵 자갈)
+            self.cup = max(0.0, scale - EMPTY_BOTTLE_G)
+        except (KeyError, TypeError, ValueError):
+            self.cup = max(self.cup, robot)
+        poured = self.before + self.cup
+        return {"run": run, "n": n, "weight_g": round(EMPTY_BOTTLE_G + poured), "poured_g": round(poured)}
+
+
+_CUP_ESTIMATOR = CupEstimator()
+
+
 def cup_estimate_from_row(row):
-    """컵 붓기 기록 한 줄 -> 받는 병 무게 추정 {run, n, weight_g, poured_g}. 저울 값 없이 로봇이 잰 누적 자갈 + 빈 병(80 g).
-    로봇 누적 칸이 없으면 None"""
-    try:
-        robot = float(row["로봇 누적(g)"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    try:
-        n = int(float(row.get("단계")))
-    except (TypeError, ValueError):
-        n = None
-    return {"run": row.get("실행ID"), "n": n, "weight_g": round(robot + EMPTY_BOTTLE_G), "poured_g": round(robot)}
+    """컵 붓기 기록 한 줄 -> 받는 병 무게 추정 {run, n, weight_g, poured_g} (앞 컵이 부은 양 포함). 로봇 누적 칸이 없으면 None"""
+    return _CUP_ESTIMATOR.feed(row)
 
 
 def write_cup_estimate(est, path=None, now=None):

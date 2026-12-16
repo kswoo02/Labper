@@ -1,7 +1,8 @@
 """HMI 의 작업 시작·중단·이어서: 로봇 노트북 web_runner 의 상태를 보고 버튼과 문구를 정한다. ROS·Qt 를 모른다."""
 ALIVE_S = 3.5                                  # web_runner 는 1초마다 상태를 보낸다
 CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # labper/web_runner.py 와 같은 이름
-PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"))
+PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
+         ("hand", "건네기"), ("wipe", "닦기"))
 
 
 GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 10, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
@@ -21,8 +22,10 @@ def part_of(phase):
     head = (phase or "").split(" ")[0]
     if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
         return "pour"
+    if head == "handover":                          # 건네기는 'handover 설명' 으로 온다
+        return "hand"
     key = head.split("_")[0]
-    return key if key in ("open", "lid", "shake") else None
+    return key if key in ("open", "lid", "shake", "wipe") else None
 
 
 class TaskState:

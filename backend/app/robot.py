@@ -31,6 +31,7 @@ class DsrDriver:
         self._connected = False
         self._joints = None
         self._runner, self._runner_at = None, 0.0
+        self.connect_step = ""                  # 연결하다 멈춘 곳을 서버 로그에 남기려고 지금 단계를 적어 둔다
 
     # ---- 연결 ----
     def connect(self):
@@ -46,17 +47,24 @@ class DsrDriver:
         import DSR_ROBOT2 as dsr
         self._dsr = dsr
 
+        self.connect_step = "서비스 찾기"
         for client in (dsr._ros2_set_current_tool, dsr._ros2_set_current_tcp):
             if not client.wait_for_service(timeout_sec=5.0):
                 raise RobotError(f"로봇 서비스에 연결되지 않습니다: {client.srv_name}")
+        self.connect_step = "로봇 상태 묻기 (get_robot_state)"
         if dsr.get_robot_state() == -1:
             raise RobotError("로봇이 응답하지 않습니다 (get_robot_state = -1)")
         # 툴/TCP 는 수동 모드에서만 설정된다. 설정 뒤 자동 모드로 복귀.
+        self.connect_step = "수동 모드로 바꾸기 (set_robot_mode 0)"
         dsr.set_robot_mode(0)
+        self.connect_step = "툴·TCP 설정 (set_tool, set_tcp)"
         ok = dsr.set_tool("Tool Weight") == 0 and dsr.set_tcp("GripperDA_v1") == 0
+        self.connect_step = "자동 모드로 되돌리기 (set_robot_mode 1)"
         if not (dsr.set_robot_mode(1) == 0 and ok):
             raise RobotError("툴/TCP 설정 실패 (펜던트에 Tool Weight, GripperDA_v1 등록 필요)")
+        self.connect_step = "정지·신호 통신 만들기"
         self._start_stop_channel()
+        self.connect_step = ""
         self._connected = True
         return True
 
@@ -104,13 +112,16 @@ class DsrDriver:
 
     ALARM_LEVEL = {2: "경고", 3: "오류"}       # 1(정보)은 알람으로 보이지 않음
     ALARM_KEEP_S = 600.0                        # 이 시간이 지나면 화면에서 내림
+    ALARM_TITLE = {9011: "충돌이 감지되었습니다"}   # 화면에 쓸 짧은 말 (코드 번호 -> 뜻). 뜻을 확인한 것만 적는다. 나머지는 원문(영어·숫자)을 화면에 안 쓰고 서버 로그와 HMI 로그에 남긴다
 
     def _on_alarm(self, msg):
         level = self.ALARM_LEVEL.get(msg.level)
         if not level:
             return
         text = " ".join(t.strip() for t in (msg.msg1, msg.msg2, msg.msg3) if t and t.strip())
-        self._alarm = {"id": time.time(), "level": level, "group": int(msg.group), "code": int(msg.code), "text": text}
+        self._alarm = {"id": time.time(), "level": level, "group": int(msg.group), "code": int(msg.code), "text": text,
+                       "title": self.ALARM_TITLE.get(int(msg.code), f"로봇 {level}가 발생했습니다")}
+        print(f"[robot] 컨트롤러 {level} (그룹 {int(msg.group)}, 코드 {int(msg.code)}): {text}", flush=True)
 
     def alarm(self):
         """컨트롤러가 낸 가장 최근 경고·오류 {id, level, group, code, text}. 없거나 오래됐으면 None"""

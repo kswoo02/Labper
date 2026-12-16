@@ -20,6 +20,7 @@ import os
 import time
 
 import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
@@ -30,6 +31,8 @@ from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, Ge
                            ServoOff, SetRobotControl, SetRobotMode)
 
 import alarm_text
+from gripper_topic import reading as gripper_reading
+from record_text import PourLog
 from run_tracker import RunTracker
 from task_control import CMD_TOPIC, RUNNER_TOPIC
 from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, MOVE_REQUIRES_AUTO
@@ -61,6 +64,7 @@ class RosWorker(QObject):
     data_received = pyqtSignal(dict)
     busy = pyqtSignal(bool)               # 보낸 명령의 답을 기다리는 중인가 (화면이 답이 올 때까지 다른 명령 버튼을 막는다)
     task_status = pyqtSignal(dict)        # 로봇 노트북 web_runner 의 상태
+    gripper = pyqtSignal(dict)            # 그리퍼 폭·동작 여부 (/dsr01/gripper_joint_states 에서 구함, 1초에 한 번)
     log = pyqtSignal(str, str, str)       # (레벨 INFO/WARN/ERROR, 종류 event/command, 내용)
 
     def __init__(self):
@@ -89,6 +93,7 @@ class RosWorker(QObject):
         self._results = []                # 최근 조회 결과 (1 = 응답, 0 = 시간 초과) → 손실률
         self._goal = None                 # 진행 중인 이동 목표 (진행률 계산용)
         self._g_stamp = 0.0
+        self._g_emit = 0.0                # 그리퍼 값을 마지막으로 화면에 보낸 때
         self._runs = RunTracker()
         self._state = "NOT_READY"
         self._state_ok = False
@@ -163,6 +168,10 @@ class RosWorker(QObject):
         self._node.create_subscription(RobotError, "error", self._on_error, 100)
         self._node.create_subscription(RobotDisconnection, "robot_disconnection", self._on_disconnection, 10)
         self._node.create_subscription(String, "/labper/run", self._on_run, 10)
+        # 붓기 무게 기록: 예전 기록이 한꺼번에 쏟아지지 않게 VOLATILE 로 받는다 (발행 쪽은 TRANSIENT_LOCAL 이라 호환됨)
+        self._node.create_subscription(String, "/labper/record", self._on_record, QoSProfile(
+            depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE))
+        self._pour_log = PourLog()
         self._cmd_pub = self._node.create_publisher(String, CMD_TOPIC, 10)
         self._node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         self._make_clients()
@@ -238,6 +247,11 @@ class RosWorker(QObject):
         for level, text in self._runs.take_events():
             self._log(level, text, "step")
 
+    def _on_record(self, msg):
+        line = self._pour_log.line(msg.data)
+        if line:
+            self._log(line[0], line[1], "step")
+
     def _on_runner(self, msg):
         try:
             status = json.loads(msg.data)
@@ -269,6 +283,9 @@ class RosWorker(QObject):
     def _on_gripper(self, msg):
         self._g_stamp = time.monotonic()
         self._note("gripper_joint_states")
+        if self._g_stamp - self._g_emit >= 1.0:
+            self._g_emit = self._g_stamp
+            self.gripper.emit(gripper_reading(list(msg.name), list(msg.position), list(msg.effort)))
 
     def _on_joint(self, msg):
         # joint_states 값은 컨트롤러에서 갱신이 멈춰 있는 경우가 있어 화면 값으로 쓰지 않는다.
@@ -564,6 +581,10 @@ class RosWorker(QObject):
     def _poll(self):
         now = time.monotonic()
         self._check_pending(now)
+        if now - self._g_stamp > 3.0 and now - self._g_emit >= 1.0:           # 그리퍼 토픽이 안 들어옴
+            self._g_emit = now
+            self.gripper.emit({"ok": False, "width": None, "busy": False, "gripped": None,
+                               "error": "그리퍼 토픽(gripper_joint_states)이 들어오지 않음"})
 
         def on_state(res):
             new = STATE_NAMES.get(res.robot_state)

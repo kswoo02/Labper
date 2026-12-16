@@ -47,7 +47,8 @@ class RecordListener:
     @staticmethod
     def handle(rec):
         """컵 붓기 기록이면 받는 병 무게 추정을 파일에 남긴다 (웹이 보여 줌). 저울 값은 없어도 된다"""
-        if rec.get("kind") == "csv" and str(rec.get("name", "")).startswith("cup_pour"):
+        is_row = rec.get("kind") in ("row", "csv")          # "csv" 는 옛 이름 (아직 옛 코드인 로봇 PC 대비)
+        if is_row and str(rec.get("name", "")).startswith("cup_pour"):
             est = weight.cup_estimate_from_row(rec.get("row") or {})
             if est:
                 weight.write_cup_estimate(est)

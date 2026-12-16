@@ -162,9 +162,14 @@ function renderSteps() {
     c.append(list);
     box.append(c);
   });
+  // 맨 끝에 "완료" 칸: 모든 단계가 끝나 "혼합 완료"가 되면 체크가 된다
+  const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
+  const end = el("li", "pt " + (finished ? "done" : "wait"));
+  end.append(el("i", "", finished ? "✓" : String(total + 1)), el("span", "", "완료"));
+  box.append(end);
   // 지나온 구간만 초록 선으로 채운다
-  box.style.setProperty("--n", total);                 // 칸 수 = 단계 수 (한 줄에 다 놓는다)
-  box.style.setProperty("--fill", `${Math.min(snap.done, total - 1) / Math.max(total - 1, 1)}`);
+  box.style.setProperty("--n", total + 1);             // 칸 수 = 단계 수 + 완료 (한 줄에 다 놓는다)
+  box.style.setProperty("--fill", `${Math.min(snap.done, total) / Math.max(total, 1)}`);
 }
 function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;
@@ -188,7 +193,10 @@ function renderHero() {
     return;
   }
   switch (snap.state) {
-    case "connecting": now = "로봇에 연결하는 중"; break;
+    case "connecting":
+      if (snap.message === "로봇이 응답하지 않습니다") { now = snap.message; sub = "로봇 컨트롤러를 확인해 주세요"; }
+      else now = "로봇에 연결하는 중";
+      break;
     case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = "다시 연결 버튼을 눌러 주세요"; break;
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
@@ -217,7 +225,9 @@ function renderHero() {
 }
 
 // 컨트롤러가 낸 경고·오류(코드와 설명)를 맨 위에 보여 준다. 닫으면 그 알람만 숨기고, 새 알람이 오면 다시 뜬다
-let alarmClosed = 0;
+// 알람은 잠깐(ALARM_SHOW_MS)만 보이고 저절로 사라진다
+const ALARM_SHOW_MS = 5000;
+let alarmClosed = 0, alarmSeen = 0, alarmTimer = null;
 $("alarm-close").onclick = () => { alarmClosed = (snap.alarm || {}).id || 0; renderAlarm(); };
 // 컵·통이 없어 기다리면 알림 창을 띄운다. 비상정지를 가리거나 막지 않게 화면 전체를 덮지 않는다. 닫으면 이번 기다림 동안만 숨긴다
 let missingClosed = false;
@@ -238,11 +248,15 @@ function renderMissing() {
 }
 function renderAlarm() {
   const a = snap.alarm, box = $("alarm");
+  if (a && a.id !== alarmSeen) {                       // 새 알람: 처음 본 때부터 잠깐만 보이게 한다
+    alarmSeen = a.id; clearTimeout(alarmTimer);
+    alarmTimer = setTimeout(() => { alarmClosed = alarmSeen; renderAlarm(); }, ALARM_SHOW_MS);
+  }
   box.hidden = !a || a.id === alarmClosed;
   if (box.hidden) return;
   box.dataset.lv = a.level;
-  $("alarm-level").textContent = `로봇 ${a.level}`;
-  $("alarm-text").textContent = `코드 ${a.code}${a.text ? " · " + a.text : ""}`;
+  $("alarm-level").textContent = a.level;
+  $("alarm-text").textContent = `${a.title || "로봇 " + a.level + "가 발생했습니다"} · 코드 ${a.code}`;       // 원문(영어·숫자)은 화면에 안 쓴다: 서버 로그·HMI 로그에 있음
 }
 
 // 결과 통의 무게: 이번에 시작한 작업에서 나온 값만 보인다 (컵으로 붓는 동안 로봇이 추정한 값, 섞을 때 로봇이 마지막으로 들어 잰 값 중 더 나중 것). 아직 없으면 칸을 숨김. 읽기 전용
