@@ -259,16 +259,14 @@ function renderAlarm() {
   $("alarm-text").textContent = `${a.title || "로봇 " + a.level + "가 발생했습니다"} · 코드 ${a.code}`;       // 원문(영어·숫자)은 화면에 안 쓴다: 서버 로그·HMI 로그에 있음
 }
 
-// 결과 통의 무게: 이번에 시작한 작업에서 나온 값만 보인다 (컵으로 붓는 동안 로봇이 추정한 값, 섞을 때 로봇이 마지막으로 들어 잰 값 중 더 나중 것). 아직 없으면 칸을 숨김. 읽기 전용
+// 결과 통의 무게: 컵으로 붓는 동안 로봇이 추정한 값(cup_estimate)만 보인다. 이번에 시작한 작업의 값만, 아직 없으면 칸을 숨김. 읽기 전용
+// ('통' 을 들어 잰 값은 저울로 확인이 안 돼 크게 틀려서 쓰지 않는다)
 function renderResult() {
   const t0 = snap.started_at || Infinity;
-  let w = (snap.bottles || {})["통"], c = snap.cup_estimate;
-  if (w && w.at < t0) w = null;
+  let c = snap.cup_estimate;
   if (c && c.at < t0) c = null;
   const hm = (t) => new Date(t * 1000).toTimeString().slice(0, 5);
-  let text = "";
-  if (c && (!w || c.at > w.at)) text = `약 ${c.weight_g} g · 추정 (${hm(c.at)})`;
-  else if (w) text = `${w.weight_g} g (${hm(w.at)})`;
+  const text = c ? `약 ${c.weight_g} g · 추정 (${hm(c.at)})` : "";
   $("result-weight").textContent = text;
   $("result-box").hidden = !text;
 }

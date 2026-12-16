@@ -622,6 +622,11 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             st.update(pick=c, gain=gain or 0.0, deep=max(st["deep"], a))
             if now is not None:
                 st["est"] = now
+                try:                                                # 로봇이 계산한 받는 병 무게(병 포함)를 그대로 알림. 웹은 이 값을 받기만 함 (cup_pour6 줄에 칸을 더하면 옛 파일 머리줄과 어긋나서 따로 보냄)
+                    from labper import record_pub
+                    record_pub.publish("row", {"실행ID": log.id, "단계": n, "받는 병(g)": round(tare + now), "부은 양(g)": round(tare - EMPTY_G + now)}, "cup_bottle")
+                except Exception:
+                    pass
             if sc is not None:
                 st["sc"] = sc
                 if robot is not None:

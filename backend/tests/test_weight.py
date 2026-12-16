@@ -197,3 +197,14 @@ def test_record_listener_writes_cup_estimate(tmp_path, monkeypatch):
     rl.RecordListener.handle({"kind": "csv", "name": "cup_pour6.csv", "row": {"실행ID": "R", "단계": "1", "로봇 누적(g)": "20"}})
     rl.RecordListener.handle({"kind": "csv", "name": "full_runs.csv", "row": {"로봇 누적(g)": "999"}})     # 다른 파일은 무시
     assert w.read_cup_estimate(str(tmp_path / "cup.json"))["weight_g"] == 100
+
+
+def test_record_listener_takes_robot_bottle_weight(tmp_path, monkeypatch):
+    """로봇이 계산해 보낸 받는 병 무게(cup_bottle)는 다시 계산하지 않고 그대로 쓴다"""
+    import record_listener as rl
+    monkeypatch.setattr(w, "CUP_PATH", str(tmp_path / "cup.json"))
+    rl.RecordListener.handle({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R", "단계": 2, "받는 병(g)": 226, "부은 양(g)": 146}})
+    est = w.read_cup_estimate(str(tmp_path / "cup.json"))
+    assert (est["weight_g"], est["poured_g"], est["n"]) == (226, 146, 2)
+    rl.RecordListener.handle({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R"}})      # 칸이 없으면 무시 (값 안 바뀜)
+    assert w.read_cup_estimate(str(tmp_path / "cup.json"))["weight_g"] == 226

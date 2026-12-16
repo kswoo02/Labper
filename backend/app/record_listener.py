@@ -48,7 +48,13 @@ class RecordListener:
     def handle(rec):
         """컵 붓기 기록이면 받는 병 무게 추정을 파일에 남긴다 (웹이 보여 줌). 저울 값은 없어도 된다"""
         is_row = rec.get("kind") in ("row", "csv")          # "csv" 는 옛 이름 (아직 옛 코드인 로봇 PC 대비)
-        if is_row and str(rec.get("name", "")).startswith("cup_pour"):
+        if is_row and rec.get("name") == "cup_bottle":          # 로봇이 계산해서 보낸 받는 병 무게: 그대로 쓴다
+            row = rec.get("row") or {}
+            try:
+                weight.write_cup_estimate({"run": row.get("실행ID"), "n": int(float(row["단계"])), "weight_g": round(float(row["받는 병(g)"])), "poured_g": round(float(row["부은 양(g)"]))})
+            except (KeyError, TypeError, ValueError):
+                pass
+        elif is_row and str(rec.get("name", "")).startswith("cup_pour"):      # 옛 로봇 PC 대비: 줄에서 직접 계산 (새 로봇 PC 에서는 위 값이 뒤에 와서 덮어씀)
             est = weight.cup_estimate_from_row(rec.get("row") or {})
             if est:
                 weight.write_cup_estimate(est)
