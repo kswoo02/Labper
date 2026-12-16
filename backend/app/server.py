@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
 from weight import read_bottles, read_cup_estimate, read_weight
-from sequence import CUP_G, CUP_MAX, DEFAULT_CUPS, DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_cups, check_goals, check_picked, restart_parts
+from sequence import DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_goals, check_picked, restart_parts
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,7 +45,6 @@ class Labper:
         self.message = "로봇에 연결하는 중"
         self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_abc a= b=)
         self.picked = list(DEFAULT_PICKED)    # 부을 컵 자리 두 개
-        self.cups = dict(DEFAULT_CUPS)        # 자갈 담은 컵 무게 g, 컵 포함 (full_abc cup_a= cup_b=)
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수
         self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)
@@ -60,7 +59,7 @@ class Labper:
         return {
             "state": self.state, "message": self.message, "estop_pending": self.estop_pending, "driver": getattr(self.driver, "name", ""),
             "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
-            "cups": self.cups, "picked": self.picked, "cup_g": CUP_G, "cup_max": CUP_MAX,
+            "picked": self.picked,
             "steps": self.steps, "current": self.current, "done": self.done,
             "robot": {"state": self.robot_state, "name": ROBOT_STATES.get(self.robot_state, ""), "stopped": self.robot_state in STOPPED_STATES}
                      if self.state == "estop" and self.robot_state is not None else None,      # estop 일 때 로봇이 정말 멈췄는지 (service 로 확인)
@@ -144,10 +143,9 @@ class Labper:
             try:
                 picked = check_picked(cmd.get("picked", self.picked))
                 goals = check_goals({**self.goals, **(cmd.get("goals") or {})})
-                self.cups = check_cups({**self.cups, **(cmd.get("cups") or {})}, goals)
                 self.goals, self.picked = goals, picked             # 모두 맞을 때만 바꾼다
             except (ValueError, TypeError, KeyError) as e:
-                print(f"[server] 붓는 양·컵 무게를 바꾸지 않음: {e}", flush=True)
+                print(f"[server] 붓는 양·컵을 바꾸지 않음: {e}", flush=True)
             self.current, self.done = -1, 0
             self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
         elif t == "start" and self.state == "ready":
@@ -183,7 +181,7 @@ class Labper:
         self.current = -1
         self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
-        self.driver.start_process(self.run_id, parts, *({k: d[k] for k in self.picked} for d in (self.goals, self.cups)))
+        self.driver.start_process(self.run_id, parts, {k: self.goals[k] for k in self.picked})
         self._set("running", "동작 중")
 
     def follow_run(self):

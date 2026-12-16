@@ -10,8 +10,6 @@ GOAL_MIN, GOAL_MAX = 10, 150                       # full_abc 가 받는 컵마�
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = ["a", "b"]
 DEFAULT_GOALS = {"a": 50, "b": 50, "c": 50}
-CUP_G, CUP_MAX = 18, 318                           # 빈 컵 무게, 자갈 담은 컵 최대 무게 (g, 컵 포함)
-DEFAULT_CUPS = {"a": 198, "b": 198, "c": 198}               # 자갈 담은 컵 무게 (컵 포함)
 
 
 def part_of(phase):
@@ -44,17 +42,6 @@ def check_goals(goals):
         g = float(goals[k])
         if not GOAL_MIN <= g <= GOAL_MAX:
             raise ValueError(f"{k.upper()} 컵은 {GOAL_MIN}~{GOAL_MAX} g 로 정하세요")
-        out[k] = round(g, 1)
-    return out
-
-
-def check_cups(cups, goals):
-    """자갈 담은 컵 무게(컵 포함) -> 숫자로 바꾼 것. 쏟을 양보다 10 g 넘게 담겨 있지 않으면 ValueError (full_abc 와 같은 규칙)."""
-    out = {}
-    for k in SITES:
-        g, low = float(cups[k]), max(40.0, goals[k] + 10.0) + CUP_G
-        if not low <= g <= CUP_MAX:
-            raise ValueError(f"{k.upper()} 컵은 {goals[k]:g} g 을 쏟으려면 컵 포함 {low:g}~{CUP_MAX} g 이어야 합니다")
         out[k] = round(g, 1)
     return out
 

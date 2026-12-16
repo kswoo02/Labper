@@ -145,9 +145,9 @@ class DsrDriver:
     def _send(self, cmd):
         self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
 
-    def start_process(self, rid, parts, goals, cups):
-        """goals: 컵마다 쏟을 자갈 g (full_abc a= b=), cups: 자갈 담은 컵 무게 g, 컵 포함 (cup_a= cup_b=). 둘 다 {"a": g, "b": g}"""
-        self._send({"type": "start", "id": rid, "parts": parts, **goals, **{f"cup_{k}": v for k, v in cups.items()}, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
+    def start_process(self, rid, parts, goals):
+        """goals: 컵마다 쏟을 자갈 g (full_abc a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_abc 가 기본값으로 시작하고 붓는 동안 잰 값으로 고침)"""
+        self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
 
     def resume(self):
         """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""

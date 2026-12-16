@@ -295,10 +295,26 @@ def full_coords():
     return cup_coords(lift=pour_move.LIFT + GRIP_DOWN)
 
 
-def run_full(node, auto, log, goals, cups, **move_kw):
-    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}, cups = {"A": 컵 무게 g (컵 포함), ...}. 묻지 않고 관절 값으로만 판단.
+CUP_TOP = 300.0 + CUP_G          # 컵+자갈로 받아들이는 가장 큰 무게 (g, 컵 포함)
+
+
+def start_weight(measured, goal, given=None):
+    """컵+자갈 무게 (컵 포함 g) 를 정함. 사람이 준 값(given)이 있으면 그것, 없으면 든 직후 로봇이 잰 값(measured),
+    그 값이 없거나 말이 안 되면(쏟을 양보다 10 g 넘게 안 들었거나 너무 무거움) 기본값. -> (무게, 어디서 왔나 글)"""
+    if given is not None:
+        return given, "입력값"
+    low = max(40.0, goal + 10.0) + CUP_G
+    if measured is not None and low <= measured <= CUP_TOP:
+        return measured, "로봇이 든 직후 잰 값"
+    why = "못 잼" if measured is None else f"잰 값 {measured:.0f} g 이 {low:.0f}~{CUP_TOP:.0f} g 밖"
+    return CUP_STD + CUP_G, f"기본값 ({why})"
+
+
+def run_full(node, auto, log, goals, cups=None, **move_kw):
+    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}, cups = {"A": 컵 무게 g (컵 포함), ...} 는 줄 때만 (안 주면 든 직후 로봇이 잰 값). 묻지 않고 관절 값으로만 판단.
     한 컵이라도 목표만큼 못 부으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감"""
     log.cups = {}
+    cups = cups or {}
 
     def probe(**kw):
         name = log.cur["bottle"]
@@ -306,13 +322,17 @@ def run_full(node, auto, log, goals, cups, **move_kw):
         if any(not v["ok"] for v in done.values()):
             print("   앞 컵을 다 못 부어서 이 컵은 붓지 않고 제자리로", flush=True)
             return
-        st = log.cups.setdefault(name, new_state(cup=cups[name] - CUP_G, site=name, ok=False, before=sum(v["est"] for v in done.values())))
+        if name not in log.cups:
+            w, src = start_weight(getattr(log, "robot_fixed", {}).get(name), goals[name], cups.get(name))
+            print(f"   {name} 컵 무게(컵 포함) {w:.0f} g: {src}", flush=True)
+            log.cups[name] = new_state(cup=w - CUP_G, site=name, ok=False, before=sum(v["est"] for v in done.values()))
+        st = log.cups[name]
         print(f"   {name} 컵: 자갈 {goals[name]:g} g 쏟기 (받는 병 {EMPTY_G + st['before']:.0f} -> {EMPTY_G + st['before'] + goals[name]:.0f} g, 병 포함)", flush=True)
         make_probe(node, log, goals[name], st, GRIP_TO_LIP, alone=True)(**kw)
         st["ok"] = not st["why"] and st["est"] >= goals[name] - TOL
 
     with full_coords():
-        pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=False, **move_kw)
+        pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=True, **move_kw)
     total = EMPTY_G + sum(v["est"] for v in log.cups.values())
     print("   컵 붓기 끝: " + ", ".join(f"{k} {v['est']:.0f}/{goals[k]:g} g ({v['n']} 번)" for k, v in log.cups.items())
           + f" | 관절로 잰 받는 병 약 {total:.0f} g (병 포함)", flush=True)

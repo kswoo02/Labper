@@ -17,7 +17,7 @@ function connect() {
   ws.onclose = () => {
     snap = null; ws = null;
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
-    for (const id of ["start", "reset", "goal-a", "goal-b", "goal-c", "cup-a", "cup-b", "cup-c"]) $(id).disabled = true;
+    for (const id of ["start", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
     for (const btn of PICK_BTNS) btn.disabled = true;
     setTimeout(connect, 1500);
   };
@@ -31,34 +31,6 @@ function setHero(state, now, sub) {
 }
 
 // ---------- 컨트롤 ----------
-// 자갈 담은 컵 무게(컵 포함 g): 로봇이 첫 각도를 정하는 데 쓴다. 쏟을 양보다 10 g 넘게 담겨 있어야 한다 (서버 check_cups 와 같은 규칙)
-const CUP_IN = { a: $("cup-a"), b: $("cup-b"), c: $("cup-c") };
-const cupLow = (g) => Math.max(40, g + 10) + snap.cup_g;
-let cupError = "";
-for (const [k, input] of Object.entries(CUP_IN)) {
-  input.onchange = () => {
-    if (!snap) return;
-    const w = Number(input.value), lo = cupLow(snap.goals[k]), hi = snap.cup_max;
-    if (input.value === "" || !(w >= lo && w <= hi)) {
-      cupError = `${k.toUpperCase()} 컵: ${input.value || "빈 값"} 은 넣을 수 없어 ${snap.cups[k]} g 으로 되돌렸습니다 (${snap.goals[k]} g 을 쏟으려면 ${lo}~${hi} g)`;
-      input.value = snap.cups[k];
-    } else {
-      cupError = "";
-      send({ type: "set", cups: { [k]: w } });
-    }
-    renderCups();
-  };
-}
-function renderCups() {
-  const editable = snap.state === "ready" || snap.state === "error";
-  for (const [k, input] of Object.entries(CUP_IN)) {
-    input.max = snap.cup_max; input.disabled = !editable; input.parentElement.hidden = !snap.picked.includes(k);
-    if (document.activeElement !== input) input.value = snap.cups[k];
-  }
-  $("cup-hint").textContent = cupError || `자갈을 담아 컵까지 잰 무게 (빈 컵 ${snap.cup_g} g)`;
-  $("cup-hint").classList.toggle("bad", !!cupError);
-}
-
 // 붓는 양(병에서 덜어 낼 g): 고치는 중(포커스)에는 서버 값으로 덮지 않는다. 범위 밖이면 되돌리고 이유를 보여 준다
 const GOAL_IN = { a: $("goal-a"), b: $("goal-b"), c: $("goal-c") };
 let goalError = "";
@@ -68,9 +40,6 @@ for (const [k, input] of Object.entries(GOAL_IN)) {
     const g = Number(input.value), [lo, hi] = snap.goal_range;
     if (input.value === "" || !(g >= lo && g <= hi)) {
       goalError = `${k.toUpperCase()} 컵: ${input.value || "빈 값"} 은 넣을 수 없어 ${snap.goals[k]} g 으로 되돌렸습니다 (${lo}~${hi} g)`;
-      input.value = snap.goals[k];
-    } else if (snap.cups[k] < cupLow(g)) {
-      goalError = `${k.toUpperCase()} 컵에 자갈이 모자라 ${snap.goals[k]} g 으로 되돌렸습니다 (${g} g 을 쏟으려면 컵 무게가 ${cupLow(g)} g 이상)`;
       input.value = snap.goals[k];
     } else {
       goalError = "";
@@ -280,13 +249,12 @@ function render() {
   renderResult();
   renderHero();
   renderControls();
-  renderCups();
   renderSteps();
   bench.update({ ...snap, picked: snap.picked.map((k) => k.toUpperCase()) });
 }
 
 $("start").onclick = () => {
-  if (confirm(`${pickedText((n, k) => `${n} 컵 (${snap.cups[k]} g) 에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 받는 통과 로봇 사이 칸 (2,3) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 받는 통과 로봇 사이 칸 (2,3) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];
