@@ -135,6 +135,11 @@ def append_csv(name, row):
         if new:
             w.writeheader()
         w.writerow(row)
+    try:
+        from labper import record_pub
+        record_pub.publish("csv", row, name)        # 수집기가 받아 PostgreSQL 에 씀 (실패해도 조용히)
+    except Exception:
+        pass
 
 
 def r2(v):

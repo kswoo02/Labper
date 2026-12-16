@@ -5,7 +5,7 @@ import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createProps, OPEN_X } from "./props.js";
 
-const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 병 (0,2 칸)
+const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
 const LID_ON_JAR_Z = 0.196;   // 뚜껑 가운데 높이 = 병 높이 190 + 6
@@ -17,22 +17,23 @@ const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫�
 const GRID = await fetch("/api/grid").then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!GRID) console.error("격자 좌표(/api/grid)를 읽지 못했다. 맵의 통 위치가 기본값으로 그려진다.");
 // 읽지 못했을 때의 기본값: 위 파일의 실측 기준 좌표(통 0,0 / 통 1,3 / 뚜껑 1,3)와 0,1 = 0,0 에서 y -150
-const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
+const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,2": { x: 567.55, y: -78.62, z: 104.7 }, "1,0": { x: 567.55, y: 221.38, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
                    lid: { "1,3": { x: 576.73, y: -219.56, z: 204.26 } } };
 const cellOf = (kind, key) => (GRID && GRID[kind] && GRID[kind][key]) || FALLBACK[kind === "통_옆으로_잡기" ? "bottle" : "lid"][key];
 const bottle00 = cellOf("통_옆으로_잡기", "0,0"), bottle01 = cellOf("통_옆으로_잡기", "0,1"), bottle02 = cellOf("통_옆으로_잡기", "0,2");
-const bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
+const bottle10 = cellOf("통_옆으로_잡기", "1,0"), bottle12 = cellOf("통_옆으로_잡기", "1,2"), bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
 const SLOT_Z = 0;                                                // 바닥에 둔다 (선반 높이는 코드에 없다)
 const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z),
                 extra: new THREE.Vector3(bottle02.x / 1000, bottle02.y / 1000, SLOT_Z) };
 const ANSWER = new THREE.Vector3(bottle13.x / 1000, bottle13.y / 1000, SLOT_Z);   // 1,3 칸
+const MOP = new THREE.Vector3(bottle10.x / 1000, bottle10.y / 1000, SLOT_Z);       // 걸레 자리: 1,0 칸 (사용자 12-16)
+const LID_SPOT = new THREE.Vector3(bottle12.x / 1000, bottle12.y / 1000, SLOT_Z); // 뚜껑 놓는 위치: 1,2 칸 (사용자 12-16)
 // 병·받침 실제 치수 (labper/urdf/bottle.urdf, wipe_move.py 의 사용자 알림): 병 높이 190, 몸통 지름 65 x 높이 165, 입구(목) 지름 50.
 // 병은 받침(75 mm 정사각형, 높이 40) 위에 서 있다 -> 입구 높이 230 mm. 병 그룹의 원점은 병 높이의 가운데
 const BOTTLE_H = 0.19, BOTTLE_BODY_H = 0.165, BOTTLE_R = 0.0325, NECK_R = 0.025, HOLDER_H = 0.04, HOLDER_W = 0.075;
 // 붓는 컵 (labper/urdf/cup.urdf, cup_shape.py): 높이 95, 밑 지름 55, 위 지름 78, 벽 2. 받침에 꽂아 컵 바닥 Z 14.7, 잡는 높이는 병(104.7)보다 40 mm 아래
 const CUP_H = 0.095, CUP_D0 = 0.055, CUP_D1 = 0.078, CUP_BOTTOM_Z = 0.0147, CUP_GRIP_DOWN = 0.04;
 const CUP_HALF = CUP_BOTTOM_Z + CUP_H / 2;       // 바닥에서 컵 중심까지
-const BOTTLE_HALF = BOTTLE_H / 2 + HOLDER_H;     // 바닥에서 병 중심까지 (받침 + 병 높이의 반)
 const HOME_Q = [0, 0, Math.PI / 2, 0, Math.PI / 2, 0];
 const TOOL_LEN = 0.205;                     // 플랜지에서 TCP 까지. slot_move.py 의 PICK_J/PICK_X 짝으로 계산(잔차 2.5mm 이하)
 
@@ -165,15 +166,17 @@ export function createBench(host) {
     sc.add(base, panel, digits, pan); sc.position.set(-0.3, 0.0, 0); scene.add(sc); }
 
   // 격자 칸 표시: 요청한 네 칸(0,0 / 0,1 / 0,2 / 1,3)만 바닥에 원으로 그린다
-  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [SLOT.extra, "#6f86b8"], [ANSWER, "#4cc9f0"]]) {
+  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [SLOT.extra, "#6f86b8"], [ANSWER, "#4cc9f0"], [LID_SPOT, "#ffb020"]]) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.04, 0.05, 48), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
     ring.position.set(pos.x, pos.y, 0.002); scene.add(ring);
   }
-  // 병 받침: 초록 75 mm 정사각형, 높이 40 (병 세 칸). 병은 이 위에 선다
-  for (const pos of [SLOT.cuso4, SLOT.methyl, SLOT.extra]) {
+  // 병 받침: 초록 75 mm 정사각형, 높이 40 (A·B 두 칸. 0,2 칸은 받침 없음). 병은 이 위에 선다
+  for (const pos of [SLOT.cuso4, SLOT.methyl]) {          // 0,2 칸(C)은 받침이 없다 (사용자 12-16)
     const holder = new THREE.Mesh(new THREE.BoxGeometry(HOLDER_W, HOLDER_W, HOLDER_H), solid("#3f9d6b"));
     holder.position.set(pos.x, pos.y, HOLDER_H / 2); scene.add(holder);
   }
+  // 걸레: 1,0 칸에 평평하게 (납작한 25 cm 천, wipe_move)
+  { const mop = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.008), solid("#e8d98a")); mop.position.set(MOP.x, MOP.y, 0.004); scene.add(mop); }
   // 1,3 칸: 통 + 뚜껑 (lid_open). 뚜껑은 위에서 잡는 점(z)에 얇은 원판으로 표시
   // 정답 위치의 받는 병 (bottle.urdf: 높이 190, 몸통 지름 65 x 165, 목 지름 50). 원점 = 병 높이의 가운데. 위에 뚜껑
   const jar = new THREE.Group();
@@ -263,21 +266,7 @@ export function createBench(host) {
   setFingers(OPEN_X);
 
   // ---- 병 ----
-  function makeBottle(key) {          // 투명한 유리병(몸통+목) + 안의 시약 + 마개. 원점 = 병 높이의 가운데. 자식 순서(몸통, 목, 시약, 마개)는 setPicked 가 시약(2번)을 씀
-    const g = new THREE.Group(), c = BOTTLE_H / 2;               // 바닥 -> 원점 거리
-    const bodyM = new THREE.Mesh(cylZ(BOTTLE_R, BOTTLE_R, BOTTLE_BODY_H), glass()); bodyM.position.z = BOTTLE_BODY_H / 2 - c;
-    const neckH = BOTTLE_H - BOTTLE_BODY_H;
-    const neck = new THREE.Mesh(cylZ(NECK_R, NECK_R, neckH), glass()); neck.position.z = BOTTLE_BODY_H + neckH / 2 - c;
-    const liqH = 0.11;
-    const liquid = new THREE.Mesh(cylZ(BOTTLE_R - 0.003, BOTTLE_R - 0.003, liqH), new THREE.MeshBasicMaterial({ color: COLORS[key], transparent: true, opacity: 0.92 }));
-    liquid.position.z = 0.004 + liqH / 2 - c;
-    const cap = new THREE.Mesh(cylZ(NECK_R + 0.003, NECK_R + 0.003, 0.008), solid("#1b222b")); cap.position.z = BOTTLE_H - 0.004 - c;
-    g.add(bodyM, neck, liquid, cap);
-    g.position.copy(SLOT[key]).z += BOTTLE_HALF;
-    scene.add(g);
-    return g;
-  }
-  function makeCup(key) {             // 붓는 컵: 위가 넓은 원뿔대(속 빈, 위 열림) + 바닥 + 안의 자갈. 자식 순서(몸, 바닥, 자갈)는 setPicked 가 자갈(2번)을 씀
+  function makeCup(key, bottomZ = CUP_BOTTOM_Z) {             // 붓는 컵: 위가 넓은 원뿔대(속 빈, 위 열림) + 바닥 + 안의 자갈. 자식 순서(몸, 바닥, 자갈)는 setPicked 가 자갈(2번)을 씀
     const g = new THREE.Group(), c = CUP_H / 2, wall = 0.002;
     const cupM = new THREE.MeshBasicMaterial({ color: "#4099f2", transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
     const body = new THREE.Mesh(cylZ(CUP_D1 / 2, CUP_D0 / 2, CUP_H, 48, true), cupM);
@@ -286,15 +275,15 @@ export function createBench(host) {
     const liquid = new THREE.Mesh(cylZ((dm(wall + liqH) - 2 * wall) / 2, (dm(wall) - 2 * wall) / 2, liqH), new THREE.MeshBasicMaterial({ color: COLORS[key], transparent: true, opacity: 0.92 }));
     liquid.position.z = wall + liqH / 2 - c;
     g.add(body, floor, liquid);
-    g.position.copy(SLOT[key]).z = CUP_HALF;
+    g.position.copy(SLOT[key]).z = bottomZ + CUP_H / 2;
     scene.add(g);
     return g;
   }
-  const bottles = { cuso4: makeCup("cuso4"), methyl: makeCup("methyl"), extra: makeBottle("extra") };
+  const bottles = { cuso4: makeCup("cuso4"), methyl: makeCup("methyl"), extra: makeCup("extra", 0) };      // C(0,2)는 받침 없이 바닥에
   const gripZ0 = bottle00.z / 1000;      // 병을 옆에서 잡는 높이 (통 0,0 의 Z)
   bottles.cuso4.userData.grip = CUP_HALF - (gripZ0 - CUP_GRIP_DOWN);   // 컵은 병보다 40 mm 아래를 잡는다
   bottles.methyl.userData.grip = CUP_HALF - (gripZ0 - CUP_GRIP_DOWN);
-  bottles.extra.userData.grip = BOTTLE_HALF - gripZ0;
+  bottles.extra.userData.grip = CUP_H / 2 - (gripZ0 - CUP_GRIP_DOWN);   // 바닥에 선 컵의 가운데
   // 잡는 점(TCP) 높이에서 물건 중심까지: 병은 옆에서 z 104.7 mm, 통도 같은 높이, 뚜껑은 위에서 204.3 mm
   const item = (obj, grip, width) => ({ obj, grip, width, home: { x: obj.position.x, y: obj.position.y, z: obj.position.z } });
   const gripZ = bottle00.z / 1000;
@@ -310,7 +299,7 @@ export function createBench(host) {
   // ---- 라벨 (DOM) ----
   const labelBox = host.querySelector(".stage-labels");
   const mk = (cls, text = "") => { const d = document.createElement("div"); d.className = "tag " + cls; d.textContent = text; labelBox.append(d); return d; };
-  const tagCu = mk("tag-cu", "A 컵"), tagMo = mk("tag-mo", "B 컵"), tagExtra = mk("tag-mo", "C 병"), tagAnswer = mk("tag-answer", "정답 위치");   // 칸 좌표(0,0 등)는 화면에 쓰지 않는다
+  const tagCu = mk("tag-cu", "A 컵"), tagMo = mk("tag-mo", "B 컵"), tagExtra = mk("tag-mo", "C 컵"), tagAnswer = mk("tag-answer", "정답 위치"), tagLid = mk("tag-lid", "뚜껑 놓는 곳"), tagMop = mk("tag-mop", "걸레");   // 칸 좌표(0,0 등)는 화면에 쓰지 않는다
   const tagAct = mk("tag-act");
 
   const proj = new THREE.Vector3();
@@ -327,8 +316,10 @@ export function createBench(host) {
     renderer.render(scene, camera);
     bottles.cuso4.getWorldPosition(wp); place(tagCu, wp.add(V(0, 0, 0.09)));
     bottles.methyl.getWorldPosition(wp); place(tagMo, wp.add(V(0, 0, 0.09)));
-    bottles.extra.getWorldPosition(wp); place(tagExtra, wp.add(V(0, 0, 0.125)));
+    bottles.extra.getWorldPosition(wp); place(tagExtra, wp.add(V(0, 0, 0.09)));
     place(tagAnswer, V(ANSWER.x, ANSWER.y, 0.04));
+    place(tagLid, V(LID_SPOT.x, LID_SPOT.y, 0.04));
+    place(tagMop, V(MOP.x, MOP.y, 0.03));
     tool.getWorldPosition(wp); place(tagAct, wp, 22, -26);
     requestAnimationFrame(frame);
   }

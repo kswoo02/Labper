@@ -13,6 +13,7 @@ import threading
 
 from backup import Backup
 from run_listener import RunListener, RunRecorder
+from record_listener import RecordListener
 from run_status import write_status
 from uploader import Uploader, config_from_env
 from weight import append_history, write_weight
@@ -51,6 +52,8 @@ def main():
     rec = RunRecorder(RUNS_DIR, on_closed=q.put if up.enabled else None, on_weight=weighed)
     listener = RunListener(rec)
     listener.start()
+    records = RecordListener()          # 로봇이 /labper/record 로 알린 기록 줄을 PostgreSQL 에 씀
+    records.start()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     print(f"[collector] 시작: /labper/run 을 기다림, 저장 폴더 {RUNS_DIR}, MinIO 업로드 {'켜짐' if up.enabled else '꺼짐(RD2_S3_* 없음)'}", flush=True)

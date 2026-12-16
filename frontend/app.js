@@ -155,6 +155,14 @@ function renderSteps() {
 function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;
   const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
+  if (snap.state === "ready" && snap.external) {          // 다른 곳(터미널·HMI)에서 돌리는 중: 맨 위에도 지금 하는 일을 보여 준다 (아래 단계 표시와 같은 기준)
+    const x = snap.external, at = snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]);
+    const step = x.step ? `${x.step}${x.total ? "/" + x.total : ""}단계 ` : "";
+    setHero("running", at >= 0 ? snap.steps[at].label : (x.part || x.label || "진행 중"),
+      `${at >= 0 ? `${at + 1}/${total}단계 · ` : ""}${step}${x.text || "시작하는 중"} · 다른 곳에서 진행 중`);
+    $("pcount").textContent = Math.max(at, 0); $("ptotal").textContent = total;
+    return;
+  }
   let now = "", sub = "";
   if (snap.estop_pending) {        // 비상정지를 보냈고 로봇이 멈췄는지 확인하는 중: 확인되면 비상정지 화면으로 바뀐다
     setHero("error", "비상정지 확인 중", "로봇이 멈췄는지 컨트롤러에 묻고 있습니다");
@@ -189,6 +197,18 @@ function renderHero() {
   $("pcount").textContent = snap.done; $("ptotal").textContent = total;
 }
 
+// 컨트롤러가 낸 경고·오류(코드와 설명)를 맨 위에 보여 준다. 닫으면 그 알람만 숨기고, 새 알람이 오면 다시 뜬다
+let alarmClosed = 0;
+$("alarm-close").onclick = () => { alarmClosed = (snap.alarm || {}).id || 0; renderAlarm(); };
+function renderAlarm() {
+  const a = snap.alarm, box = $("alarm");
+  box.hidden = !a || a.id === alarmClosed;
+  if (box.hidden) return;
+  box.dataset.lv = a.level;
+  $("alarm-level").textContent = `로봇 ${a.level}`;
+  $("alarm-text").textContent = `코드 ${a.code}${a.text ? " · " + a.text : ""}`;
+}
+
 // 다른 프로그램(전체 과정 등)이 도는 중이면 어느 작업의 어느 부분·단계인지 맨 위에 보여 준다
 function renderExternal() {
   const x = snap.external, box = $("ext");
@@ -209,6 +229,7 @@ function renderResult() {
 }
 
 function render() {
+  renderAlarm();
   renderExternal();
   renderResult();
   renderHero();

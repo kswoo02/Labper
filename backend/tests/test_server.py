@@ -46,6 +46,14 @@ def app(monkeypatch):
     return l
 
 
+def test_alarm_in_snapshot(app):
+    """컨트롤러 알람이 있으면 화면용 snapshot 에 코드·설명이 실리고, 없으면 None"""
+    assert app.snapshot()["alarm"] is None
+    app.driver.alarm = lambda: {"id": 1.0, "level": "오류", "group": 2, "code": 1908, "text": "속도 이상"}
+    a = app.snapshot()["alarm"]
+    assert (a["level"], a["code"], a["text"]) == ("오류", 1908, "속도 이상")
+
+
 def report(app, state, result="", phase="", message="", rid=None, wait=None):
     app.driver.runner = {"state": state, "id": rid or app.run_id, "result": result, "phase": phase, "message": message,
                          "waiting": wait is not None, "wait_what": wait or ""}

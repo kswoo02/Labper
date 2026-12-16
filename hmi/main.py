@@ -35,8 +35,7 @@ BAND_GREEN, BAND_RED = "#4CC9F0", "#FF7A7A"     # 짙은 회색 띠 위에서 �
 from ros_worker import RosWorker as RobotWorker
 from gripper import GripperReader
 from trend_page import TrendPage
-from j5_page import J5Page
-from weight_page import WeightPage
+from cup_page import CupPage, CupPourPage, CupWeightPage
 from weight_store import last_weight, weight_line
 from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, remaining_seconds
@@ -712,8 +711,9 @@ class MainWindow(QMainWindow):
         self.analysis_tabs = QTabWidget()
         self.analysis_tabs.addTab(self._scrollable(RunsPage()), "실행 기록")
         self.analysis_tabs.addTab(self._scrollable(TrendPage()), "추이")
-        self.analysis_tabs.addTab(self._scrollable(WeightPage()), "무게 추정")
-        self.analysis_tabs.addTab(self._scrollable(J5Page()), "붓는 양 추정")
+        self.analysis_tabs.addTab(self._scrollable(CupWeightPage()), "무게 추정")
+        self.analysis_tabs.addTab(self._scrollable(CupPourPage()), "붓는 양 추정")
+        self.analysis_tabs.addTab(self._scrollable(CupPage()), "컵 붓기")
         return self.analysis_tabs
 
     def _alarm_visible(self):

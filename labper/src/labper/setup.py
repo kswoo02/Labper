@@ -29,6 +29,7 @@ setup(
     entry_points={
         "console_scripts": [
             "key_move = labper.key_move:main",
+            "pg_import = labper.pg_import:main",
             "slot_move = labper.slot_move:main",
             "lid_open = labper.lid_open:main",
             "pour_move = labper.pour_move:main",

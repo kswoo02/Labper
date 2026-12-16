@@ -65,6 +65,7 @@ class Labper:
             "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
+            "alarm": self.driver.alarm() if self.driver and hasattr(self.driver, "alarm") else None,   # 컨트롤러 경고·오류 (코드와 설명), 없으면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
             "bottles": read_bottles(),     # A·B 병마다 마지막으로 잰 무게 (화면 표시)
         }

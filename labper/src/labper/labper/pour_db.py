@@ -65,6 +65,15 @@ STEP_COLUMNS = """
 """
 
 
+def _to_pg(kind, row):
+    """수집기로 알림 (/labper/record -> PostgreSQL). labper/record_pub.py. 실패해도 조용히"""
+    try:
+        from labper import record_pub
+        record_pub.publish({"send_run": "run", "send_step": "step"}.get(kind, kind), row)
+    except Exception:
+        pass
+
+
 def db_path():
     env = os.environ.get("RD2_POUR_DB")
     if env:
@@ -139,6 +148,7 @@ def save(run_id, started_at, auto, result, error, total_s, motion_s, before, aft
             names = ", ".join(row)
             db.execute(f"INSERT OR REPLACE INTO pour_runs ({names}) VALUES ({', '.join('?' * len(row))})",
                        list(row.values()))
+        _to_pg("send_run", row)
         return path, row
     except (sqlite3.Error, OSError) as e:
         return None, str(e)
@@ -156,6 +166,7 @@ def save_step(run_id, step):
             names = ", ".join(row)
             db.execute(f"INSERT OR REPLACE INTO pour_target_steps ({names}) VALUES ({', '.join('?' * len(row))})",
                        list(row.values()))
+        _to_pg("send_step", row)
         return path, None
     except (sqlite3.Error, OSError) as e:
         return None, str(e)
