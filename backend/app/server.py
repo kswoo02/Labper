@@ -43,9 +43,9 @@ class Labper:
         self.lock = threading.Lock()          # 로봇 호출 직렬화
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
-        self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_abc a= b=)
+        self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_test a= b=)
         self.picked = list(DEFAULT_PICKED)    # 부을 컵 자리 두 개
-        self.cups = dict(DEFAULT_CUPS)        # 자갈 담은 컵 무게 g, 컵 포함 (full_abc cup_a= cup_b=)
+        self.cups = dict(DEFAULT_CUPS)        # 자갈 담은 컵 무게 g, 컵 포함 (full_test cup_a= cup_b=)
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수
         self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)

@@ -256,7 +256,7 @@ function render() {
 }
 
 $("start").onclick = () => {
-  if (confirm(`${pickedText((n, k) => `${n} 컵 (${snap.cups[k]} g) 에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 받는 통과 로봇 사이 칸 (2,3) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵 (${snap.cups[k]} g) 에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (1,2) 칸 (C 자리와 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];

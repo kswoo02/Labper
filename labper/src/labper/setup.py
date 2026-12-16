@@ -36,7 +36,6 @@ setup(
             "shake_move = labper.shake_move:main",
             "full_process = labper.full_process:main",
             "full_test = labper.full_test:logged",
-            "full_abc = labper.full_abc:logged",
             "full_fast = labper.full_fast:main",
             "web_runner = labper.web_runner:main",
             "pour_unit = labper.pour_unit:main",

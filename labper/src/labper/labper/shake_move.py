@@ -61,7 +61,6 @@ TWIST_VEL, TWIST_ACC = 220.0, 600.0   # J6 회전 속도 (deg/s, deg/s^2). M0609
 CLEAR = 30.0           # 이동하는 동안 그리퍼(와 잡은 통)가 병과 이만큼(mm) 이상 떨어져야 함
 BOTTLE_R = 31.65       # 병 몸통 반지름 (지름 63.3)
 # 실제로 놓여 있는 병: A(0,0), B(1,0), 빈 통(3,1). 다른 칸에 병을 놓으면 여기에 추가할 것
-CHECK_JUMP = True               # 관절값이 기준과 크게 다르면 (팔 모양) 멈출지. full_abc 만 끔 (12-16 사용자)
 BOTTLES = [A_X[:2], B_X[:2], BODY_X[:2]]
 
 
@@ -158,7 +157,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
         if abs(q[4]) < WRIST_MIN:
             raise RuntimeError(f"{name} 이 손목 특이점 근처: J5 {q[4]:.1f}°")
         jump = max(abs(v - p) for v, p in zip(q, ref_j))
-        if CHECK_JUMP and jump > jump_limit:
+        if jump > jump_limit:
             raise RuntimeError(f"{name} 관절값이 기준과 {jump:.0f}° 다름 (팔 모양이 바뀜)")
         return q
 

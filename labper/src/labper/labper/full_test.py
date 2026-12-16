@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # full_test: full_process 시험본 (2026-12-15 사용자). 순서·옵션은 full_process 와 같고, 필요 없는 동선만 뺐음. 좌표 개선도 여기서.
+#   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (1,2) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
+#   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 통 확인부터 다시 함
 #   full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
 #   뺀 것:
 #     A/B 확인 끝   : 시작좌표로 복귀 -> 없앰. 마지막 병 위에서 바로 통 위로
@@ -20,6 +22,7 @@
 #
 # [실행] full_process 와 같은 옵션
 #   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
+#   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (1,2) 에 놓음: 그 칸을 비울 것 (lid=23 이면 (2,3))
 #   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
 #   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 5초 세고 출발해 걸레질까지 끝까지 (컵 무게도 안 물음 -> cup_a= cup_b= 로 줄 것)
 #                                                       충돌 복구, 뚜껑이 높은 곳에서 멈춤 같은 안전 확인은 그대로 Enter 를 기다림
@@ -32,6 +35,7 @@
 # ============================================================
 import datetime
 import builtins
+import contextlib
 import os
 import sys
 import time
@@ -50,13 +54,54 @@ from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 # shake_move.START_UP_Z = 450.0                    # 시작좌표 위 높이
 # pour_move.POUR_X = [605.13, -130.49, 271.59, 155.59, -88.06, -93.56]   # 붓기 위치 (실제 도착은 Z +10)
 
-# --- (0,2) 병 좌표 (12-15 사용자가 key_move 로 땀). 값만 넣어 둠, 아직 쓰는 동작 없음 ---
-# 나중에 PC 에서 (0,0)=A, (0,1)=B, (0,2) 중 두 개를 골라 지금과 같은 붓기 위치에서 부을 때 씀
-# DOWN 까지 내려온 뒤 똑바로 STOP 까지 올라와 멈춤 (X, Y, 자세 같고 Z 만 155.3 mm 차이)
-BOTTLE_02_DOWN_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]
-BOTTLE_02_DOWN_J = [-10.73, 39.50, 119.06, -9.26, -67.94, 93.65]
-BOTTLE_02_STOP_X = [717.50, -77.01, 259.05, 178.04, -90.82, -89.53]
-BOTTLE_02_STOP_J = [-10.72, 18.94, 115.66, -12.22, -44.40, 99.03]
+# --- 컵 자리 A (0,0), B (0,1), C (0,2) 중 두 개를 골라 부음 (12-16 사용자) ---
+SITES = "ABC"                                        # 붓는 순서. C 하나만 부으면 시작좌표를 거침 (뚜껑 놓은 곳 -> C 는 받는 통과 44 mm 로 가까움, 계산)
+MAX_CUPS = 2
+shake_move.BOTTLES.append(pour_move.C_X[:2])         # 통·뚜껑을 옮기는 길 검사에 C 자리도 넣음 (병 높이로 봐서 넉넉함)
+wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)           # 걸레질은 C 받침을 피해 감 (안 고른 컵도 꽂혀 있을 수 있어 늘)
+wipe_move.SKIP_CELLS.add((0, 3))                     # C 받침에 막혀 닿는 길이 없음 -> (0,2), (0,3) 은 안 닦음
+
+# --- 뚜껑 놓는 자리: 예전 자리 (0,2) 가 C 자리라 옮김 (12-16 사용자). 높이·손목 방향은 예전 자리와 같고 관절값은 계산값 ---
+# 늘 (1,2) (12-16 사용자: C 컵을 잡을 때도 안 부딪힘. 계산으로는 그리퍼가 뚜껑 위 약 10 mm). lid=23 을 주면 (2,3)
+# (2,3) 은 바로 앞이 받는 통이라 물러나는 곳이 로봇 쪽이 아니라 똑바로 340 mm 위 (200, 225 면 통에 걸림, 계산)
+# 이름 -> (좌표, 관절값, 로봇 쪽으로 물러나는 거리, 위로). 관절값은 실행할 때 fkin 으로 5 mm 안인지 다시 봄 (lid_open, lid_close)
+LID_PLACES = {
+    "12": ([568.0, -79.0, 20.44, 122.66, -177.32, -51.45], [-7.62, 32.47, 78.34, -2.19, 67.47, -180.93], 200.0, 225.0),
+    "23": ([418.0, -229.0, 20.44, 122.66, -177.32, -51.45], [-28.82, 19.78, 97.86, -1.45, 60.01, -202.24], 0.0, 340.0),
+}
+LID_FILE = os.path.join(pour_move.LOG_DIR, "lid_place.txt")   # 열 때 놓은 자리. 다 닫으면 지움 (part=lid 로 따로 닫을 때 씀)
+lid_at = ["12"]                                               # 이번 실행의 뚜껑 자리 (main 에서 정함)
+
+
+def saved_lid():
+    """지난 열기에서 뚜껑을 놓은 자리 ("12", "23"). 놓아 둔 것이 없으면 None"""
+    try:
+        with open(LID_FILE) as f:
+            name = f.read().strip()
+    except OSError:
+        return None
+    return name if name in LID_PLACES else None
+
+
+def choose_lid(chosen, want):
+    """뚜껑 자리를 정함. want = lid= 옵션 (없으면 None). 열지 않고 닫기만 하면 지난번에 놓은 자리"""
+    if want is not None and want not in LID_PLACES:
+        raise ValueError("lid= 는 12 나 23")
+    return want or (None if "open" in chosen else saved_lid()) or "12"
+
+
+@contextlib.contextmanager
+def lid_place(module):
+    """lid_open / lid_close 의 뚜껑 놓는 자리를 이 안에서만 바꿈 (걸레질도 lid_close 의 옛 값을 기준 자세로 써서 되돌려야 함)"""
+    names = ("PLACE_X", "PLACE_J", "PLACE_BACK", "PLACE_HIGH")
+    keep = [getattr(module, n) for n in names]
+    for n, v in zip(names, LID_PLACES[lid_at[0]]):
+        setattr(module, n, list(v) if isinstance(v, list) else v)
+    try:
+        yield
+    finally:
+        for n, v in zip(names, keep):
+            setattr(module, n, v)
 
 
 def open_lid(node, auto, log, short=False):
@@ -68,7 +113,18 @@ def open_lid(node, auto, log, short=False):
         raise RuntimeError("labper 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash")
     lid_open.BODIES = {}
     run_signal.phase("open 뚜껑 열고 내려놓기")    # lid_open 은 자기 단계 신호를 내지 않음
-    lid_open.run(node, 1, auto, None, 1.0, None, short=short)
+    os.makedirs(pour_move.LOG_DIR, exist_ok=True)
+    with open(LID_FILE, "w") as f:                # 놓기 전에 적음 (놓은 뒤 멈춰도 남게)
+        f.write(lid_at[0])
+    with lid_place(lid_open):
+        lid_open.run(node, 1, auto, None, 1.0, None, short=short)
+
+
+def close_lid(node, auto, log, **kw):
+    with lid_place(lid_close):
+        lid_close.run(node, auto, log, **kw)
+    if os.path.exists(LID_FILE):
+        os.remove(LID_FILE)
 
 
 def wait_wipe_signal():
@@ -84,14 +140,14 @@ def write_wipe(log, res, err):
 
 PARTS = {
     "open": ("뚜껑 열고 내려놓기 (빈 통)", "open_", open_lid, lambda log, res, err: None),
-    "pour": ("컵 붓기 (A, B -> 빈 통, 목표량)", "", None, lambda log, res, err: log.finish(res, err, "통합 실행")),   # run 은 main 에서 (목표량)
-    "lid": ("뚜껑 닫기", "lid_", lid_close.run, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
+    "pour": ("컵 붓기 (A·B·C 중 고른 컵 -> 빈 통, 목표량)", "", None, lambda log, res, err: log.finish(res, err, "통합 실행")),   # run 은 main 에서 (목표량)
+    "lid": ("뚜껑 닫기", "lid_", close_lid, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
     "shake": ("통 잡고 기울여 섞기", "shake_", shake_move.run,
               lambda log, res, err: shake_move.write_run(log, res, err, "통합 실행")),
     "wipe": ("걸레질 (바닥 닦기)", "wipe_", None, write_wipe),            # run 은 main 에서 (옵션)
 }
 ORDER = ["open", "pour", "lid", "shake", "wipe"]
-WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 1,0)", "통": "빈 통 자리 (격자 3,1)"}
+WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 1,0)", "C": "C 자리 (격자 2,0)", "통": "빈 통 자리 (격자 3,1)"}
 
 
 class Missing(RuntimeError):
@@ -106,14 +162,14 @@ def check_bottles(node, auto, chosen, goals):
     if not need:                                         # 걸레질만: 확인할 통 없음
         return
     found = {}
-    if need & {"A", "B"}:
+    if need & set(SITES):
         with cup_pour.full_coords():                     # 컵 높이에서 잡아 봄 (12-16)
-            pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in "AB" if b in need), check=found,
+            pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in SITES if b in need), check=found,
                           to_home="통" not in need)
     if "통" in need:
         shake_move.run(node, auto, RunLog(auto, prefix="check_"), check=found,
-                       short={"above": bool(need & {"A", "B"}), "stay": "open" in chosen})
-    missing = [b for b in ("A", "B", "통") if b in found and not found[b]]
+                       short={"above": bool(need & set(SITES)), "stay": "open" in chosen})
+    missing = [b for b in (*SITES, "통") if b in found and not found[b]]
     if missing:
         print("\n" + "!" * 60, flush=True)
         for b in missing:
@@ -163,7 +219,7 @@ def main():
             for a in sys.argv[1:]]   # non_stop 처럼 써도 됨 (12-14 사용자가 non_stop 으로 쳐서 Enter 단계 실행이 됨)
     bad = [a for a in args if "=" not in a and a not in WORDS and not a.startswith("-")]
     if bad:   # 모르는 말은 조용히 무시하지 않고 멈춤 (잘못 쳐서 auto 가 꺼진 채 도는 일 막기)
-        sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, part=..., 걸레질 옵션 press= 등)")
+        sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, c=, part=..., 걸레질 옵션 press= 등)")
     nonstop = "nonstop" in args      # 시작 Enter 도 없이 5초 세고 출발
     auto = "auto" in args or nonstop
     chosen = ORDER
@@ -183,20 +239,23 @@ def main():
             sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_test ... (걸레질 옵션)") + f"  ({e})")
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
+    want_lid = opts.pop("lid", None)
     goals, cups = {}, {}
     if "pour" in chosen:
         usage = ("쓰는 법: full_test a=50 b=50 [cup_a=198] [cup_b=198] [auto|nonstop] [part=...]  "
-                 "(a·b = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. cup_a·cup_b = 자갈 담은 컵 무게 g, 컵 포함)")
+                 "(a·b·c 중 두 개까지 = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. cup_a·cup_b·cup_c = 자갈 담은 컵 무게 g, 컵 포함)")
         try:
-            for k in ("a", "b"):
+            for k in SITES.lower():
                 if k in opts:
                     goals[k.upper()] = float(opts.pop(k))
                 if f"cup_{k}" in opts:
                     cups[k.upper()] = float(opts.pop(f"cup_{k}"))
         except ValueError as e:
             sys.exit(usage + f"  ({e})")
+        if len(goals) > MAX_CUPS:
+            sys.exit(usage + f"  (컵은 {MAX_CUPS} 개까지)")
         if not goals or opts or set(cups) - set(goals) or not all(10 <= g <= 150 for g in goals.values()):
-            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b 는 10~150 g, cup_a·cup_b 는 붓는 컵만)"))
+            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b·c 는 10~150 g, cup_a·cup_b·cup_c 는 붓는 컵만)"))
         normal = cup_pour.CUP_STD + cup_pour.CUP_G
         for k, g in goals.items():
             low = max(40.0, g + 10.0) + cup_pour.CUP_G
@@ -222,6 +281,17 @@ def main():
               + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:
         sys.exit(f"모르는 옵션: {', '.join(opts)}")
+
+    try:
+        lid_at[0] = choose_lid(chosen, want_lid)
+    except ValueError as e:
+        sys.exit(str(e))
+    if "open" in chosen or "lid" in chosen:
+        print(f"뚜껑 놓는 자리: 격자 ({lid_at[0][0]},{lid_at[0][1]})  x {LID_PLACES[lid_at[0]][0][0]:g}, y {LID_PLACES[lid_at[0]][0][1]:g}", flush=True)
+
+    # 팔 모양(관절값 차이) 검사는 C 컵을 부을 때만 끔 (12-16 사용자): C 위 -> 붓는 곳은 첫 칸에 J4 가 30° 돌아 기준 20° 에 걸리지만
+    # 촘촘히 보면 이어지는 길임 (계산). 도달·관절 한계·손목 특이점 검사는 그대로
+    pour_move.CHECK_JUMP = "C" not in goals
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("full_test", namespace=ROBOT_ID)
@@ -264,7 +334,7 @@ def main():
             prev = chosen[k - 2] if k > 1 else None
             nxt = chosen[k] if k < len(chosen) else None
             kw = {"open": {"short": "nocheck" not in args},     # 통 확인이 시작좌표 위(Z 450)에서 끝나 있음
-                  "pour": {"from_here": prev == "open", "to_home": nxt != "lid", "skip_open": prev == "open"},
+                  "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open"},   # C 하나만이면 시작좌표를 거침
                   "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe"},
                   "wipe": {"from_here": True}}.get(name, {})    # 어디서든 지금 자리에서 검사한 관절 이동 (part=wipe 로 다시 할 때도)
             print(f"\n========== [{k}/{len(chosen)}] {title} ==========", flush=True)

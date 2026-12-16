@@ -1,18 +1,18 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_abc(컵 붓기, 닦기까지)를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
+# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_test(컵 붓기, 닦기까지)를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
 #   /labper/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake","wipe"],"a":50,"b":50,"cup_a":198,"cup_b":198,"resume":true} / {"type":"stop"} / {"type":"resume"}
-#                  붓기(pour)가 있으면 a·b(컵마다 쏟을 자갈 g, 10~150) 중 하나 이상 있어야 함 -> full_abc a= b= 로 넘김
+#                  붓기(pour)가 있으면 a·b(컵마다 쏟을 자갈 g, 10~150) 중 하나 이상 있어야 함 -> full_test a= b= 로 넘김
 #                  c (C 자리) 도 됨. 셋 중 두 개까지
-#                  cup_a·cup_b·cup_c: 자갈 담은 컵 무게 (g, 컵 18 g 포함). 없으면 full_abc 가 198 로 봄
+#                  cup_a·cup_b·cup_c: 자갈 담은 컵 무게 (g, 컵 18 g 포함). 없으면 full_test 가 198 로 봄
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
 #   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
-# 실행은 `ros2 run labper full_abc nonstop part=.. a=.. b=.. cup_a=.. cup_b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
-# 중단은 Ctrl+C(SIGINT): full_abc 가 로봇을 멈추고 끝낸다.
+# 실행은 `ros2 run labper full_test nonstop part=.. a=.. b=.. cup_a=.. cup_b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
+# 중단은 Ctrl+C(SIGINT): full_test 가 로봇을 멈추고 끝낸다.
 # 터미널 입력을 닫아 두므로, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
 # !! 이 노드가 켜져 있으면 웹에서 로봇을 움직일 수 있다. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
 #
-# [실행] (full_abc 와 같은 준비. labper 도 source 할 것)
+# [실행] (full_test 와 같은 준비. labper 도 source 할 것)
 #   ros2 run labper web_runner
 # ============================================================
 import collections
@@ -24,10 +24,10 @@ import tempfile
 import threading
 import time
 
-COMMAND = ["ros2", "run", "labper", "full_abc"]     # 12-16 사용자: 웹에서도 컵 통합 실행을
+COMMAND = ["ros2", "run", "labper", "full_test"]     # 12-16 사용자: 웹에서도 컵 통합 실행을
 PARTS = ("open", "pour", "lid", "shake", "wipe")
-GOAL_MIN, GOAL_MAX = 10, 150     # full_abc 가 받는 컵마다 쏟는 양 (g)
-CUP_G, CUP_MAX, CUP_STD = 18, 318, 198   # 빈 컵, 자갈 담은 컵 최대, 안 줬을 때 full_abc 가 보는 무게 (g, 컵 포함)
+GOAL_MIN, GOAL_MAX = 10, 150     # full_test 가 받는 컵마다 쏟는 양 (g)
+CUP_G, CUP_MAX, CUP_STD = 18, 318, 198   # 빈 컵, 자갈 담은 컵 최대, 안 줬을 때 full_test 가 보는 무게 (g, 컵 포함)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
 STOP_S = 10.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15)
