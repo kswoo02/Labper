@@ -77,7 +77,7 @@ SIM_OPEN_RAD, SIM_CLOSED_RAD = -0.558505, 0.785398   # 가상 그리퍼(gripper_
 SIM_RAG_W = 5.0                    # 가상 로봇에서 걸레를 집었을 때 보여 줄 폭 (mm, 그림용)
 DOWN_STIFF = [1000.0, 1000.0, 1000.0, 200.0, 200.0, 200.0]   # lid_close 의 DOWN_STIFF 와 같음
 WIPE_STIFF = [3000.0, 3000.0, 500.0, 200.0, 200.0, 200.0]    # 문지를 때: 옆으로는 단단히(길을 따라), 위아래는 부드럽게
-SIDE_N = 30.0                      # 문지르는 동안 옆 힘이 이보다 크면 어딘가에 걸린 것으로 보고 멈춤 (N)
+SIDE_N, SIDE_N_FAST, FAST_RUB = 30.0, 40.0, 250.0   # 문지르는 동안 옆 힘이 이보다 크면 걸린 것으로 보고 멈춤 (N). 문지르는 속도가 FAST_RUB 보다 빠르면 옆 힘 기준 40 N (12-16 사용자: 36 -> 40). 12-16 350 mm/s 에서 묶음 1 줄 4 가 늘 26~31 N (걸린 것 없이 18:23 에 31 N 으로 멈춤)
 RISE_MAX, SINK_MAX = 15.0, 8.0     # 문지르는 동안 바닥보다 이만큼 위로 뜨거나 아래로 들어가면 멈춤 (mm)
 POLL = 0.15                        # 문지르는 동안 읽는 간격 (s). 힘과 위치를 번갈아 읽어 각각 약 3 번/s
 FAST, SLOW = 120.0, 50.0           # 빈 공간 직선 이동 / 바닥·받침 근처 (mm/s). pour_move 의 FAST·SLOW 와 같음 (12-15 80/30 에서 올림)
@@ -976,7 +976,7 @@ def run(node, auto, log, groups, opt, out):
                         append_csv("wipe_move.csv", {"실행ID": log.id, "시각": datetime.datetime.now().strftime("%H:%M:%S.%f")[:-3],
                                                      "묶음": k, "줄": i, "Fx(N)": round(f[0], 2), "Fy(N)": round(f[1], 2),
                                                      "Fz(N)": round(f[2], 2), "옆 힘(N)": round(side, 2)})
-                        if side > SIDE_N:
+                        if side > (SIDE_N_FAST if vel > FAST_RUB else SIDE_N):
                             halt()
                             raise RuntimeError(f"옆 힘 {side:.0f} N: 어딘가에 걸림 (묶음 {k} 줄 {i})")
                     else:

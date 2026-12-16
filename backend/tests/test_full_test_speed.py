@@ -1,4 +1,4 @@
-"""full_test speed= : 빈손 이동만 빨라지고, 든 이동·내려놓기·무게 재기·붓기 속도는 그대로여야 한다."""
+"""full_test speed= : 이동은 빨라지고(든 이동도 full_fast 값까지), 무게 재기·붓기·돌리기·닿기 속도는 그대로여야 한다."""
 import re
 from pathlib import Path
 
@@ -13,21 +13,35 @@ KEEP = ("VEL_J", "ACC_J", "FAST", "SLOW", "CARRY", "WEIGH_J", "WEIGH_LINE", "POU
 
 @pytest.fixture(autouse=True)
 def restore():
+    from labper import full_fast
     old = [(m, m.FREE_J, m.FREE_LINE) for m in MODS]
+    vals = [(m, {n: getattr(m, n) for n in v}) for m, v in full_fast.FAST_VALUES]
     yield
     for m, j, l in old:
         m.FREE_J, m.FREE_LINE = j, l
+    for m, v in vals:
+        for n, x in v.items():
+            setattr(m, n, x)
+    full_test.FAST_DONE = False
 
 
 def test_default_is_the_same_as_before():
     assert all(m.FREE_J == m.VEL_J and m.FREE_LINE == m.FAST for m in MODS)
 
 
-def test_only_free_moves_change():
-    before = {(m.__name__, k): getattr(m, k) for m in MODS for k in KEEP if hasattr(m, k)}
+def test_speed_100_moves_fast_but_keeps_the_work_slow():
+    work = ("WEIGH_J", "WEIGH_LINE", "POUR_SLOW", "POUR_DOWN", "TWIST_VEL", "DOWN_VEL", "TURN_VEL", "TURN_LINE", "TURN_ACC", "TAP_VEL")
+    before = {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
+    full_test.set_speed("100")
+    assert all((m.FREE_J, m.FREE_LINE) == (90.0, 1000.0) for m in MODS)
+    assert pour_move.CARRY == 300 and pour_move.SLOW == 200 == shake_move.SLOW and shake_move.FAST == 1000 and lid_open.FAST == 1000
+    assert before == {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
+
+
+def test_speed_is_not_raised_twice_under_full_fast():
+    full_test.FAST_DONE = True
     full_test.set_speed("50")
-    assert all((m.FREE_J, m.FREE_LINE) == (75.0, 500.0) for m in MODS)
-    assert before == {(m.__name__, k): getattr(m, k) for m in MODS for k in KEEP if hasattr(m, k)}
+    assert pour_move.CARRY == 120 and (pour_move.FREE_J, pour_move.FREE_LINE) == (45.0, 500.0)
 
 
 def test_never_slower_than_before():
@@ -54,12 +68,6 @@ def test_fast_descent_ends_above_the_cup_and_the_bottle():
         assert cup_pour.GRIP_TO_LIP + 30 <= pour_move.NEAR_UP < pour_move.LIFT
     assert pour_move.NEAR_UP == 160.0
     assert pour_move.MOUTH_Z - shake_move.BODY_X[2] + 30 <= shake_move.NEAR_UP < shake_move.LIFT
-
-
-def test_put_down_is_not_fast():
-    """full_test 는 speed= 를 써도 들고 내려놓을 때 전부 SLOW"""
-    full_test.set_speed("100")
-    assert not pour_move.QUICK_PUT and not shake_move.QUICK_PUT
 
 
 def test_full_fast_keeps_pour_weigh_turn_and_touch():

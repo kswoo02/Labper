@@ -17,12 +17,13 @@ import sys
 
 from labper import full_test, lid_close, lid_open, pour_move, shake_move, wipe_move
 
-LID = {"VEL_J": 150.0, "ACC_J": 300.0, "FAST": 1000.0, "SLOW": 200.0}     # 뚜껑 든 이동도 이 속도. 원래 20, 20, 60, 20
+JOINT_V, JOINT_A = 90.0, 180.0   # 관절 이동 (deg/s, deg/s²). 12-16 사용자: 70 % (105) -> 60 % 로 (처음 150, 300). 직선 이동은 그대로 100 %
+LID = {"VEL_J": JOINT_V, "ACC_J": JOINT_A, "FAST": 1000.0, "SLOW": 200.0}     # 뚜껑 든 이동도 이 속도. 원래 20, 20, 60, 20
 RUB = 350.0         # 걸레로 문지르는 속도 (mm/s). speed= 와 상관없이 늘 이 값 (12-16 사용자). full_test 는 70. 명령에 vel= 을 주면 그 값
 FAST_VALUES = [
     (lid_open, LID),
     (lid_close, LID),
-    (pour_move, {"SLOW": 200.0, "CARRY": 300.0, "QUICK_PUT": 1.0, "VEL_J": 150.0, "ACC_J": 300.0}),   # 컵. 원래 120, 관절 30 (걸레질의 관절 이동도 이 값을 씀)
+    (pour_move, {"SLOW": 200.0, "CARRY": 300.0, "QUICK_PUT": 1.0, "VEL_J": JOINT_V, "ACC_J": JOINT_A}),   # 컵. 원래 120, 관절 30 (걸레질의 관절 이동도 이 값을 씀)
     (shake_move, {"SLOW": 200.0, "FAST": 1000.0, "LIFT_V": 120.0, "QUICK_PUT": 1.0}),    # 통 든 이동. 원래 120, 들기 50
     (wipe_move, {"FAST": 1000.0, "SLOW": 200.0}),                         # 걸레 든 이동은 SLOW. 원래 120, 50
 ]
@@ -49,6 +50,7 @@ def main():
         sys.exit("speed= 는 1~100")
     print(f"빠른 시험 {pct:g} %: 컵·통·뚜껑·걸레 든 이동도 빠르게. 붓기·무게 재기·뚜껑 돌리기·내려놓는 끝은 그대로", flush=True)
     apply(pct / 100.0)
+    full_test.FAST_DONE = True
     parts = [a[5:].split(",") for a in sys.argv[1:] if a.startswith("part=")]
     if (not parts or "wipe" in parts[-1]) and not any(a.startswith("vel=") for a in sys.argv[1:]):
         sys.argv.append(f"vel={RUB:g}")

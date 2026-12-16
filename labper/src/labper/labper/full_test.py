@@ -21,7 +21,7 @@
 #            놓을 자리 앞 (뚜껑 위에서 바로 가면 든 뚜껑이 통에 부딪힘)  <- 12-15 가상 로봇 계산
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
-# [실행] full_process 와 같은 옵션
+# [실행] full_process 와 같은 옵션. 속도: speed=100 (1~100) 을 붙이면 작업 말고 이동이 full_fast 처럼 빨라짐, 안 붙이면 원래 속도
 #   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
 #   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (2,3) 에 놓음: 그 칸을 비울 것 (lid=12 면 (1,2))
 #   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
@@ -249,16 +249,20 @@ def wait_bottles(node, auto, chosen, goals):
             cup_pour.check_start(node)                   # 기다리는 동안 로봇·그리퍼가 바뀌었을 수 있음
 
 
-FREE_MAX_J, FREE_MAX_LINE = 150.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 12-14 full_fast 로 쓰던 값
+FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 WORDS = ("auto", "nonstop", "nocheck", "hold")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
 
 
+FAST_DONE = False     # full_fast 가 이미 든 이동 속도를 올렸으면 True (두 번 올리지 않게)
+
+
 def set_speed(text):
-    """speed=50 : 빈손 이동만 최대(관절 150°/s, 직선 1000 mm/s)의 50 % 로 (12-16 사용자). 원래 속도보다 느려지지는 않음.
-    컵·뚜껑·통을 들었을 때, 자리에 내리고 올릴 때, 무게 잴 때, 붓기, 걸레질은 원래 속도 그대로"""
+    """speed=50 : 이동 속도를 원래와 최대 사이 50 % 로 (1~100). 안 쓰면 원래 속도.
+    12-16 17:50 사용자: full_test 에서도 speed=100 을 쓸 수 있게 -> 빈손 이동(최대 관절 150°/s, 직선 1000 mm/s)에 더해
+    컵·통·뚜껑·걸레를 든 이동과 자리에 내리고 올리기도 full_fast 값까지 올림. 붓기·무게 재기·뚜껑 돌리기·닿기·걸레 문지르기·건네기는 그대로"""
     try:
         pct = float(text)
     except ValueError:
@@ -266,9 +270,12 @@ def set_speed(text):
     if not 1 <= pct <= 100:
         sys.exit("speed= 는 1~100 (빈손 이동 속도, 최대의 %)")
     from labper import lid_open
+    if not FAST_DONE:
+        from labper import full_fast
+        full_fast.apply(pct / 100)
     for m in (lid_open, pour_move, lid_close, shake_move):
         m.FREE_J, m.FREE_LINE = max(m.VEL_J, FREE_MAX_J * pct / 100), max(m.FAST, FREE_MAX_LINE * pct / 100)
-    print(f"빈손 이동 속도 {pct:g} % (관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
+    print(f"이동 속도 {pct:g} % (빈손 관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
 
 
 def skip_step_asks():
