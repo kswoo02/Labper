@@ -110,9 +110,10 @@ const SUBSTEPS = {
 };
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
 const subsOf = (a) => { const s = SUBSTEPS[a] || []; return typeof s === "function" ? s() : s; };
-let bottle = "", lastSub = { action: "", i: -1 };
+let bottle = "", lastSub = { action: "", i: -1 }, handNow = -1;      // handNow: 건네기 세부 단계 (1 잡지 마세요, 2 지금 잡으세요), 아니면 -1
 function liveStep() {
   const x = snap.external, action = x && PART_ACTION[x.part];
+  handNow = -1;
   if (!action) { bottle = ""; lastSub = { action: "", i: -1 }; return null; }
   const text = x.text || "", n = x.step || 0;
   let i = -1;
@@ -132,6 +133,7 @@ function liveStep() {
   if (action === "wipe") i = /^\[\d+\]/.test(text) ? 1 : lastSub.action === "wipe" && lastSub.i >= 1 ? 2 : 0;      // 문지르는 묶음은 '[1] ...' 로 온다
   if (i < 0 && lastSub.action === action) i = lastSub.i;                // 시작좌표 이동 같은 사이 동작은 앞의 것을 유지
   lastSub = { action, i };
+  if (action === "hand") handNow = i;
   return { action, i };
 }
 
@@ -248,6 +250,20 @@ function renderMissing() {
   $("missing-ok").hidden = !m.web;
   if (was) $(m.web ? "missing-ok" : "missing-close").focus();
 }
+// 사람에게 건넬 때: 힘 재는 동안은 '잡지 마세요', 끝나면 '지금 잡으세요' 를 알림 창으로 띄운다. 닫으면 그 단계 동안만 숨긴다
+let handClosed = -1;
+$("hand-close").onclick = () => { handClosed = handNow; renderHand(); };
+function renderHand() {
+  const on = (handNow === 1 || handNow === 2) && (snap.state === "running" || snap.state === "ready");
+  if (!on) handClosed = -1;
+  const box = $("hand");
+  box.hidden = !on || handClosed === handNow;
+  if (box.hidden) return;
+  const go = handNow === 2;
+  box.classList.toggle("go", go);
+  $("hand-title").textContent = go ? "지금 잡고 들어 올리세요" : "아직 잡지 마세요";
+  $("hand-how").textContent = go ? "통을 잡아 위로 들어 올린 뒤 물러나세요" : "로봇이 힘을 재는 중입니다";
+}
 function renderAlarm() {
   const a = snap.alarm, box = $("alarm");
   if (a && a.id !== alarmSeen) {                       // 새 알람: 처음 본 때부터 잠깐만 보이게 한다
@@ -280,6 +296,7 @@ function render() {
   renderHero();
   renderControls();
   renderSteps();
+  renderHand();                // 건네기 단계는 renderSteps 가 구하므로 그 뒤에
   bench.update({ ...snap, picked: snap.picked.map((k) => k.toUpperCase()) });
 }
 

@@ -147,6 +147,13 @@ def test_failure_and_refusal_show_the_reason(app):
         assert app.state == "error" and "이유" in app.message
 
 
+def test_refusal_for_unknown_part_tells_to_update_without_internal_names(app):
+    app.state = "ready"
+    app.handle({"type": "start"})
+    report(app, "idle", result="거부", message="알 수 없는 부분: ['open', 'hand']")
+    assert app.state == "error" and "업데이트" in app.message and "open" not in app.message
+
+
 def press_estop(app, states=(3,)):
     """비상정지를 누르고, 로봇 상태 확인(service)이 states 를 차례로 돌려주게 해서 바로 돌린다 (확인 스레드는 막아 둠)."""
     app.driver.states = list(states)

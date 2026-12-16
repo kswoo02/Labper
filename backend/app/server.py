@@ -246,7 +246,21 @@ class Labper:
             self.current, self.done = -1, len(self.steps)
             self._set("ready", "혼합 완료")
         else:
-            self._set("error", f"{st.get('result') or '끝남'}: {st.get('message', '')}")
+            result, detail = st.get("result") or "끝남", st.get("message", "")
+            if result == "거부":
+                print(f"[server] 실행 노드가 시작을 거부함: {detail}", flush=True)
+                self._set("error", self._refusal_text(detail))
+            else:
+                self._set("error", f"{result}: {detail}")
+
+    @staticmethod
+    def _refusal_text(detail):
+        """실행 노드가 시작을 거부했을 때 화면에 보일 짧은 문구 (자세한 이유는 서버 로그에만)."""
+        if detail.startswith("알 수 없는 부분"):          # 로봇 PC 프로그램이 옛 버전이라 새 부분(건네기 등)을 모름
+            return "로봇 PC 프로그램이 옛 버전입니다. 업데이트 후 다시 켜 주세요"
+        if detail.startswith("실행하지 못함"):
+            return "로봇 PC에서 시작하지 못했습니다"
+        return detail
 
     def _step_of(self, phase):
         """full_process 의 단계 이름('check_2 ..', 'open ..', '9 ..', 'lid_3 ..', 'shake_2 ..', 'wipe_5 ..') -> 화면 단계 번호."""

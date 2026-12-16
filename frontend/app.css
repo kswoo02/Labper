@@ -399,3 +399,7 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
   .pt .subs, .pt:not(.now):not(.fail) .subs { grid-column: 2; justify-items: start; text-align: left; }
   .pt:not(.now):not(.fail) .subs { display: none; }
 }
+
+/* 건네기 알림 창: 잡아도 될 때는 초록 */
+.missing.go { border-color: #1f9d55; }
+.missing.go h2 { color: #14703c; }
