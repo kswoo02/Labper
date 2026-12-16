@@ -108,6 +108,7 @@ VEL_J, ACC_J = 30, 30  # 관절 이동 (deg/s)  (이전 20)
 FAST, SLOW = 120, 50   # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때, 내려놓을 때  (이전 80, 30)
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
+QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
 NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위 (컵은 45 mm 위라 cup_pour 가 80 으로 바꿈)
 WEIGH_J, WEIGH_LINE = 30, 120   # 무게 재는 두 동작(빈손 영점 자리로 관절 이동 deg/s, 병 들기 mm/s)의 최대 속도. full_fast 도 안 넘음:
                        # 멈춘 뒤 재도 도착 속도에 따라 관절 토크가 달라짐 (12-15). TQ_MNM_PER_G 를 맞춘 속도라 바꾸면 다시 맞출 것
@@ -562,6 +563,12 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             line(at(target, 0, 0, NEAR_UP), FREE_LINE)
         line(target, SLOW)
 
+    def put_down(target):
+        """들고 자리로 내려놓기. 보통은 전부 SLOW"""
+        if QUICK_PUT:
+            line(at(target, 0, 0, NEAR_UP), CARRY)
+        line(target, SLOW)
+
     def leave(low, top):
         """빈손으로 자리에서 똑바로 올라가기. full_test speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
         if FREE_LINE > FAST:
@@ -692,7 +699,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
                 ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, SLOW)),
                 (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(over, CARRY)),
-                (f"{name} 자리로 내려놓기", lambda: line(put, SLOW)),
+                (f"{name} 자리로 내려놓기", lambda: put_down(put)),
                 (f"{name} 그리퍼 놓기", release),
                 (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), leave(put, over))),
             ])]

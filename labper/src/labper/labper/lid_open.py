@@ -130,6 +130,8 @@ VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
 FAST, SLOW = 60, 20    # 직선 이동 (mm/s). SLOW 는 내려가고 올라올 때
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
+# 뚜껑을 잡고 돌릴 때의 직선 속도·가속도. full_fast 가 SLOW, ACC_J 를 올려도 돌리기는 그대로
+TURN_LINE, TURN_ACC = SLOW, ACC_J
 SPEED_MAX, SLOW_MAX = 3.0, 1.5   # speed= 배율의 최대값: 빈 공간 이동 / 닿는 동작(SLOW, TURN_VEL)
 J3_MAX = 133.0         # J3 이 이보다 접히는 자리는 거부 (실제 로봇은 약 135 에서 안 움직임)
 J6_MIN = -340.0        # J6 이 이보다 더 돌아가는 TURN 은 거부 (로봇 한계 -360)
@@ -439,8 +441,8 @@ def run(node, lid, auto, part, speed, go, short=False):
             part_turn = math.copysign(min(90.0, left), total)
             before = j6()
             up = rise * abs(part_turn / total)      # 툴 Z 는 아래를 보므로 - 가 위
-            if dr.amovel(posx([0.0, 0.0, -up, 0.0, 0.0, part_turn]), vel=[SLOW, TURN_VEL * k],
-                         acc=[SLOW, ACC_J * k], ref=dr.DR_TOOL, mod=dr.DR_MV_MOD_REL) != 0:
+            if dr.amovel(posx([0.0, 0.0, -up, 0.0, 0.0, part_turn]), vel=[TURN_LINE, TURN_VEL * k],
+                         acc=[TURN_LINE, TURN_ACC * k], ref=dr.DR_TOOL, mod=dr.DR_MV_MOD_REL) != 0:
                 raise RuntimeError("돌리는 동작 실패")
             time.sleep(0.2)
             while moving():

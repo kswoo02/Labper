@@ -61,7 +61,6 @@ SITES = "ABC"                                        # 붓는 순서. C 하나�
 MAX_CUPS = 2
 shake_move.BOTTLES.append(pour_move.C_X[:2])         # 통·뚜껑을 옮기는 길 검사에 C 자리도 넣음 (병 높이로 봐서 넉넉함)
 wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)           # 걸레질은 C 받침을 피해 감 (안 고른 컵도 꽂혀 있을 수 있어 늘)
-wipe_move.SKIP_CELLS.add((0, 3))                     # C 받침에 막혀 닿는 길이 없음 -> (0,2), (0,3) 은 안 닦음
 
 # --- 뚜껑 놓는 자리: 예전 자리 (0,2) 가 C 자리라 옮김 (12-16 사용자). 높이·손목 방향은 예전 자리와 같고 관절값은 계산값 ---
 # 늘 (2,3) (12-16 14:56 뒤 사용자. 그 전에는 (1,2) 였고, 거기는 C 컵을 잡을 때 그리퍼가 뚜껑 위 약 10 mm, 계산). lid=12 를 주면 (1,2)
@@ -223,7 +222,7 @@ def set_speed(text):
     from labper import lid_open
     for m in (lid_open, pour_move, lid_close, shake_move):
         m.FREE_J, m.FREE_LINE = max(m.VEL_J, FREE_MAX_J * pct / 100), max(m.FAST, FREE_MAX_LINE * pct / 100)
-    print(f"빈손 이동 속도 {pct:g} % (관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름. 든 이동·내려놓기·무게 재기·붓기는 원래 속도", flush=True)
+    print(f"빈손 이동 속도 {pct:g} % (관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
 
 
 def skip_step_asks():
@@ -409,18 +408,18 @@ def main():
     sys.exit(code)
 
 
-def logged():
+def logged(name="full_test", run=None):
     """화면 기록(run_logs)만 붙임. 실행 신호는 main 의 RunSignal 이 내므로 Log 쪽은 끔 (pour_test 와 같은 방식)"""
     old = os.environ.get("LABPER_RECORD")
     os.environ["LABPER_RECORD"] = "0"
-    run_log = Log("full_test")
+    run_log = Log(name)
     if old is None:
         del os.environ["LABPER_RECORD"]
     else:
         os.environ["LABPER_RECORD"] = old
     result = "오류"
     try:
-        main()
+        (run or main)()
     except SystemExit as e:
         result = "완료" if e.code in (0, None) else "오류"
         raise

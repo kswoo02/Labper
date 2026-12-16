@@ -57,7 +57,33 @@ def test_fast_descent_ends_above_the_cup_and_the_bottle():
 
 
 def test_put_down_is_not_fast():
-    for m in (pour_move, shake_move):
-        for line in Path(m.__file__).read_text(encoding="utf-8").splitlines():
-            if "내려놓기" in line and "lambda" in line:
-                assert "SLOW" in line and "drop(" not in line, line
+    """full_test 는 speed= 를 써도 들고 내려놓을 때 전부 SLOW"""
+    full_test.set_speed("100")
+    assert not pour_move.QUICK_PUT and not shake_move.QUICK_PUT
+
+
+def test_full_fast_keeps_pour_weigh_turn_and_touch():
+    from labper import full_fast
+    mods = [m for m, _ in full_fast.FAST_VALUES]
+    old = [(m, {n: getattr(m, n) for n in v}) for m, v in full_fast.FAST_VALUES]
+    keep = ("POUR_SLOW", "POUR_DOWN", "WEIGH_J", "WEIGH_LINE", "TWIST_VEL", "DOWN_VEL", "TURN_VEL", "TURN_LINE", "TURN_ACC")
+    before = {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
+    try:
+        full_fast.apply(1.0)
+        assert before == {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
+        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 50 and lid_open.TURN_LINE == 20 == lid_close.TURN_ACC
+    finally:
+        for m, v in old:
+            for n, x in v.items():
+                setattr(m, n, x)
+
+
+@pytest.mark.parametrize("args, vel", [([], "vel=300"), (["part=wipe"], "vel=300"), (["part=pour"], None), (["vel=80"], "vel=80"), (["speed=50"], "vel=300")])
+def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
+    from labper import full_fast
+    monkeypatch.setattr(full_fast, "apply", lambda k: None)
+    monkeypatch.setattr(full_test, "main", lambda: None)
+    monkeypatch.setattr("sys.argv", ["full_fast", *args])
+    full_fast.main()
+    import sys
+    assert [a for a in sys.argv if a.startswith("vel=")] == ([vel] if vel else [])
