@@ -176,3 +176,24 @@ def test_a_same_pose_uses_j2_j3_torque():
     assert w.estimate(500.0, "B", djt, same_pose=True)["method"] == "same_pose"       # B 는 Z 그대로
     assert w.estimate(500.0, "A", None, same_pose=True)["method"] == "same_pose"      # 토크가 없으면 Z 로 돌아감
     assert w.estimate(500.0, "A", [0, 5, 5, 0, 0, 0], same_pose=True)["method"] == "same_pose"   # 음수 무게면 안 씀
+
+
+def test_cup_estimate_from_row_and_file(tmp_path):
+    """컵 붓기 한 줄 -> 저울 값 없이 로봇 누적 + 빈 병 80 g"""
+    row = {"실행ID": "R1", "단계": "2", "로봇 누적(g)": "34.88", "저울 총(g)": ""}
+    est = w.cup_estimate_from_row(row)
+    assert est == {"run": "R1", "n": 2, "weight_g": 115, "poured_g": 35}
+    assert w.cup_estimate_from_row({"실행ID": "R1"}) is None
+    p = str(tmp_path / "cup.json")
+    assert w.read_cup_estimate(p) is None
+    w.write_cup_estimate(est, p, now=1000.0)
+    assert w.read_cup_estimate(p, now=1001.0)["weight_g"] == 115
+    assert w.read_cup_estimate(p, now=1000.0 + 13 * 3600) is None
+
+
+def test_record_listener_writes_cup_estimate(tmp_path, monkeypatch):
+    import record_listener as rl
+    monkeypatch.setattr(w, "CUP_PATH", str(tmp_path / "cup.json"))
+    rl.RecordListener.handle({"kind": "csv", "name": "cup_pour6.csv", "row": {"실행ID": "R", "단계": "1", "로봇 누적(g)": "20"}})
+    rl.RecordListener.handle({"kind": "csv", "name": "full_runs.csv", "row": {"로봇 누적(g)": "999"}})     # 다른 파일은 무시
+    assert w.read_cup_estimate(str(tmp_path / "cup.json"))["weight_g"] == 100

@@ -173,14 +173,15 @@ def pour_rows(steps):
     return rows, _stat([r["err"] for r in rows])
 
 
+EMPTY_G = 80.0          # 받는 병(빈 병) 무게. 저울 값이 없을 때 대시보드의 추정에만 씀 (분석의 무게 추정은 1단계 붓기 전 저울 값을 씀)
+
+
 def last_line(steps):
     """대시보드용 한 줄: 가장 최근 컵 붓기 단계에서 로봇이 잰 받는 병 무게. 없으면 ''."""
     rows = [s for s in steps if s.get("robot_g") is not None]
     if not rows:
         return ""
     s = max(rows, key=lambda x: (x["run_id"], x["n"] or 0))
-    base = base_weights(steps).get(s["run_id"])
-    text = f"컵 붓기 {int(s['n']) if s['n'] else '?'}번" + (f" · 받는 병 로봇이 잰 무게 약 {s['robot_g'] + base:.0f} g" if base is not None else "")
-    if s.get("scale_g") is not None:
-        text += f" (저울 {s['scale_g']:.0f} g)"
+    base = base_weights(steps).get(s["run_id"], EMPTY_G)       # 실제로는 저울 값을 안 넣으므로 보통 빈 병 80 g 기준
+    text = f"컵 붓기 {int(s['n']) if s['n'] else '?'}번 · 받는 병 약 {s['robot_g'] + base:.0f} g (추정)"
     return text + f" · {s['run_id']}"

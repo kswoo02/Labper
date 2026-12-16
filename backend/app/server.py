@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
-from weight import read_bottles, read_weight
+from weight import read_bottles, read_cup_estimate, read_weight
 from sequence import CUP_G, CUP_MAX, DEFAULT_CUPS, DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_cups, check_goals, check_picked, restart_parts
 from robot import DsrDriver
 
@@ -70,6 +70,7 @@ class Labper:
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
             "alarm": self.driver.alarm() if self.driver and hasattr(self.driver, "alarm") else None,   # 컨트롤러 경고·오류 (코드와 설명), 없으면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
+            "cup_estimate": read_cup_estimate(),   # 컵 붓기에서 로봇이 추정한 받는 병 무게 (저울 값 없이), 없으면 None
             "bottles": read_bottles(),     # A·B 병마다 마지막으로 잰 무게 (화면 표시)
         }
 

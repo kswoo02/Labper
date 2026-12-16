@@ -7,6 +7,8 @@ import os
 import sys
 import threading
 
+import weight
+
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "labper", "src", "labper"))        # labper.pg_sink (rclpy 없이 읽힘)
 
@@ -23,13 +25,11 @@ class RecordListener:
 
     def start(self):
         from labper import pg_sink
-        if not pg_sink.enabled():
-            print("[collector] PostgreSQL 저장 꺼짐 (RD2_PG_URL 없음)", flush=True)
-            return False
+        self.pg = pg_sink.enabled()
+        print("[collector] PostgreSQL 저장 " + ("켜짐" if self.pg else "꺼짐 (RD2_PG_URL 없음)") + ": /labper/record 를 기다림", flush=True)
         self._thread = threading.Thread(target=self._run, name="record_listener", daemon=True)
         self._thread.start()
-        print("[collector] PostgreSQL 저장 켜짐: /labper/record 를 기다림", flush=True)
-        return True
+        return self.pg
 
     def stop(self):
         self._stop.set()
@@ -38,10 +38,19 @@ class RecordListener:
         from labper import pg_sink
         try:
             rec = json.loads(msg.data)
-            if pg_sink.send_record(rec):
+            self.handle(rec)
+            if getattr(self, "pg", False) and pg_sink.send_record(rec):
                 self.count += 1
         except Exception as e:                      # 줄 하나가 이상해도 계속 받는다
             self.error = f"기록 처리 실패: {e}"
+
+    @staticmethod
+    def handle(rec):
+        """컵 붓기 기록이면 받는 병 무게 추정을 파일에 남긴다 (웹이 보여 줌). 저울 값은 없어도 된다"""
+        if rec.get("kind") == "csv" and str(rec.get("name", "")).startswith("cup_pour"):
+            est = weight.cup_estimate_from_row(rec.get("row") or {})
+            if est:
+                weight.write_cup_estimate(est)
 
     def _run(self):
         ctx = node = None

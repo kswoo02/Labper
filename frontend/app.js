@@ -264,10 +264,14 @@ function renderExternal() {
   $("ext-time").textContent = `경과 ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-// 결과 통의 무게: 섞을 때 로봇이 마지막으로 들어 잰 값. 읽기 전용
+// 결과 통의 무게: 컵으로 붓는 동안 로봇이 추정한 값(저울 값 없이 로봇 누적 + 빈 병)과, 섞을 때 로봇이 마지막으로 들어 잰 값 중 더 나중 것. 읽기 전용
 function renderResult() {
-  const w = (snap.bottles || {})["통"];
-  $("result-weight").textContent = w ? `${w.weight_g} g (${new Date(w.at * 1000).toTimeString().slice(0, 5)})` : "아직 안 잼";
+  const w = (snap.bottles || {})["통"], c = snap.cup_estimate;
+  const hm = (t) => new Date(t * 1000).toTimeString().slice(0, 5);
+  let text = "아직 안 잼";
+  if (c && (!w || c.at > w.at)) text = `약 ${c.weight_g} g · 추정 (${hm(c.at)})`;
+  else if (w) text = `${w.weight_g} g (${hm(w.at)})`;
+  $("result-weight").textContent = text;
 }
 
 function render() {
