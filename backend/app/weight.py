@@ -20,6 +20,7 @@ ERROR_G = 15
 MAX_AGE_S = 12 * 3600
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATUS_PATH = os.environ.get("LABPER_WEIGHT_STATUS") or os.path.abspath(os.path.join(HERE, "..", "data", "weight_status.json"))
+CUP_PATH = os.environ.get("LABPER_CUP_ESTIMATE") or os.path.abspath(os.path.join(HERE, "..", "data", "cup_estimate.json"))
 HISTORY_PATH = os.environ.get("LABPER_WEIGHT_HISTORY") or os.path.abspath(os.path.join(HERE, "..", "data", "weight_history.jsonl"))
 FIT_UNTIL = "2026-12-14"           # 이 날짜 전의 실행은 위 식을 맞출 때 쓴 데이터라 오차가 실제보다 좋게 나온다
 ZERO_TEXT, LIFT_TEXT = "빈손 힘 재기", "무게 재기"
@@ -153,3 +154,26 @@ def read_bottles(path=None, now=None):
         except (ValueError, KeyError, TypeError):
             continue
     return out
+
+
+def cup_estimate_from_row(row):
+    """컵 붓기 기록 한 줄 -> 받는 병 무게 추정 {run, n, weight_g, poured_g}. 저울 값 없이 로봇이 잰 누적 자갈 + 빈 병(80 g).
+    로봇 누적 칸이 없으면 None"""
+    try:
+        robot = float(row["로봇 누적(g)"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    try:
+        n = int(float(row.get("단계")))
+    except (TypeError, ValueError):
+        n = None
+    return {"run": row.get("실행ID"), "n": n, "weight_g": round(robot + EMPTY_BOTTLE_G), "poured_g": round(robot)}
+
+
+def write_cup_estimate(est, path=None, now=None):
+    write_weight(est, path or CUP_PATH, now)
+
+
+def read_cup_estimate(path=None, now=None):
+    """마지막 컵 붓기 추정(at 포함). 없거나 12시간보다 오래됐으면 None"""
+    return read_weight(path or CUP_PATH, now)

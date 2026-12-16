@@ -24,9 +24,9 @@
 #   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
 #   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (1,2) 에 놓음: 그 칸을 비울 것 (lid=23 이면 (2,3))
 #   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
-#   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 5초 세고 출발해 걸레질까지 끝까지 (컵 무게도 안 물음 -> cup_a= cup_b= 로 줄 것)
+#   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 5초 세고 출발해 걸레질까지 끝까지 (컵 무게도 안 물음)
 #                                                       충돌 복구, 뚜껑이 높은 곳에서 멈춤 같은 안전 확인은 그대로 Enter 를 기다림
-#   cup_a=198 cup_b=198                                 자갈 담은 컵 무게 (컵 18 g 포함). 안 주면 물어봄 (nonstop 은 198 로 봄)
+#   cup_a=198 cup_b=198                                 자갈 담은 컵 무게 (컵 18 g 포함, 시험용). 안 주면 든 직후 로봇이 잰 값을 씀 (못 재면 198)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
@@ -256,28 +256,12 @@ def main():
             sys.exit(usage + f"  (컵은 {MAX_CUPS} 개까지)")
         if not goals or opts or set(cups) - set(goals) or not all(10 <= g <= 150 for g in goals.values()):
             sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b·c 는 10~150 g, cup_a·cup_b·cup_c 는 붓는 컵만)"))
-        normal = cup_pour.CUP_STD + cup_pour.CUP_G
-        for k, g in goals.items():
-            low = max(40.0, g + 10.0) + cup_pour.CUP_G
-            top, asked = 300.0 + cup_pour.CUP_G, k not in cups
-            while True:
-                if asked:
-                    try:
-                        t = "" if nonstop else input(f"{k} 자리 컵 무게 (컵 포함) 넣고 Enter. 그냥 Enter = {normal:g}: ").strip()
-                        cups[k] = float(t) if t else normal
-                    except ValueError:
-                        print("   숫자로", flush=True)
-                        continue
-                    except (KeyboardInterrupt, EOFError):
-                        print("\n취소 (로봇은 안 움직임)", flush=True)
-                        sys.exit(1)
-                if low <= cups[k] <= top:
-                    break
-                msg = f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{top:.0f} g 이어야 {g:g} g 을 쏟을 수 있음"
-                if not asked or nonstop:
-                    sys.exit(msg)
-                print("   " + msg, flush=True)
-        print("붓기 목표: " + ", ".join(f"{k} 컵 {cups[k]:g} g (컵 포함) 에서 {g:g} g" for k, g in goals.items())
+        for k, g in goals.items():                       # 컵 무게는 줄 때만 확인함. 안 주면 든 직후 로봇이 잰 값을 씀 (cup_pour.start_weight)
+            if k in cups:
+                low, top = max(40.0, g + 10.0) + cup_pour.CUP_G, cup_pour.CUP_TOP
+                if not low <= cups[k] <= top:
+                    sys.exit(f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{top:.0f} g 이어야 {g:g} g 을 쏟을 수 있음")
+        print("붓기 목표: " + ", ".join(f"{k} 컵에서 {g:g} g" + (f" (컵 {cups[k]:g} g, 컵 포함)" if k in cups else "") for k, g in goals.items())
               + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:
         sys.exit(f"모르는 옵션: {', '.join(opts)}")

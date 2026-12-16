@@ -21,9 +21,7 @@ curl -m 3 -i http://172.24.1.217:9100/minio/health/live      # HTTP/1.1 200 OK �
 
 ## 3. .env 만들기
 
-```bash
-cp .env.example .env
-```
+저장소 맨 위에 `.env` 파일을 직접 만들고 아래 값을 채운다 (`.env` 는 git 에 안 올라간다).
 
 ```
 RD2_S3_ENDPOINT=http://172.24.1.217:9100

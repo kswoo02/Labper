@@ -77,22 +77,6 @@ def test_phase_segments():
     assert rs.phase_segments([]) == []
 
 
-def test_pour_store(tmp_path):
-    import sqlite3
-    import pour_store as ps
-    assert ps.run_id_of("20261212_122150_186489_pour_move_완료") == "20261212_122150"
-    assert ps.run_id_of("엉뚱한이름") is None
-    db = tmp_path / "pour.db"
-    c = sqlite3.connect(db)
-    c.execute("create table pour_runs (run_id text primary key, a_before_g real, a_after_g real, a_poured_g real,"
-              " b_before_g real, b_after_g real, b_poured_g real, recv_before_g real, recv_after_g real, recv_gain_g real)")
-    c.execute("insert into pour_runs values ('r1', 520, 400, null, 520, null, null, 100, 250, null)")
-    c.commit(); c.close()
-    rows = ps.load_runs(str(db))
-    assert ps.results(rows["r1"]) == {"a": 120.0, "b": None, "recv": 150.0}   # 계산 가능한 것만 채운다
-    assert ps.load_runs(str(tmp_path / "없음.db")) == {}
-
-
 def test_parse_ls_hides_aborted_pour_and_key_move():
     text = "\n".join([
         '{"type":"file","size":1,"key":"runs/20261212/20261212_100000_1_pour_move_중단.jsonl"}',
@@ -222,31 +206,6 @@ def test_open_part_without_number():
     assert [(g["part"], g["numbered"]) for g in segs] == [("open", False), ("", True)]
 
 
-def test_weight_corr():
-    import weight_store as ws
-    assert abs(ws.corr([1, 2, 3], [2, 4, 6]) - 1) < 1e-9
-    assert ws.corr([1, 2], [1, 2]) is None                                       # 3개 미만이면 모름
-
-def test_weight_compare_new_estimate_against_scale(tmp_path):
-    import weight_store as ws
-    djt = [0, 0, 0, -0.153, -0.484, 0.024]                       # 저울 500 g 실제 실행의 값
-    def it(scale, z, jt, at):
-        return {"scale_g": scale, "z": z, "jt": jt, "started_at": at}
-    items = [it(500, 739.4, djt, "2026-12-12 16:24:10"), it(500, 739.4, djt, "2026-12-15 09:00:00"),
-             it(80, 120.0, djt, "2026-12-15 09:10:00")]          # 빈 병: 추정 범위 밖
-    a = ws.compare(items)
-    r = a["rows"]
-    assert r[0]["fit"] and not r[1]["fit"] and abs(r[0]["est"] - 500) <= 6 and r[0]["z_only"] == 502
-    assert r[2]["est"] is None
-    assert a["all"]["n"] == 2 and a["new"]["n"] == 1 and abs(a["new"]["rms"] - abs(r[1]["est"] - 500)) < 1e-9
-    assert abs(a["all"]["rms_z"] - 2) < 1e-9 and a["all"]["within"] == 100
-    assert [(g["scale_g"], g["n"]) for g in a["groups"]] == [(80, 0), (500, 2)]
-    assert a["joint_corr"][3] is None or isinstance(a["joint_corr"][3], float)
-    assert ws.compare([])["all"] is None
-    old = ws.compare(items[:1])
-    assert old["new"] is None and any("새로 잰" in w for w in old["warnings"])
-
-
 def test_full_process2_is_shown_as_full_process():
     import run_tracker as rt
     t = rt.RunTracker()
@@ -268,98 +227,3 @@ def test_full_process_only_keeps_full_runs_including_no_container():
     assert [r["result"] for r in got if "통 없음" in r["key"]] == ["통 없음"]
 
 
-def test_weight_compare_all_lifts():
-    import weight_store as ws
-    def it(scale, z, bottle="A", same=True, below=False, note="", program="pour_target"):
-        return {"scale_g": scale, "z": z, "jt": None, "started_at": "2026-12-15 10:00:00", "bottle": bottle,
-                "same": same, "below": below, "note": note, "program": program}
-    a = ws.compare([it(400, 405, "B"), it(None, 300, "B"), it(600, 500, "B", note="입력 확인 안 됨"),
-                    it(400, 402, "A", below=True), it(400, 624.4, "A")])
-    r = a["rows"]
-    assert [x["est"] for x in r] == [405, 300, 500, 402, 400]        # 저울이 없거나 의심스러워도 추정은 한다
-    assert [x["used"] for x in r] == [True, False, False, True, True]   # 오차에는 저울이 있고 의심스럽지 않은 것만
-    assert a["all"]["n"] == 3 and [g["scale_g"] for g in a["groups"]] == [400]
-    assert any("B " in w and "1건" in w for w in a["warnings"])          # 병·방식별 치우침을 따로 알린다
-
-
-def test_weight_load_lifts_matches_the_csv_script():
-    import weight_store as ws
-    got = ws.load_lifts(collect=lambda: [
-        {"when": "2026-12-15 10:00:00", "program": "full_process", "bottle": "A", "same": True, "below": False,
-         "z": 524.5, "djt": [0.0] * 6, "scale": None, "note": "", "run": "x"},
-        {"when": "2026-12-15 09:00:00", "program": "weigh_lift", "bottle": "B", "same": True, "below": False,
-         "z": None, "djt": None, "scale": 400, "note": "", "run": "y"}])
-    assert len(got) == 1 and got[0]["scale_g"] is None and got[0]["z"] == 524.5 and got[0]["started_at"].startswith("2026-12-15")
-
-
-def test_weight_compare_uses_torque_formula_only_for_the_motion_it_was_fit_on():
-    import weight_store as ws
-    def it(program):
-        return {"scale_g": 500, "z": 739.4, "jt": [0, 0, 0, -0.153, -0.484, 0.024], "started_at": "2026-12-13 10:00:00",
-                "bottle": "A", "same": False, "below": False, "note": "", "program": program}
-    r = ws.compare([it("pour_unit"), it("pour_move")])["rows"]
-    assert r[0]["method"] == "z+jt" and r[1]["method"] == "z" and r[1]["est"] == 502
-
-
-
-def _steps_db(tmp_path):
-    import sqlite3
-    p = str(tmp_path / "pour.db")
-    db = sqlite3.connect(p)
-    db.execute("CREATE TABLE pour_runs (run_id TEXT, j5_g REAL)")
-    db.execute("CREATE TABLE pour_target_steps (run_id TEXT, step INTEGER, at TEXT, end_deg REAL, stop_deg REAL, est_g REAL, est_src TEXT, "
-               "est_j5_g REAL, est_fz_g REAL, j4_mnm REAL, j5_mnm REAL, j6_mnm REAL, scale_g REAL, scale_poured_g REAL)")
-    db.execute("INSERT INTO pour_runs VALUES ('r1', 0.355)")
-    for step, at, stop, est, j5, fz, sc in ((1, "12-14 10:00:01", 126.0, 100.0, 300.0, 70.0, 90.0), (2, "12-14 10:00:20", 125.0, 130.0, 350.0, 110.0, 120.0),
-                                            (3, "12-14 10:00:40", 126.5, 125.0, 340.0, 105.0, None)):
-        db.execute("INSERT INTO pour_target_steps VALUES ('r1', ?, ?, 127.0, ?, ?, 'j5', 0, ?, 0, ?, 0, NULL, ?)", (step, at, stop, est, fz, j5, sc))
-    db.commit(); db.close()
-    return p
-
-
-def test_j5_steps_show_gain_per_attempt_and_angle(tmp_path):
-    import j5_store as js
-    rows = js.with_increments(js.load_steps(_steps_db(tmp_path)))
-    assert [r["step"] for r in rows] == [1, 2, 3]
-    assert [r["gain"] for r in rows] == [100.0, 30.0, -5.0]             # 시도마다 늘어난 양 (누적의 차이)
-    assert [r["scale_gain"] for r in rows] == [90.0, 30.0, None]        # 저울 값이 없는 시도는 비움
-    assert rows[1]["angle"] == 125.0
-
-
-def test_j5_summary_fits_coefficient_and_compares_errors(tmp_path):
-    import j5_store as js
-    sm = js.summary(js.load_steps(_steps_db(tmp_path)))
-    assert sm["n"] == 2 and sm["total"] == 3 and sm["coef_now"] == 0.355
-    assert abs(sm["coef_fit"] - (300 * 90 + 350 * 120) / (300 ** 2 + 350 ** 2)) < 1e-9
-    assert abs(sm["j5"]["bias"] - ((0.355 * 300 - 90) + (0.355 * 350 - 120)) / 2) < 1e-9
-    assert sm["fz"]["bias"] == ((70 - 90) + (110 - 120)) / 2
-    assert js.load_steps(str(tmp_path / "none.db")) == []
-
-
-def test_weight_by_bottle_groups_by_how_it_was_estimated():
-    import weight_store as ws
-    def it(bottle, z, scale, **kw):
-        return dict({"scale_g": scale, "z": z, "jt": None, "started_at": "2026-12-15 10:00", "bottle": bottle, "program": "pour_unit"}, **kw)
-    a = ws.compare([it("A", 500.0, 400.0), it("A", 520.0, 400.0, same=True, below=True), it("B", 500.0, 450.0, same=True), it("B", 500.0, None)])
-    g = ws.by_bottle(a["rows"])
-    assert [x["how"] for x in g["A"]["groups"]] == ["Z 보정식 (Z−174)÷1.126", "Z 힘 그대로 (같은 자세 빈손)"] or len(g["A"]["groups"]) == 2
-    assert len(g["A"]["rows"]) == 2 and len(g["B"]["rows"]) == 1                      # 저울 값 없는 줄은 오차에 안 넣음
-    assert g["B"]["groups"][0]["how"] == "Z 힘 그대로 (같은 자세 빈손)" and abs(g["B"]["groups"][0]["bias"] - 50.0) < 1e-9
-
-
-def test_j5_first_attempt_and_method(tmp_path):
-    import sqlite3, j5_store as js
-    assert js.method_of("A", "2026-12-15 13:00") == "A 토크 식" and js.method_of("A", "2026-12-15 11:00") == "A Z 보정식"
-    assert js.method_of("B", "2026-12-15 11:00") == "B Z 그대로" and js.method_of("B", "2026-12-13 10:00") == "B Z 보정식"
-    p = tmp_path / "pour.db"
-    db = sqlite3.connect(p)
-    db.execute("CREATE TABLE pour_runs (run_id TEXT, started_at TEXT, note TEXT, a_robot_g REAL, b_robot_g REAL, a_before_g REAL, b_before_g REAL, j5_g REAL)")
-    db.execute("CREATE TABLE pour_target_steps (run_id TEXT, step INT, at TEXT, end_deg REAL, stop_deg REAL, est_g REAL, est_src TEXT, est_j5_g REAL, est_fz_g REAL,"
-               " j4_mnm REAL, j5_mnm REAL, j6_mnm REAL, scale_g REAL, scale_poured_g REAL)")
-    db.execute("INSERT INTO pour_runs VALUES ('target_20261215_110000_B','2026-12-15 11:00:00','pour_target B 120.0g',700,550,NULL,500,0.355)")
-    db.execute("INSERT INTO pour_target_steps VALUES ('target_20261215_110000_B',1,'2026-12-15 11:00:05',121.5,121.5,12,'j5',12,20,0,34,0,NULL,NULL)")
-    db.execute("INSERT INTO pour_target_steps VALUES ('target_20261215_110000_B',2,'2026-12-15 11:00:30',122.5,NULL,40,'j5',40,50,0,100,0,NULL,NULL)")
-    db.commit(); db.close()
-    f = js.load_firsts(js.load_steps(str(p)), str(p))
-    assert len(f) == 1 and f[0]["bottle"] == "B" and f[0]["weight"] == 550 and f[0]["scaled"] is True
-    assert f[0]["angle1"] == 121.5 and f[0]["poured1"] == 12 and f[0]["n"] == 2 and f[0]["method"] == "B Z 그대로"

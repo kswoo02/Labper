@@ -8,7 +8,7 @@ import { createProps, OPEN_X } from "./props.js";
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
-const LID_ON_JAR_Z = 0.206;
+const LID_ON_JAR_Z = 0.196;   // 뚜껑 가운데 높이 = 병 높이 190 + 6
 const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중" };
 
 // ---- 작업대 배치 (미터, z 위쪽, 로봇 베이스가 원점) ----
@@ -17,16 +17,23 @@ const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫�
 const GRID = await fetch("/api/grid").then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!GRID) console.error("격자 좌표(/api/grid)를 읽지 못했다. 맵의 통 위치가 기본값으로 그려진다.");
 // 읽지 못했을 때의 기본값: 위 파일의 실측 기준 좌표(통 0,0 / 통 1,3 / 뚜껑 1,3)와 0,1 = 0,0 에서 y -150
-const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
+const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,2": { x: 567.55, y: -78.62, z: 104.7 }, "1,0": { x: 567.55, y: 221.38, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
                    lid: { "1,3": { x: 576.73, y: -219.56, z: 204.26 } } };
 const cellOf = (kind, key) => (GRID && GRID[kind] && GRID[kind][key]) || FALLBACK[kind === "통_옆으로_잡기" ? "bottle" : "lid"][key];
 const bottle00 = cellOf("통_옆으로_잡기", "0,0"), bottle01 = cellOf("통_옆으로_잡기", "0,1"), bottle02 = cellOf("통_옆으로_잡기", "0,2");
-const bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
+const bottle10 = cellOf("통_옆으로_잡기", "1,0"), bottle12 = cellOf("통_옆으로_잡기", "1,2"), bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
 const SLOT_Z = 0;                                                // 바닥에 둔다 (선반 높이는 코드에 없다)
 const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z),
                 extra: new THREE.Vector3(bottle02.x / 1000, bottle02.y / 1000, SLOT_Z) };
 const ANSWER = new THREE.Vector3(bottle13.x / 1000, bottle13.y / 1000, SLOT_Z);   // 1,3 칸
-const BOTTLE_HALF = 0.061;                  // 병 중심에서 마개 끝까지
+const MOP = new THREE.Vector3(0.41755, 0.22138, SLOT_Z);                       // 걸레 자리: 2,0 칸 (사용자 12-16, wipe_move 와 같음)
+const LID_SPOT = new THREE.Vector3(bottle12.x / 1000, bottle12.y / 1000, SLOT_Z); // 뚜껑 놓는 위치: 1,2 칸 (사용자 12-16 확인)
+// 병·받침 실제 치수 (labper/urdf/bottle.urdf, wipe_move.py 의 사용자 알림): 병 높이 190, 몸통 지름 65 x 높이 165, 입구(목) 지름 50.
+// 병은 받침(75 mm 정사각형, 높이 40) 위에 서 있다 -> 입구 높이 230 mm. 병 그룹의 원점은 병 높이의 가운데
+const BOTTLE_H = 0.19, BOTTLE_BODY_H = 0.165, BOTTLE_R = 0.0325, NECK_R = 0.025, HOLDER_H = 0.04, HOLDER_W = 0.075;
+// 붓는 컵 (labper/urdf/cup.urdf, cup_shape.py): 높이 95, 밑 지름 55, 위 지름 78, 벽 2. 받침에 꽂아 컵 바닥 Z 14.7, 잡는 높이는 병(104.7)보다 40 mm 아래
+const CUP_H = 0.095, CUP_D0 = 0.055, CUP_D1 = 0.078, CUP_BOTTOM_Z = 0.0147, CUP_GRIP_DOWN = 0.04;
+const CUP_HALF = CUP_BOTTOM_Z + CUP_H / 2;       // 바닥에서 컵 중심까지
 const HOME_Q = [0, 0, Math.PI / 2, 0, Math.PI / 2, 0];
 const TOOL_LEN = 0.205;                     // 플랜지에서 TCP 까지. slot_move.py 의 PICK_J/PICK_X 짝으로 계산(잔차 2.5mm 이하)
 
@@ -53,6 +60,13 @@ const ROBOT_MAT = (() => {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshMatcapMaterial({ color: ROBOT_COLOR, matcap: t, side: THREE.DoubleSide });
 })();
+// 부품 색: URDF/dae 가 정한 색을 그대로 쓴다 (팔 링크는 dae 의 diffuse, 그리퍼는 URDF 의 rgba). 같은 색은 재질 하나를 나눠 씀
+const _robotMats = new Map();
+function robotMat(c) {
+  const col = new THREE.Color(c.r, c.g, c.b), k = col.getHexString();
+  if (!_robotMats.has(k)) _robotMats.set(k, new THREE.MeshMatcapMaterial({ color: col, matcap: ROBOT_MAT.matcap, side: THREE.DoubleSide }));
+  return _robotMats.get(k);
+}
 const ROBOT_EDGE = new THREE.LineBasicMaterial({ color: "#3b4a54" });
 function robotEdge(mesh, deg = 28) { mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, deg), ROBOT_EDGE)); }
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -151,16 +165,28 @@ export function createBench(host) {
     const pan = new THREE.Mesh(cylZ(0.08, 0.08, 0.006, 48), solid("#c3cbd2")); pan.position.set(0, 0.03, 0.043);
     sc.add(base, panel, digits, pan); sc.position.set(-0.3, 0.0, 0); scene.add(sc); }
 
-  // 격자 칸 표시: 네 칸(0,0 / 0,1 / 0,2 / 1,3)만 바닥에 원으로 그린다
-  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [SLOT.extra, "#6f86b8"], [ANSWER, "#4cc9f0"]]) {
+  // 격자 칸 표시: 요청한 네 칸(0,0 / 0,1 / 0,2 / 1,3)만 바닥에 원으로 그린다
+  for (const [pos, color] of [[SLOT.cuso4, "#6f86b8"], [SLOT.methyl, "#6f86b8"], [SLOT.extra, "#6f86b8"], [ANSWER, "#4cc9f0"], [LID_SPOT, "#ffb020"]]) {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.04, 0.05, 48), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
     ring.position.set(pos.x, pos.y, 0.002); scene.add(ring);
   }
+  // 병 받침: 초록 75 mm 정사각형, 높이 40 (A·B 두 칸. 0,2 칸은 받침 없음). 병은 이 위에 선다
+  for (const pos of [SLOT.cuso4, SLOT.methyl]) {          // 0,2 칸(C)은 받침이 없다 (사용자 12-16)
+    const holder = new THREE.Mesh(new THREE.BoxGeometry(HOLDER_W, HOLDER_W, HOLDER_H), solid("#3f9d6b"));
+    holder.position.set(pos.x, pos.y, HOLDER_H / 2); scene.add(holder);
+  }
+  // 걸레: 1,0 칸에 평평하게 (납작한 25 cm 천, wipe_move)
+  { const mop = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.008), solid("#e8d98a")); mop.position.set(MOP.x, MOP.y, 0.004); scene.add(mop); }
   // 1,3 칸: 통 + 뚜껑 (lid_open). 뚜껑은 위에서 잡는 점(z)에 얇은 원판으로 표시
-  const jar = new THREE.Mesh(cylZ(0.05, 0.05, 0.2, 40), glass());
-  jar.position.set(ANSWER.x, ANSWER.y, 0.1); scene.add(jar);
-  const lid = new THREE.Mesh(cylZ(0.052, 0.052, 0.012, 40), solid("#2fb6e0"));
-  lid.position.set(ANSWER.x, ANSWER.y, 0.2 + 0.006); scene.add(lid);       // 통 꼭대기 한가운데에 얹는다 (잡는 점 좌표는 통 중심에서 약 8 mm 벗어나 있어 그대로 쓰면 삐뚤어져 보인다)
+  // 정답 위치의 받는 병 (bottle.urdf: 높이 190, 몸통 지름 65 x 165, 목 지름 50). 원점 = 병 높이의 가운데. 위에 뚜껑
+  const jar = new THREE.Group();
+  { const c = BOTTLE_H / 2, neckH = BOTTLE_H - BOTTLE_BODY_H;
+    const b = new THREE.Mesh(cylZ(BOTTLE_R, BOTTLE_R, BOTTLE_BODY_H), glass()); b.position.z = BOTTLE_BODY_H / 2 - c;
+    const n = new THREE.Mesh(cylZ(NECK_R, NECK_R, neckH), glass()); n.position.z = BOTTLE_BODY_H + neckH / 2 - c;
+    jar.add(b, n); }
+  jar.position.set(ANSWER.x, ANSWER.y, BOTTLE_H / 2); scene.add(jar);
+  const lid = new THREE.Mesh(cylZ(NECK_R + 0.004, NECK_R + 0.004, 0.012, 40), solid("#2fb6e0"));
+  lid.position.set(ANSWER.x, ANSWER.y, BOTTLE_H + 0.006); scene.add(lid);       // 병 입구 위에 얹는다
 
   // ---- 로봇 ----
   const root = new THREE.Group(); scene.add(root);
@@ -175,7 +201,7 @@ export function createBench(host) {
       dae.scene.scale.setScalar(0.001);
       dae.scene.traverse((o) => {
         if (!o.isMesh) return;
-        o.material = ROBOT_MAT;
+        o.material = Array.isArray(o.material) ? o.material.map((m) => robotMat(m.color)) : robotMat(o.material.color);    // dae 에 적힌 부품 색
         robotEdge(o, 28);
       });
       group.add(dae.scene);
@@ -192,53 +218,81 @@ export function createBench(host) {
     rot.push(r); parent = r;
   }
 
-  // RG2 풍의 그리퍼 + TCP
+  // OnRobot RG2 그리퍼: URDF(m0609_rg2_bringup/xacro/my_m0609_rg2.urdf.xacro + onrobot_rg2_model_macro.xacro)의 관절 위치·자세와 STL 메시를 그대로 쓴다.
+  //   link_6 -(rpy π,-π/2,0)-> tool0 -(rpy π/2,0,π/2)-> rg2_base_link. 손가락 4절 링크는 finger_joint 각도 하나(θ)로 움직인다
+  //   (바깥 너클 -θ, 안쪽 너클 -θ, 안쪽 손가락 +θ: 손가락은 늘 평행). TCP(TOOL_LEN)는 손가락 면 높이에 있다.
   const tool = new THREE.Group(); tool.position.z = TOOL_LEN; rot[5].add(tool);
-  const BODY_TOP = 0.0875;                              // 몸체 아래면. 손가락은 여기서 TCP 까지 이어진다
-  const mount = new THREE.Mesh(cylZ(0.038, 0.038, 0.022), ROBOT_MAT); mount.position.z = 0.011;
-  const neck = new THREE.Mesh(cylZ(0.03, 0.03, 0.01), ROBOT_MAT); neck.position.z = 0.027;
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.055, 0.065), ROBOT_MAT); body.position.z = 0.055;
-  // 손가락: 몸체 아래면에 붙은 가로 팔 + TCP 까지 내려오는 세로 손가락. 폭에 따라 팔 길이가 늘어난다.
-  const FING_H = TOOL_LEN - BODY_TOP;
-  const fingers = [], arms = [];
-  for (const s of [-1, 1]) {
-    fingers.push(new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.03, FING_H), ROBOT_MAT));
-    arms.push(new THREE.Mesh(new THREE.BoxGeometry(1, 0.03, 0.016), ROBOT_MAT));
+  const RG2_BODY_MAT = robotMat({ r: 0.8, g: 0.8, b: 0.8 }), FINGER_MAT = robotMat({ r: 0.1, g: 0.1, b: 0.1 });   // URDF: 몸·관절 0.8, 손가락 0.1
+  function parseSTL(buf, scale = 1) {                  // 바이너리 STL: 헤더 80바이트 + 삼각형 수 + (법선 12 + 꼭짓점 36 + 2)바이트씩
+    const dv = new DataView(buf), n = dv.getUint32(80, true), pos = new Float32Array(n * 9);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) pos[i * 9 + k] = dv.getFloat32(84 + i * 50 + 12 + k * 4, true) * scale;
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
+    return g;
   }
-  [mount, neck, body, ...fingers, ...arms].forEach((m) => robotEdge(m, 30));
-  rot[5].add(mount, neck, body, ...fingers, ...arms);
+  const rg2Geo = {};                                   // 파일 이름 -> 지오메트리 (왼쪽·오른쪽이 같이 씀)
+  const rg2Mesh = (group, name, mat) => {
+    const put = () => { const m = new THREE.Mesh(rg2Geo[name].g, mat); group.add(m); robotEdge(m, 35); };
+    if (rg2Geo[name]) { if (rg2Geo[name].g) put(); else rg2Geo[name].wait.push(put); return; }
+    rg2Geo[name] = { g: null, wait: [put] };
+    fetch(`robot/rg2/${name}.stl`).then((r) => r.arrayBuffer()).then((b) => { rg2Geo[name].g = parseSTL(b); rg2Geo[name].wait.forEach((f) => f()); });
+  };
+  const eul = (x, y, z) => new THREE.Euler(x, y, z, "ZYX");           // URDF rpy (고정축 XYZ) = 내재 ZYX
+  const tool0 = new THREE.Group(); tool0.setRotationFromEuler(eul(Math.PI, -Math.PI / 2, 0)); rot[5].add(tool0);
+  const rg2 = new THREE.Group(); rg2.setRotationFromEuler(eul(Math.PI / 2, 0, Math.PI / 2)); tool0.add(rg2);
+  rg2Mesh(rg2, "base_link", RG2_BODY_MAT);
+  const link = (parent, xyz, rpy) => { const g = new THREE.Group(); g.position.set(...xyz); g.setRotationFromEuler(eul(...rpy)); parent.add(g); return g; };
+  const sides = [-1, 1].map((reflect) => {             // 1 = 왼쪽(베이스 -y), -1 = 오른쪽
+    const outer = link(rg2, [0, -reflect * 0.017178, 0.125797], [0, 0, reflect > 0 ? 0 : Math.PI]);
+    const inner = link(rg2, [0, -reflect * 0.007678, 0.142297], [0, 0, (reflect - 1) * Math.PI / 2]);
+    const finger = link(outer, [0, -(0.056770 - 0.017178), 0.163974 - 0.125797], [0, 0, 0]);
+    rg2Mesh(outer, "outer_knuckle", RG2_BODY_MAT); rg2Mesh(inner, "inner_knuckle", RG2_BODY_MAT); rg2Mesh(finger, "inner_finger", FINGER_MAT);
+    return { outer, inner, finger };
+  });
+  const TH_MIN = -0.558505, TH_MAX = 0.785398, PAD_Y = 0.0189;   // finger_joint 한계, 손가락 메시에서 마주 보는 면의 y
+  const padHalf = (th) => -(-0.017178 - 0.039592 * Math.cos(th) + 0.038177 * Math.sin(th) + PAD_Y);   // 손가락 면에서 가운데까지 거리(m). θ 가 클수록 좁아진다
+  // fingerX = 손가락 가운데 위치(가운데에서 m). 손가락 면은 그보다 7 mm 안쪽에 있다고 보고 θ 를 풀어 관절을 돌린다.
   function setFingers(fingerX) {
-    [-1, 1].forEach((sg, i) => {
-      fingers[i].position.set(sg * fingerX, 0, BODY_TOP + FING_H / 2);
-      const x0 = 0.04, len = Math.max(0.02, Math.abs(fingerX - x0) + 0.007);   // 몸체 안쪽(x0)에서 손가락까지
-      arms[i].scale.x = len;
-      arms[i].position.set(sg * (x0 + (fingerX - x0) / 2), 0, BODY_TOP + 0.008);
+    const want = fingerX - 0.007;
+    let lo = TH_MIN, hi = TH_MAX;
+    for (let i = 0; i < 30; i++) { const mid = (lo + hi) / 2; if (padHalf(mid) > want) lo = mid; else hi = mid; }
+    const th = Math.min(TH_MAX, Math.max(TH_MIN, (lo + hi) / 2));
+    sides.forEach((sd, i) => {
+      const rpyZ = i === 0 ? Math.PI : 0;              // 오른쪽(i=0, reflect -1)은 z 로 π 돌아 있다
+      sd.outer.setRotationFromEuler(eul(-th, 0, rpyZ));
+      sd.inner.setRotationFromEuler(eul(-th, 0, i === 0 ? -Math.PI : 0));
+      sd.finger.setRotationFromEuler(eul(th, 0, 0));
     });
   }
   setFingers(OPEN_X);
 
   // ---- 병 ----
-  function makeBottle(key) {          // 투명한 유리병 + 안의 시약 + 마개
-    const g = new THREE.Group();
-    const bodyM = new THREE.Mesh(cylZ(0.03, 0.03, 0.08), glass()); bodyM.position.z = -0.021;
-    const neck = new THREE.Mesh(cylZ(0.0145, 0.0145, 0.03), glass()); neck.position.z = 0.034;
-    const liquid = new THREE.Mesh(cylZ(0.0268, 0.0268, 0.052), new THREE.MeshBasicMaterial({ color: COLORS[key], transparent: true, opacity: 0.92 }));
-    liquid.position.z = -0.032;
-    const cap = new THREE.Mesh(cylZ(0.0175, 0.0175, 0.014), solid("#1b222b")); cap.position.z = 0.054;
-    g.add(bodyM, neck, liquid, cap);
-    g.position.copy(SLOT[key]).z += BOTTLE_HALF;
+  function makeCup(key, bottomZ = CUP_BOTTOM_Z) {             // 붓는 컵: 위가 넓은 원뿔대(속 빈, 위 열림) + 바닥 + 안의 자갈. 자식 순서(몸, 바닥, 자갈)는 setPicked 가 자갈(2번)을 씀
+    const g = new THREE.Group(), c = CUP_H / 2, wall = 0.002;
+    const cupM = new THREE.MeshBasicMaterial({ color: "#4099f2", transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+    const body = new THREE.Mesh(cylZ(CUP_D1 / 2, CUP_D0 / 2, CUP_H, 48, true), cupM);
+    const floor = new THREE.Mesh(cylZ(CUP_D0 / 2, CUP_D0 / 2, wall), solid("#3a86d6")); floor.position.z = wall / 2 - c;
+    const liqH = 0.05, dm = (h) => CUP_D0 + (CUP_D1 - CUP_D0) * h / CUP_H;
+    const liquid = new THREE.Mesh(cylZ((dm(wall + liqH) - 2 * wall) / 2, (dm(wall) - 2 * wall) / 2, liqH), new THREE.MeshBasicMaterial({ color: COLORS[key], transparent: true, opacity: 0.92 }));
+    liquid.position.z = wall + liqH / 2 - c;
+    g.add(body, floor, liquid);
+    g.position.copy(SLOT[key]).z = bottomZ + CUP_H / 2;
     scene.add(g);
     return g;
   }
-  const bottles = { cuso4: makeBottle("cuso4"), methyl: makeBottle("methyl"), extra: makeBottle("extra") };
+  const bottles = { cuso4: makeCup("cuso4"), methyl: makeCup("methyl"), extra: makeCup("extra", 0) };      // C(0,2)는 받침 없이 바닥에
+  const gripZ0 = bottle00.z / 1000;      // 병을 옆에서 잡는 높이 (통 0,0 의 Z)
+  bottles.cuso4.userData.grip = CUP_HALF - (gripZ0 - CUP_GRIP_DOWN);   // 컵은 병보다 40 mm 아래를 잡는다
+  bottles.methyl.userData.grip = CUP_HALF - (gripZ0 - CUP_GRIP_DOWN);
+  bottles.extra.userData.grip = CUP_H / 2 - (gripZ0 - CUP_GRIP_DOWN);   // 바닥에 선 컵의 가운데
   // 잡는 점(TCP) 높이에서 물건 중심까지: 병은 옆에서 z 104.7 mm, 통도 같은 높이, 뚜껑은 위에서 204.3 mm
   const item = (obj, grip, width) => ({ obj, grip, width, home: { x: obj.position.x, y: obj.position.y, z: obj.position.z } });
   const gripZ = bottle00.z / 1000;
-  const props = createProps({ THREE, scene, tool, setFingers, items: {
-    A: item(bottles.cuso4, BOTTLE_HALF - gripZ, 0.037), B: item(bottles.methyl, BOTTLE_HALF - gripZ, 0.037),
-    C: item(bottles.extra, BOTTLE_HALF - gripZ, 0.037),
-    jar: item(jar, 0.1 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
-  } });
+  const propItems = {
+    A: item(bottles.cuso4, bottles.cuso4.userData.grip, 0.037), B: item(bottles.methyl, bottles.methyl.userData.grip, 0.037),
+    C: item(bottles.extra, bottles.extra.userData.grip, 0.037),
+    jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
+  };
+  const props = createProps({ THREE, scene, tool, setFingers, items: propItems });
 
   function setQ(vals) { for (let i = 0; i < 6; i++) rot[i].rotation.z = vals[i]; }
   setQ(HOME_Q);                       // 관절값을 받기 전에 보이는 자세
@@ -246,7 +300,7 @@ export function createBench(host) {
   // ---- 라벨 (DOM) ----
   const labelBox = host.querySelector(".stage-labels");
   const mk = (cls, text = "") => { const d = document.createElement("div"); d.className = "tag " + cls; d.textContent = text; labelBox.append(d); return d; };
-  const tagCu = mk("tag-cu", "A 컵"), tagMo = mk("tag-mo", "B 컵"), tagExtra = mk("tag-mo", "C 컵"), tagAnswer = mk("tag-answer", "1,3 · 정답 위치");
+  const tagCu = mk("tag-cu", "A 컵"), tagMo = mk("tag-mo", "B 컵"), tagExtra = mk("tag-mo", "C 컵"), tagAnswer = mk("tag-answer", "정답 위치"), tagLid = mk("tag-lid", "뚜껑 놓는 곳"), tagMop = mk("tag-mop", "걸레");   // 칸 좌표(0,0 등)는 화면에 쓰지 않는다
   const tagAct = mk("tag-act");
 
   const proj = new THREE.Vector3();
@@ -261,10 +315,12 @@ export function createBench(host) {
   function frame() {
     controls.update();
     renderer.render(scene, camera);
-    bottles.cuso4.getWorldPosition(wp); place(tagCu, wp.add(V(0, 0, 0.075)));
-    bottles.methyl.getWorldPosition(wp); place(tagMo, wp.add(V(0, 0, 0.075)));
-    bottles.extra.getWorldPosition(wp); place(tagExtra, wp.add(V(0, 0, 0.075)));
+    bottles.cuso4.getWorldPosition(wp); place(tagCu, wp.add(V(0, 0, 0.09)));
+    bottles.methyl.getWorldPosition(wp); place(tagMo, wp.add(V(0, 0, 0.09)));
+    bottles.extra.getWorldPosition(wp); place(tagExtra, wp.add(V(0, 0, 0.09)));
     place(tagAnswer, V(ANSWER.x, ANSWER.y, 0.04));
+    place(tagLid, V(LID_SPOT.x, LID_SPOT.y, 0.04));
+    place(tagMop, V(MOP.x, MOP.y, 0.03));
     tool.getWorldPosition(wp); place(tagAct, wp, 22, -26);
     requestAnimationFrame(frame);
   }

@@ -69,7 +69,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; pa
 .tag { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 16px; font-weight: 800; color: var(--ink);
        background: #fff; border: 1.5px solid var(--ink); border-radius: 6px; padding: 1px 9px; will-change: transform; }
 .tag:empty { display: none; }
-.tag-cu, .tag-mo, .tag-answer { translate: -50% -100%; }
+.tag-cu, .tag-mo, .tag-answer, .tag-lid, .tag-mop { translate: -50% -100%; }
 .tag-answer { background: var(--ok); color: #fff; border-color: var(--ok); }
 .tag-act { translate: 0 -50%; background: var(--ink); color: #fff; font-size: 17px; }
 .stage-hint { position: absolute; right: 12px; bottom: 10px; margin: 0; font-size: 14px; font-weight: 700; color: var(--muted); background: rgba(255,255,255,.85); padding: 2px 10px; border-radius: 99px; }
@@ -165,6 +165,8 @@ button:focus-visible { outline-color: #4cc9f0; }
 .notice { color: #ff9a9a; }
 .tag { background: rgba(255,255,255,.94); color: #0a1230; border-color: transparent; border-radius: 99px; padding: 2px 12px; box-shadow: 0 4px 12px rgba(0,0,0,.35); }
 .tag-answer { background: #4cc9f0; color: #06122e; }
+.tag-lid { background: #ffb020; color: #2a1a00; }
+.tag-mop { background: #e8d98a; color: #3a3000; }
 .tag-act { background: #ffd23f; color: #1a1400; }
 .stage-hint { background: rgba(7,13,36,.7); color: #9fb2d3; }
 .track::before { background: #24365f; }
@@ -295,8 +297,16 @@ main { align-items: center; }
 .ext #ext-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* 화면 줄 위치 고정: 위 바 / 다른 작업 줄(있을 때만) / 본문 / 진행 단계. 작업 줄이 떠도 본문이 남는 높이를 그대로 쓴다 */
-body { grid-template-rows: auto auto minmax(0, 1fr) auto; }
-.bar { grid-row: 1; } .ext { grid-row: 2; } main { grid-row: 3; } .sequence { grid-row: 4; }
+body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
+.bar { grid-row: 1; } .alarm { grid-row: 2; } .ext { grid-row: 3; } main { grid-row: 4; } .sequence { grid-row: 5; }
+/* 컨트롤러 알람 줄: 경고는 주황, 오류는 빨강. 닫아도 새 알람이 오면 다시 뜬다 */
+.alarm { display: flex; align-items: baseline; gap: 14px; padding: 9px 22px; background: #fff1dc; border-bottom: 2px solid #f0a030; color: #8a4b00; font-size: 15px; }
+.alarm[hidden] { display: none; }
+.alarm[data-lv="오류"] { background: #fde4e4; border-bottom-color: #e5484d; color: #a31621; }
+.alarm b { font-weight: 700; white-space: nowrap; }
+.alarm #alarm-text { color: #1b1b1b; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alarm button { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 99px; padding: 2px 12px; cursor: pointer; font: inherit; font-size: 13px; }
+
 
 /* 붓는 양 입력 */
 .goals { display: grid; grid-template-columns: 1fr; gap: 8px 10px; padding: 14px 18px 8px; }
@@ -314,6 +324,7 @@ body { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .pick button:disabled { opacity: .5; cursor: default; }
 .goal em { font-style: normal; font-size: 16px; color: #51607f; flex: none; }
 .goal-hint { grid-column: 1 / -1; margin: 0; font-size: 13px; color: #51607f; }
+.goal-hint:empty { display: none; }
 .goal-hint.bad { color: #c4001d; font-weight: 700; }
 .sub { margin: 0; padding: 10px 18px 0; border-top: 1px solid #dbe3f4; font-size: 15px; color: #0a1736; }
 

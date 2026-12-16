@@ -72,6 +72,12 @@ class DsrDriver:
         from sensor_msgs.msg import JointState
         self._joints = None
         self._stop_node.create_subscription(JointState, "joint_states", self._on_joint_states, 10)
+        self._alarm = None                      # 컨트롤러가 낸 마지막 경고·오류 (웹 맨 위에 보임)
+        try:
+            from dsr_msgs2.msg import RobotError
+            self._stop_node.create_subscription(RobotError, "error", self._on_alarm, 100)
+        except Exception:
+            pass
         from std_msgs.msg import String
         self._String = String
         self._cmd_pub = self._stop_node.create_publisher(String, CMD_TOPIC, 10)
@@ -90,6 +96,21 @@ class DsrDriver:
             self._joints = [float(pos[f"joint_{i}"]) for i in range(1, 7)]   # rad
         except KeyError:
             pass
+
+    ALARM_LEVEL = {2: "경고", 3: "오류"}       # 1(정보)은 알람으로 보이지 않음
+    ALARM_KEEP_S = 600.0                        # 이 시간이 지나면 화면에서 내림
+
+    def _on_alarm(self, msg):
+        level = self.ALARM_LEVEL.get(msg.level)
+        if not level:
+            return
+        text = " ".join(t.strip() for t in (msg.msg1, msg.msg2, msg.msg3) if t and t.strip())
+        self._alarm = {"id": time.time(), "level": level, "group": int(msg.group), "code": int(msg.code), "text": text}
+
+    def alarm(self):
+        """컨트롤러가 낸 가장 최근 경고·오류 {id, level, group, code, text}. 없거나 오래됐으면 None"""
+        a = getattr(self, "_alarm", None)
+        return a if a and time.time() - a["id"] < self.ALARM_KEEP_S else None
 
     def joints(self):
         """실제 로봇 관절각 [rad] 6개. 아직 못 받았으면 None."""
@@ -124,9 +145,9 @@ class DsrDriver:
     def _send(self, cmd):
         self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
 
-    def start_process(self, rid, parts, goals, cups):
-        """goals: 컵마다 쏟을 자갈 g (full_test a= b=), cups: 자갈 담은 컵 무게 g, 컵 포함 (cup_a= cup_b=). 둘 다 {"a": g, "b": g}"""
-        self._send({"type": "start", "id": rid, "parts": parts, **goals, **{f"cup_{k}": v for k, v in cups.items()}, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
+    def start_process(self, rid, parts, goals):
+        """goals: 컵마다 쏟을 자갈 g (full_test a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_test 가 기본값으로 시작하고 붓는 동안 잰 값으로 고침)"""
+        self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
 
     def resume(self):
         """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""

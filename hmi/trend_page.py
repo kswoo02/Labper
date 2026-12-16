@@ -7,11 +7,21 @@ from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView
 
 from runs_page import RESULT_COLOR, Job
 from runs_store import PROGRAM_NAMES, TREND_MAX, RunStore, describe, full_process_only, program_key, trend_items
-from theme import MUTED, RED
-from weight_page import _card
+from theme import INK, MUTED, PAPER, RED, RULE
 from widgets import BarChart
 
 OPEN_COLOR = "#9AA6C0"
+
+
+def _card(title):
+    f = QFrame(); f.setObjectName("card"); f.setStyleSheet(f"QFrame#card{{background:{PAPER};border:1px solid {RULE};border-radius:4px;}}")
+    lay = QVBoxLayout(f); lay.setContentsMargins(14, 8, 14, 8); lay.setSpacing(0)
+    t = QLabel(title); t.setStyleSheet(f"color:{MUTED};border:none;font-size:11px")
+    v = QLabel("-"); v.setStyleSheet(f"color:{INK};border:none;font-size:22px;font-weight:700")
+    s = QLabel(""); s.setStyleSheet(f"color:{MUTED};border:none;font-size:10px")
+    for x in (t, v, s):
+        lay.addWidget(x)
+    return f, v, s
 
 
 class TrendPage(QFrame):

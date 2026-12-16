@@ -32,6 +32,9 @@
   </section>
     <span id="driver" class="driver real"></span>
   </header>
+  <div id="alarm" class="alarm" role="alert" hidden>
+    <b id="alarm-level"></b><span id="alarm-text"></span><button id="alarm-close" type="button" aria-label="알람 닫기">닫기</button>
+  </div>
   <div id="ext" class="ext" role="status" aria-live="polite" hidden>
     <b id="ext-what"></b><span id="ext-step"></span><span id="ext-time"></span>
   </div>
@@ -46,15 +49,11 @@
     </section>
 
     <aside class="side">
-      <section class="panel controls" aria-label="붓는 양과 병 무게">
-        <h2>컵 무게</h2>
+      <section class="panel controls" aria-label="부을 컵과 붓는 양">
+        <h2>부을 컵</h2>
         <div class="goals">
           <div class="pick" role="group" aria-label="부을 컵 2개 고르기"><span>부을 컵 (2개)</span>
             <button type="button" data-bottle="a">A</button><button type="button" data-bottle="b">B</button><button type="button" data-bottle="c">C</button></div>
-          <label class="goal"><span>A 컵</span><input id="cup-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <label class="goal"><span>B 컵</span><input id="cup-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <label class="goal"><span>C 컵</span><input id="cup-c" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <p id="cup-hint" class="goal-hint" role="status" aria-live="polite"></p>
         </div>
         <h2>붓는 양</h2>
         <div class="goals">
@@ -65,7 +64,6 @@
         </div>
         <h3 class="sub">결과 통 무게</h3>
         <p class="result" id="result-weight">–</p>
-        <p class="bottle-note">섞을 때 로봇이 든 통 전체 무게 · 저울과 다를 수 있습니다</p>
 
         <div class="actions">
           <button id="start" class="primary" type="button">
@@ -80,7 +78,6 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M4 3v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>초기화
           </button>
         </div>
-        <p class="notice">화면의 비상정지는 소프트웨어 정지입니다. 로봇의 물리 비상정지에 손을 두세요.</p>
       </section>
     </aside>
   </main>

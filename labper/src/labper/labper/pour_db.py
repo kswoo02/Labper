@@ -90,12 +90,22 @@ CUP_COLUMNS = """
     j1_mnm REAL, j2_mnm REAL, j3_mnm REAL, j4_mnm REAL, j5_mnm REAL, j6_mnm REAL,   -- 기준 대비 관절 토크 변화
     grip_n      REAL,               -- 잡는 힘 N
     lip_up      REAL, lip_back REAL,   -- 입구 높이·뒤쪽 거리 mm (cup_pour 의 up, back)
+    base_j1_mnm REAL, base_j2_mnm REAL, base_j3_mnm REAL, base_j4_mnm REAL, base_j5_mnm REAL, base_j6_mnm REAL,   -- 붓기 전 기준 재기(컵을 들고 60° 들렀다 세운 채)의 관절 토크 mNm. DB 에만 남김 (CSV 에는 없음)
     PRIMARY KEY (run_id, site, step)
 """
 CUP_KEYS = {"목표(g)": "goal_g", "컵 처음(g)": "cup_start_g", "붓기 전 컵(g)": "cup_before_g", "추천(deg)": "rec_deg",
             "고른 각도(deg)": "pick_deg", "실제 각도(deg)": "stop_deg", "예상 양(g)": "guess_g", "이번에 나온 양(g)": "poured_g",
             "로봇 누적(g)": "robot_g", "저울 총(g)": "scale_g", "판단": "judge", "안전장치": "guard", "미끄러짐": "slip",
             "잡는 힘(N)": "grip_n", "up": "lip_up", "back": "lip_back", **{f"J{k} 변화(mNm)": f"j{k}_mnm" for k in range(1, 7)}}
+
+
+def _to_pg(kind, row):
+    """수집기로 알림 (/labper/record -> PostgreSQL). labper/record_pub.py. 실패해도 조용히"""
+    try:
+        from labper import record_pub
+        record_pub.publish({"send_run": "run", "send_step": "step"}.get(kind, kind), row)
+    except Exception:
+        pass
 
 
 def db_path():
@@ -172,6 +182,7 @@ def save(run_id, started_at, auto, result, error, total_s, motion_s, before, aft
             names = ", ".join(row)
             db.execute(f"INSERT OR REPLACE INTO pour_runs ({names}) VALUES ({', '.join('?' * len(row))})",
                        list(row.values()))
+        _to_pg("send_run", row)
         return path, row
     except (sqlite3.Error, OSError) as e:
         return None, str(e)
@@ -189,6 +200,7 @@ def save_step(run_id, step):
             names = ", ".join(row)
             db.execute(f"INSERT OR REPLACE INTO pour_target_steps ({names}) VALUES ({', '.join('?' * len(row))})",
                        list(row.values()))
+        _to_pg("send_step", row)
         return path, None
     except (sqlite3.Error, OSError) as e:
         return None, str(e)
@@ -209,6 +221,10 @@ def save_cup(csv_row, site, **more):
         try:
             with db:
                 db.execute(f"CREATE TABLE IF NOT EXISTS cup_pours ({CUP_COLUMNS})")
+                have = {r[1] for r in db.execute("PRAGMA table_info(cup_pours)")}
+                for k in range(1, 7):                   # 옛 표에는 기준 토크 칸이 없음 -> 덧붙임
+                    if f"base_j{k}_mnm" not in have:
+                        db.execute(f"ALTER TABLE cup_pours ADD COLUMN base_j{k}_mnm REAL")
                 db.execute(f"INSERT INTO cup_pours ({', '.join(row)}) VALUES ({', '.join('?' * len(row))}) "
                            f"ON CONFLICT (run_id, site, step) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in row)}", list(row.values()))
         finally:

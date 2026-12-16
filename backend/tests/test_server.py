@@ -17,8 +17,8 @@ class Fake:
     def joints(self):
         return None
 
-    def start_process(self, rid, parts, goals, cups):
-        self.sent.append((rid, parts, dict(goals), dict(cups)))
+    def start_process(self, rid, parts, goals):
+        self.sent.append((rid, parts, dict(goals)))
 
     def runner_status(self):
         return self.runner
@@ -46,6 +46,14 @@ def app(monkeypatch):
     return l
 
 
+def test_alarm_in_snapshot(app):
+    """컨트롤러 알람이 있으면 화면용 snapshot 에 코드·설명이 실리고, 없으면 None"""
+    assert app.snapshot()["alarm"] is None
+    app.driver.alarm = lambda: {"id": 1.0, "level": "오류", "group": 2, "code": 1908, "text": "속도 이상"}
+    a = app.snapshot()["alarm"]
+    assert (a["level"], a["code"], a["text"]) == ("오류", 1908, "속도 이상")
+
+
 def report(app, state, result="", phase="", message="", rid=None, wait=None):
     app.driver.runner = {"state": state, "id": rid or app.run_id, "result": result, "phase": phase, "message": message,
                          "waiting": wait is not None, "wait_what": wait or ""}
@@ -55,7 +63,7 @@ def report(app, state, result="", phase="", message="", rid=None, wait=None):
 def test_start_sends_parts_and_follows_progress(app):
     app.handle({"type": "start"})
     assert app.state == "running"
-    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "wipe"], {"a": 50, "b": 50}, {"a": 198, "b": 198})]
+    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "wipe"], {"a": 50, "b": 50})]
     report(app, "running", phase="check_2 A 위로")
     assert (app.current, app.done) == (0, 0)
     report(app, "running", phase="open 뚜껑 열고 내려놓기")
@@ -86,23 +94,22 @@ def test_goals_are_set_from_screen_and_bad_values_ignored(app):
 
 def test_two_of_three_cups_are_picked_and_only_those_are_sent(app):
     assert app.snapshot()["picked"] == ["a", "b"]
-    app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 30}, "cups": {"c": 120}})
+    app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 30}})
     assert app.snapshot()["picked"] == ["a", "c"]                       # 붓는 순서대로
     for bad in (["a"], ["a", "a"], ["a", "b", "c"], ["a", "d"], "ab", [["a"], "b"], None):
         app.handle({"type": "set", "picked": bad})
         assert app.picked == ["a", "c"]
     app.handle({"type": "start"})
-    assert app.driver.sent[-1][2:] == ({"a": 50, "c": 30}, {"a": 198, "c": 120})
+    assert app.driver.sent[-1][2:] == ({"a": 50, "c": 30},)
 
 
-def test_cup_weights_go_with_the_start_and_must_hold_enough(app):
-    app.handle({"type": "set", "cups": {"a": 150}})
-    assert app.snapshot()["cups"] == {"a": 150.0, "b": 198.0, "c": 198.0}
-    app.handle({"type": "set", "cups": {"a": 70}})           # 50 g 을 쏟으려면 컵 포함 78 g 이상
-    app.handle({"type": "set", "goals": {"a": 140}})         # 컵 150 g 으로는 모자람: 양도 안 바뀜
-    assert (app.goals["a"], app.cups["a"]) == (50, 150.0)
+def test_cup_weight_is_not_asked_or_sent(app):
+    """컵 무게는 웹에서 받지도 로봇에 보내지도 않는다 (로봇이 든 직후 잰 값을 씀)"""
+    snap = app.snapshot()
+    assert "cups" not in snap and "cup_g" not in snap
+    app.handle({"type": "set", "cups": {"a": 150}})            # 옛 화면이 보내도 무시
     app.handle({"type": "start"})
-    assert app.driver.sent[-1][3] == {"a": 150.0, "b": 198.0}
+    assert app.driver.sent[-1][2:] == ({"a": 50, "b": 50},)
 
 
 def test_start_needs_the_runner(app):
@@ -120,9 +127,18 @@ def test_failure_and_refusal_show_the_reason(app):
         assert app.state == "error" and "이유" in app.message
 
 
+def press_estop(app, states=(3,)):
+    """비상정지를 누르고, 로봇 상태 확인(service)이 states 를 차례로 돌려주게 해서 바로 돌린다 (확인 스레드는 막아 둠)."""
+    app.driver.states = list(states)
+    app._verify_estop, real = (lambda *a, **k: None), app._verify_estop
+    app.handle({"type": "estop"})
+    del app._verify_estop
+    server.Labper._verify_estop(app, tries=len(states), gap=0)
+
+
 def test_estop_stops_and_stays_locked(app):
     app.handle({"type": "start"})
-    app.handle({"type": "estop"})
+    press_estop(app)
     assert app.driver.stopped == 1
     report(app, "idle", result="중단")
     assert app.state == "estop"
@@ -130,7 +146,7 @@ def test_estop_stops_and_stays_locked(app):
 
 def test_reset_waits_until_the_run_has_ended(app):
     app.handle({"type": "start"})
-    app.handle({"type": "estop"})
+    press_estop(app)
     report(app, "running")
     app.handle({"type": "reset"})
     assert app.state == "estop"                       # 아직 도는 중이면 풀지 않는다
@@ -172,9 +188,9 @@ def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypat
     sent = []
     d = server.DsrDriver.__new__(server.DsrDriver)
     d._send = sent.append
-    d.start_process("r1", ["open"], {"a": 100}, {"a": 198})
+    d.start_process("r1", ["open"], {"a": 100})
     d.resume()
-    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "cup_a": 198, "resume": True}, {"type": "resume"}]
+    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "resume": True}, {"type": "resume"}]
 
 
 def test_restart_continues_from_the_part_where_the_last_run_stopped(app):
@@ -221,18 +237,31 @@ def test_stop_and_servo_off_use_the_dsr_controller2_names():
     assert robot.STOP_SRV == "dsr_controller2/motion/move_stop" and robot.SERVO_OFF_SRV == "dsr_controller2/system/servo_off"
 
 
-def test_estop_confirms_the_robot_really_stopped_by_service(app):
+def test_estop_changes_state_only_after_the_robot_stop_is_confirmed(app):
+    app.handle({"type": "start"})
     app.driver.states = [1, 3]                       # 처음엔 아직 대기(1), 다음엔 서보 꺼짐(3)
+    app._verify_estop = lambda *a, **k: None
     app.handle({"type": "estop"})
-    assert app.snapshot()["robot"] is None           # 컨트롤러가 답하기 전
-    app._verify_estop(tries=4, gap=0)
     snap = app.snapshot()
-    assert snap["state"] == "estop" and snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True}
-    assert "서보 꺼짐" in snap["message"]
+    assert snap["state"] == "running" and snap["estop_pending"] and "확인하는 중" in snap["message"]   # 확인되기 전에는 바꾸지 않음
+    report(app, "idle", result="중단")
+    app.follow_run()
+    assert app.state == "running"                    # 확인 중에는 실행 노드 보고가 상태를 덮지 않음
+    del app._verify_estop
+    server.Labper._verify_estop(app, tries=4, gap=0)
+    snap = app.snapshot()
+    assert snap["state"] == "estop" and not snap["estop_pending"]
+    assert snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True} and "서보 꺼짐" in snap["message"]
 
 
-def test_estop_shows_when_the_robot_did_not_stop(app):
-    app.driver.states = [1, 1, 1]
-    app.handle({"type": "estop"})
-    app._verify_estop(tries=3, gap=0)
-    assert app.snapshot()["robot"]["stopped"] is False and app.snapshot()["robot"]["name"] == "대기"
+def test_estop_unconfirmed_becomes_an_error_that_blocks_start(app):
+    press_estop(app, states=(1, 1, 1))               # 계속 대기 상태: 멈추지 않음
+    assert app.state == "error" and not app.estop_pending and "확인하지 못했습니다" in app.message and "대기" in app.message
+    app.driver.stopped = 0
+    app.handle({"type": "start"})
+    assert app.driver.stopped == 0 and app.state == "error"          # 시작 안 됨
+
+
+def test_estop_when_the_controller_does_not_answer(app):
+    press_estop(app, states=(None, None))
+    assert app.state == "error" and "답하지 않음" in app.message
