@@ -139,16 +139,18 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function renderSteps() {
   const total = snap.steps.length;
   const live = liveStep();
-  const sig = [snap.state, snap.current, snap.done, snap.message, snap.estop_pending, snap.robot && snap.robot.state, live && live.action + live.i, snap.picked.join(), snap.steps.map((s) => s.label).join("|")].join("#");
+  const x = snap.external, extAt = x && snap.state === "ready" && /^full/.test(x.name || "") ? snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]) : -1;
+  const doneN = extAt >= 0 ? Math.max(snap.done, extAt) : snap.done;     // 전체 과정을 다른 곳에서 돌리면 지금 단계 앞은 끝난 것으로 본다
+  const sig = [snap.state, snap.current, doneN, snap.message, snap.estop_pending, snap.robot && snap.robot.state, live && live.action + live.i, snap.picked.join(), snap.steps.map((s) => s.label).join("|")].join("#");
   if (sig === boardSig) return;                      // 바뀐 게 없으면 다시 그리지 않는다 (끝난 칸 효과가 끊기지 않게)
   boardSig = sig;
-  const justDone = snap.done > prevDone ? snap.done - 1 : -1; prevDone = snap.done;
+  const justDone = doneN > prevDone ? doneN - 1 : -1; prevDone = doneN;
   const stopped = (snap.state === "error" || snap.state === "estop") && snap.current >= 0;
   const running = snap.state === "running" && snap.current >= 0;
   const box = $("steps"); box.textContent = "";
   snap.steps.forEach((s, i) => {
     let kind = "wait", mark = String(s.id);
-    if (i < snap.done) { kind = "done"; mark = "✓"; }
+    if (i < doneN) { kind = "done"; mark = "✓"; }
     else if (stopped && i === snap.current) { kind = "fail"; mark = "✕"; }
     else if (running && i === snap.current) { kind = "now"; }
     else if (!running && live && s.action === live.action) { kind = "now"; }      // 다른 곳에서 띄운 실행
@@ -163,13 +165,13 @@ function renderSteps() {
     box.append(c);
   });
   // 맨 끝에 "완료" 칸: 모든 단계가 끝나 "혼합 완료"가 되면 체크가 된다
-  const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
+  const finished = snap.state === "ready" && snap.current < 0 && doneN >= total;
   const end = el("li", "pt " + (finished ? "done" : "wait"));
   end.append(el("i", "", finished ? "✓" : String(total + 1)), el("span", "", "완료"));
   box.append(end);
   // 지나온 구간만 초록 선으로 채운다
   box.style.setProperty("--n", total + 1);             // 칸 수 = 단계 수 + 완료 (한 줄에 다 놓는다)
-  box.style.setProperty("--fill", `${Math.min(snap.done, total) / Math.max(total, 1)}`);
+  box.style.setProperty("--fill", `${Math.min(doneN, total) / Math.max(total, 1)}`);
 }
 function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;

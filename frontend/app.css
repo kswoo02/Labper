@@ -355,3 +355,47 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 
 /* 3D 작업 화면에는 글자를 쓰지 않는다 (컵·뚜껑·걸레 이름표, 하는 일 표시, 조작 안내). scene.js 는 그대로 두고 화면에서만 숨긴다 */
 .stage-labels, .stage-hint { display: none; }
+
+/* ===== 아래 진행 과정: 지금 하는 단계만 넓게 펴서 세부 동작을 체크리스트로 보여 준다 ===== */
+.sequence { padding: 18px 18px 20px; }
+.track { display: flex; align-items: flex-start; gap: 0; padding: 0; }
+.track::before, .track::after { display: none; }
+.pt { --c: #c9d4ea; --seg: #c9d4ea; flex: 1 1 0; min-width: 0; position: relative; display: grid; grid-template-rows: 44px auto; justify-items: center; align-content: start; gap: 10px; padding: 0 2px;
+      font-size: 16px; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; color: #6b7a99; text-align: center; }
+.pt.now { flex-grow: 2.6; color: #0a1736; font-size: 18px; font-weight: 800; }
+.pt.done { color: #0a1736; }
+.pt.fail { flex-grow: 2.6; color: #b3261e; font-size: 18px; font-weight: 800; }
+/* 동그라미 양옆의 이음선: 지나온 칸만 남색으로 채운다 */
+.pt::before, .pt::after { content: ""; position: absolute; top: 20px; height: 4px; background: #c9d4ea; }
+.pt::before { left: 0; width: calc(50% - 30px); }
+.pt::after { right: 0; width: calc(50% - 30px); }
+.pt:first-child::before, .pt:last-child::after { display: none; }
+.pt.done::before, .pt.done::after, .pt.now::before, .pt.fail::before { background: #0a1a44; }
+.pt i { width: 44px; height: 44px; border-width: 3px; font-size: 18px; font-weight: 800; background: #fff; color: #6b7a99; border-color: #c9d4ea; transition: background-color .3s, border-color .3s; }
+.pt.done i { background: #0a1a44; border-color: #0a1a44; color: #fff; }
+.pt.now i { background: #ffd23f; border-color: #0a1a44; color: #0a1736; box-shadow: 0 0 0 7px rgba(255,210,63,.38); }
+.pt.fail i { background: #d63a3f; border-color: #d63a3f; color: #fff; box-shadow: 0 0 0 7px rgba(214,58,63,.2); }
+/* 세부 동작: 끝난 칸은 접고, 앞으로 할 칸은 흐리게, 지금 칸은 크게 */
+.pt .subs { justify-items: start; gap: 3px; margin-top: 2px; font-size: 14px; font-weight: 500; color: #7d8aa6; text-align: left; }
+.pt .subs li { padding: 1px 0 1px 16px; position: relative; border-radius: 0; background: none; }
+.pt .subs li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: #c9d4ea; }
+.pt.done .subs { display: none; }
+.pt:not(.now):not(.fail) .subs { justify-items: center; text-align: center; }
+.pt:not(.now):not(.fail) .subs li { padding-left: 0; }
+.pt:not(.now):not(.fail) .subs li::before { display: none; }
+.pt.now .subs, .pt.fail .subs { font-size: 16px; color: #51607f; gap: 5px; }
+.pt.now .subs li.done, .pt.fail .subs li.done { color: #0a1736; background: none; }
+.pt .subs li.done::before { content: ""; background: #0a1a44; }
+.pt .subs li.now { background: none; color: #0a1736; font-weight: 800; }
+.pt .subs li.now::before { background: #f2a900; box-shadow: 0 0 0 4px rgba(255,210,63,.55); animation: sub-beat 1.2s ease-in-out infinite; }
+.pt .subs li.fail { background: none; color: #b3261e; font-weight: 800; }
+.pt .subs li.fail::before { background: #d63a3f; }
+@keyframes sub-beat { 50% { box-shadow: 0 0 0 7px rgba(255,210,63,0); } }
+@media (prefers-reduced-motion: reduce) { .pt .subs li.now::before { animation: none; } .pt i { transition: none; } }
+@media (max-width: 1000px) {
+  .track { display: grid; gap: 8px; }
+  .pt, .pt.now, .pt.fail { grid-template-columns: 44px 1fr; grid-template-rows: auto; justify-items: start; text-align: left; align-items: center; column-gap: 12px; }
+  .pt::before, .pt::after { display: none; }
+  .pt .subs, .pt:not(.now):not(.fail) .subs { grid-column: 2; justify-items: start; text-align: left; }
+  .pt:not(.now):not(.fail) .subs { display: none; }
+}
