@@ -35,9 +35,6 @@
   <div id="alarm" class="alarm" role="alert" hidden>
     <b id="alarm-level"></b><span id="alarm-text"></span><button id="alarm-close" type="button" aria-label="알람 닫기">닫기</button>
   </div>
-  <div id="ext" class="ext" role="status" aria-live="polite" hidden>
-    <b id="ext-what"></b><span id="ext-step"></span><span id="ext-time"></span>
-  </div>
 
   <div id="missing" class="missing" role="alertdialog" aria-labelledby="missing-title" aria-describedby="missing-what missing-how" hidden>
     <h2 id="missing-title">컵이 없습니다</h2>
@@ -69,8 +66,10 @@
           <label class="goal"><span>C 컵</span><input id="goal-c" type="number" inputmode="decimal" step="1"><em>g</em></label>
           <p id="goal-hint" class="goal-hint" role="status" aria-live="polite"></p>
         </div>
-        <h3 class="sub">결과 통 무게</h3>
-        <p class="result" id="result-weight">–</p>
+        <div id="result-box" hidden>
+          <h3 class="sub">결과 통 무게</h3>
+          <p class="result" id="result-weight"></p>
+        </div>
 
         <div class="actions">
           <button id="start" class="primary" type="button">

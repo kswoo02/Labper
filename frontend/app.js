@@ -80,12 +80,11 @@ function renderControls() {
   for (const btn of PICK_BTNS) { btn.setAttribute("aria-pressed", String(snap.picked.includes(btn.dataset.bottle))); btn.disabled = !editable; }
   $("goal-hint").textContent = goalError || (needPick() > 0 ? `부을 컵을 ${needPick()}개 더 누르세요` : "") || `컵에서 쏟을 양 (${lo}~${hi} g)`;
   $("goal-hint").classList.toggle("bad", !!goalError);
-  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner || needPick() > 0;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
-  $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
-    : needPick() > 0 ? "부을 컵 2개를 먼저 고르세요" : "";
+  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
+  $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요" : "";
   const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
   $("restart").hidden = !rest.length || snap.state === "running";
-  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error") || (rest.includes("pour") && needPick() > 0);
+  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error") ; // 컵을 덜 골랐으면 누를 때 알림창이 뜸
   $("restart").title = rest.length ? `${partNames(rest)} 부분을 멈춘 곳의 처음부터 다시 합니다` : "";
   $("resume").textContent = noCup() ? "컵·통 넣음, 다시 확인" : "복구하고 이어서";
   $("start").hidden = !!snap.waiting;                                                      // 기다릴 때는 시작 자리에 이어서 버튼을 둬 비상정지가 아래로 밀리지 않게
@@ -173,11 +172,10 @@ function renderHero() {
     return;
   }
   const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
-  if (snap.state === "ready" && snap.external) {          // 다른 곳(터미널·HMI)에서 돌리는 중: 맨 위에도 지금 하는 일을 보여 준다 (아래 단계 표시와 같은 기준)
+  if (snap.state === "ready" && snap.external) {          // 다른 곳(터미널·HMI)에서 돌리는 중: 세부 동작은 아래 단계 표시에서 체크로 보인다 (맨 위에는 어느 단계인지만)
     const x = snap.external, at = snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]);
-    const step = x.step ? `${x.step}${x.total ? "/" + x.total : ""}단계 ` : "";
     setHero("running", at >= 0 ? snap.steps[at].label : (x.part || x.label || "진행 중"),
-      `${at >= 0 ? `${at + 1}/${total}단계 · ` : ""}${step}${x.text || "시작하는 중"} · 다른 곳에서 진행 중`);
+      `${at >= 0 ? `${at + 1}/${total}단계 · ` : ""}다른 곳에서 진행 중`);
     $("pcount").textContent = Math.max(at, 0); $("ptotal").textContent = total;
     return;
   }
@@ -245,33 +243,23 @@ function renderAlarm() {
   $("alarm-text").textContent = `코드 ${a.code}${a.text ? " · " + a.text : ""}`;
 }
 
-// 다른 프로그램(전체 과정 등)이 도는 중이면 어느 작업의 어느 부분·단계인지 맨 위에 보여 준다
-function renderExternal() {
-  const x = snap.external, box = $("ext");
-  box.hidden = !x;
-  if (!x) return;
-  $("ext-what").textContent = x.part ? `${x.label} · ${x.part}` : x.label;
-  const step = x.step ? `${x.step}${x.total ? "/" + x.total : ""}단계  ` : "";
-  $("ext-step").textContent = x.step || x.text ? `${step}${x.text}` : "시작하는 중";
-  if (x.elapsed == null) { $("ext-time").textContent = ""; return; }
-  const s = Math.floor(x.elapsed);
-  $("ext-time").textContent = `경과 ${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-}
-
-// 결과 통의 무게: 컵으로 붓는 동안 로봇이 추정한 값(저울 값 없이 로봇 누적 + 빈 병)과, 섞을 때 로봇이 마지막으로 들어 잰 값 중 더 나중 것. 읽기 전용
+// 결과 통의 무게: 이번에 시작한 작업에서 나온 값만 보인다 (컵으로 붓는 동안 로봇이 추정한 값, 섞을 때 로봇이 마지막으로 들어 잰 값 중 더 나중 것). 아직 없으면 칸을 숨김. 읽기 전용
 function renderResult() {
-  const w = (snap.bottles || {})["통"], c = snap.cup_estimate;
+  const t0 = snap.started_at || Infinity;
+  let w = (snap.bottles || {})["통"], c = snap.cup_estimate;
+  if (w && w.at < t0) w = null;
+  if (c && c.at < t0) c = null;
   const hm = (t) => new Date(t * 1000).toTimeString().slice(0, 5);
-  let text = "아직 안 잼";
+  let text = "";
   if (c && (!w || c.at > w.at)) text = `약 ${c.weight_g} g · 추정 (${hm(c.at)})`;
   else if (w) text = `${w.weight_g} g (${hm(w.at)})`;
   $("result-weight").textContent = text;
+  $("result-box").hidden = !text;
 }
 
 function render() {
   renderAlarm();
   renderMissing();
-  renderExternal();
   renderResult();
   renderHero();
   renderControls();
@@ -279,12 +267,16 @@ function render() {
   bench.update({ ...snap, picked: snap.picked.map((k) => k.toUpperCase()) });
 }
 
+// 부을 컵은 A·B·C 중 정확히 2개여야 한다: 아니면 알림창만 띄우고 시작하지 않는다
+const needTwo = () => needPick() > 0 && (alert(`부을 컵을 ${PICK_N}개 골라야 시작할 수 있습니다.\n지금 ${snap.picked.length}개 골랐습니다. A·B·C 중 ${PICK_N}개를 누르세요.`), true);
 $("start").onclick = () => {
+  if (needTwo()) return;
   if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];
   if (!rest.length) return;
+  if (rest.includes("pour") && needTwo()) return;
   const pour = rest.includes("pour") ? `\n붓기는 ${pickedText((n, k) => `${n} 컵 ${snap.goals[k]} g`)} 을 처음부터 붓습니다 (이미 부은 컵도 다시 붓습니다). 컵을 다시 재서 컵 무게를 고쳤는지 확인하세요.` : "";
   if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
 };

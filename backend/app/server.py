@@ -59,7 +59,7 @@ class Labper:
         return {
             "state": self.state, "message": self.message, "estop_pending": self.estop_pending, "driver": getattr(self.driver, "name", ""),
             "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
-            "picked": self.picked,
+            "picked": self.picked, "started_at": self.started_at,   # 웹에서 마지막으로 시작한 시각 (그 뒤에 나온 결과만 화면에 보임)
             "steps": self.steps, "current": self.current, "done": self.done,
             "robot": {"state": self.robot_state, "name": ROBOT_STATES.get(self.robot_state, ""), "stopped": self.robot_state in STOPPED_STATES}
                      if self.state == "estop" and self.robot_state is not None else None,      # estop 일 때 로봇이 정말 멈췄는지 (service 로 확인)
