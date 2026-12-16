@@ -77,22 +77,6 @@ def test_phase_segments():
     assert rs.phase_segments([]) == []
 
 
-def test_pour_store(tmp_path):
-    import sqlite3
-    import pour_store as ps
-    assert ps.run_id_of("20261212_122150_186489_pour_move_완료") == "20261212_122150"
-    assert ps.run_id_of("엉뚱한이름") is None
-    db = tmp_path / "pour.db"
-    c = sqlite3.connect(db)
-    c.execute("create table pour_runs (run_id text primary key, a_before_g real, a_after_g real, a_poured_g real,"
-              " b_before_g real, b_after_g real, b_poured_g real, recv_before_g real, recv_after_g real, recv_gain_g real)")
-    c.execute("insert into pour_runs values ('r1', 520, 400, null, 520, null, null, 100, 250, null)")
-    c.commit(); c.close()
-    rows = ps.load_runs(str(db))
-    assert ps.results(rows["r1"]) == {"a": 120.0, "b": None, "recv": 150.0}   # 계산 가능한 것만 채운다
-    assert ps.load_runs(str(tmp_path / "없음.db")) == {}
-
-
 def test_parse_ls_hides_aborted_pour_and_key_move():
     text = "\n".join([
         '{"type":"file","size":1,"key":"runs/20261212/20261212_100000_1_pour_move_중단.jsonl"}',

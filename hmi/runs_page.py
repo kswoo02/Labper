@@ -12,7 +12,6 @@ from PyQt5.QtWidgets import (
 )
 
 from widgets import TimeSeriesPlot
-import pour_store
 from runs_store import (PART_LABEL, full_process_only, RunStore, RunStoreError, describe, is_full_process, phase_baseline, phase_flags, phase_segments, phase_stats, program_key,
                         resample, summarize)
 from theme import MUTED, RED
@@ -73,19 +72,6 @@ class RunsPage(QFrame):
         main = QVBoxLayout(); main.setSpacing(10)
         self.title = QLabel("왼쪽에서 실행을 고르세요"); self.title.setObjectName("pageTitle"); main.addWidget(self.title)
         self.info = QLabel(""); self.info.setWordWrap(True); self.info.setTextFormat(Qt.RichText); self.info.setStyleSheet(f"color:{MUTED}"); main.addWidget(self.info)
-        # 붓기 결과 (pour.db): 붓기 실행일 때만 보인다
-        self.pour = QFrame(); self.pour.setStyleSheet("QFrame#pourBox {{ border:1px solid #C9D4EA; border-radius:4px; background:#F7F9FD; }}"); self.pour.setObjectName("pourBox")
-        pv = QVBoxLayout(self.pour); pv.setContentsMargins(14, 10, 14, 10); pv.setSpacing(6)
-        nums = QHBoxLayout(); self.pour_vals = {}; self.pour_caps = {}
-        for key, cap in (("a", "A 병에서 나간 양"), ("b", "B 병에서 나간 양"), ("recv", "받는 병에 늘어난 양")):
-            box = QVBoxLayout(); box.setSpacing(0)
-            c = QLabel(cap); c.setStyleSheet(f"color:{MUTED}; font-size:12px; background:transparent;")
-            v = QLabel("—"); v.setStyleSheet("font-size:22px; font-weight:700; background:transparent;")
-            box.addWidget(c); box.addWidget(v); nums.addLayout(box); nums.addSpacing(28); self.pour_vals[key] = v; self.pour_caps[key] = c
-        nums.addStretch(); pv.addLayout(nums)
-        self.pour_note = QLabel(""); self.pour_note.setWordWrap(True); self.pour_note.setStyleSheet(f"color:{MUTED}; background:transparent;")
-        pv.addWidget(self.pour_note)
-        main.addWidget(self.pour); self.pour.hide()
         self.pick_box = QWidget(); pick = QHBoxLayout(self.pick_box); pick.setContentsMargins(0, 0, 0, 0); self.metric_cap = QLabel("보기"); pick.addWidget(self.metric_cap); self.metric = QComboBox(); self.metric.setMinimumWidth(150)
         self.metric.currentIndexChanged.connect(self._draw_metric); pick.addWidget(self.metric)
         self.chan_cap = QLabel("    관절/축"); pick.addWidget(self.chan_cap); self.chan = QComboBox(); self.chan.setMinimumWidth(90)
@@ -162,7 +148,7 @@ class RunsPage(QFrame):
         self.table.setVisible(not on)
         self.chan_cap.setVisible(on); self.chan.setVisible(on)
         if on:
-            self.pour.hide(); self.pick_box.show()
+            self.pick_box.show()
 
     def _open_many(self, runs):
         """실행 여러 개를 한 그래프에 겹친다. 가로는 각자 시작부터 센 시간이라 시작 시각이 달라도 맞춰 볼 수 있다."""
@@ -230,7 +216,7 @@ class RunsPage(QFrame):
         if not 0 <= row < len(self.runs):
             return
         run = self.runs[row]
-        d = describe(run); self.title.setText(d["label"] + (f"  ·  {d['full']}" if d["full"] else "")); self.info.setStyleSheet(f"color:{MUTED}"); self.info.setText("불러오는 중..."); self.ranges.setText(""); self.plot.clear(); self.table.setRowCount(0); self.segs = []; self.rows = []; self.pour.hide()
+        d = describe(run); self.title.setText(d["label"] + (f"  ·  {d['full']}" if d["full"] else "")); self.info.setStyleSheet(f"color:{MUTED}"); self.info.setText("불러오는 중..."); self.ranges.setText(""); self.plot.clear(); self.table.setRowCount(0); self.segs = []; self.rows = []
         others = [r for r in self.runs if r["key"] != run["key"] and r["result"] == "완료" and program_key(r) == program_key(run)][:5]   # 평소 기준용
 
         def work():
@@ -271,7 +257,6 @@ class RunsPage(QFrame):
         self.info.setText(f"<b style='color:{RESULT_COLOR.get(run['result'], MUTED)}'>● {res}</b>{where}  ·  걸린 시간 {s['seconds']:.1f}초")
         self.ranges.setText("")
         self.rows = rows
-        self._show_pour(run)
         self.metric.blockSignals(True); self.metric.clear()
         for k, (name, _, _, key, _) in enumerate(METRICS):
             if key is None or any(key in r for r in rows):          # 기록에 그 값이 있을 때만 고를 수 있다
@@ -309,44 +294,6 @@ class RunsPage(QFrame):
                     it.setBackground(QColor("#FFE9A8")); it.setToolTip(fl["dur" if c == 3 else "fmax"])
                 self.table.setItem(i, c, it)
         self.table.blockSignals(False)
-
-    def _show_pour(self, run):
-        """붓기 실행이면 pour.db 의 같은 실행(run_id 가 같음)의 결과를 보여 준다."""
-        self.pour.hide()
-        rid = pour_store.run_id_of(run["stem"])
-        row = pour_store.load_runs().get(rid) if rid and "pour_move" in run["stem"] else None
-        if not row:
-            return
-        res = pour_store.results(row)
-        if any(v is not None for v in res.values()):          # 전후 무게가 있어 계산된 것이 있다
-            caps = {"a": "A 병에서 나간 양", "b": "B 병에서 나간 양", "recv": "받는 병에 늘어난 양"}
-            shown = res
-            tip = "붓기 전후 무게가 입력되지 않아 계산할 수 없습니다"
-        else:                                                 # 계산할 수 없으면 입력된 무게를 그대로 보여 준다 (빈칸으로 두지 않는다)
-            caps = {"a": "A 병 (붓기 전)", "b": "B 병 (붓기 전)", "recv": "받는 병 (붓기 후)"}
-            shown = {"a": row.get("a_before_g"), "b": row.get("b_before_g"), "recv": row.get("recv_after_g")}
-            tip = "입력된 무게가 없습니다"
-        for k, lab in self.pour_vals.items():
-            self.pour_caps[k].setText(caps[k])
-            lab.setText(f"{shown[k]:.0f} g" if shown[k] is not None else "—")
-            lab.setToolTip("" if shown[k] is not None else tip)
-        parts = []
-        if any(v is not None for v in res.values()):          # 계산된 경우만 전후 무게를 따로 적는다 (아니면 위 큰 숫자가 그 값)
-            for nm, b4, af in (("A", "a_before_g", "a_after_g"), ("B", "b_before_g", "b_after_g"), ("받는 병", "recv_before_g", "recv_after_g")):
-                if row.get(b4) is not None or row.get(af) is not None:
-                    parts.append(f"{nm} " + (f"{row[b4]:.0f}g" if row.get(b4) is not None else "?") + "→" + (f"{row[af]:.0f}g" if row.get(af) is not None else "?"))
-        rob = [f"{n} {row[k]:.0f}g" for n, k in (("A", "a_robot_g"), ("B", "b_robot_g")) if row.get(k) is not None]
-        if rob:
-            parts.append("로봇 추정 " + ", ".join(rob))
-        cond = [f"{n} {row[k]:g}{u}" for k, n, u in (("tilt_deg", "기울기", "°"), ("pour_speed", "붓는 속도", "°/s"),
-                                                     ("hold_s", "유지", "초"), ("carry_speed", "옮기는 속도", "mm/s")) if row.get(k) is not None]
-        lines = ["  ·  ".join(parts)] if parts else []
-        if cond:
-            lines.append(", ".join(cond))
-        if row.get("note"):
-            lines.append(row["note"])
-        self.pour_note.setText("\n".join(lines)); self.pour_note.setVisible(bool(lines))
-        self.pour.show()
 
     def _draw_metric(self, *_):
         if self.chan.isVisible():                         # 겹쳐 보기 중: 보기를 바꾸면 관절/축 목록도 바꾼다

@@ -38,3 +38,14 @@ class CupStoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_weight_rows_use_first_step_before_weight():
+    """받는 병 무게의 기준은 1단계의 (저울 총 - 나온 양) = 붓기 전 무게. 1단계가 없으면 빈 병 80 g"""
+    mk = lambda rid, n, rg, sc, po: {"run_id": rid, "pc": "p", "n": n, "robot_g": rg, "scale_g": sc, "poured": po}
+    steps = [mk("r1", 1, 60.0, 170.0, 60.0), mk("r1", 2, 70.0, 185.0, 15.0),      # 붓기 전 110 g
+             mk("r2", 2, 50.0, 140.0, 10.0)]                                    # 1단계 없음 -> 80 g
+    rows, _ = cup_store.weight_rows(steps)
+    got = {(r["run_id"], r["n"]): r["robot_total"] for r in rows}
+    assert got[("r1", 1)] == 170.0 and got[("r1", 2)] == 180.0
+    assert got[("r2", 2)] == 130.0
