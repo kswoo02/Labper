@@ -17,8 +17,8 @@ class Fake:
     def joints(self):
         return None
 
-    def start_process(self, rid, parts, goals):
-        self.sent.append((rid, parts, dict(goals)))
+    def start_process(self, rid, parts, goals, cups):
+        self.sent.append((rid, parts, dict(goals), dict(cups)))
 
     def runner_status(self):
         return self.runner
@@ -63,7 +63,7 @@ def report(app, state, result="", phase="", message="", rid=None, wait=None):
 def test_start_sends_parts_and_follows_progress(app):
     app.handle({"type": "start"})
     assert app.state == "running"
-    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake"], {"a": 120, "b": 120})]
+    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "wipe"], {"a": 50, "b": 50}, {"a": 198, "b": 198})]
     report(app, "running", phase="check_2 A 위로")
     assert (app.current, app.done) == (0, 0)
     report(app, "running", phase="open 뚜껑 열고 내려놓기")
@@ -74,20 +74,43 @@ def test_start_sends_parts_and_follows_progress(app):
     assert (app.current, app.done) == (3, 3)
     report(app, "running", phase="shake_2 흔들기")
     assert (app.current, app.done) == (4, 4)
+    report(app, "running", phase="wipe_5 [1] 문지르기 (점 7 개)")
+    assert (app.current, app.done) == (5, 5)
     report(app, "idle", result="완료")
-    assert (app.state, app.current, app.done) == ("ready", -1, 5)
+    assert (app.state, app.current, app.done) == ("ready", -1, 6)
 
 
 def test_goals_are_set_from_screen_and_bad_values_ignored(app):
     app.handle({"type": "set", "goals": {"a": 90}})
-    assert app.goals == {"a": 90.0, "b": 120}
+    assert app.goals == {"a": 90.0, "b": 50, "c": 50}
     app.handle({"type": "set", "goals": {"b": 999}})
     app.handle({"type": "set", "goals": {"b": "abc"}})
-    assert app.goals == {"a": 90.0, "b": 120}
+    assert app.goals == {"a": 90.0, "b": 50, "c": 50}
     app.handle({"type": "start"})
-    assert app.driver.sent[-1][2] == {"a": 90.0, "b": 120}
+    assert app.driver.sent[-1][2] == {"a": 90.0, "b": 50}
     app.handle({"type": "set", "goals": {"a": 50}})         # 동작 중에는 바꾸지 않음
     assert app.goals["a"] == 90.0
+
+
+def test_two_of_three_cups_are_picked_and_only_those_are_sent(app):
+    assert app.snapshot()["picked"] == ["a", "b"]
+    app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 30}, "cups": {"c": 120}})
+    assert app.snapshot()["picked"] == ["a", "c"]                       # 붓는 순서대로
+    for bad in (["a"], ["a", "a"], ["a", "b", "c"], ["a", "d"], "ab", [["a"], "b"], None):
+        app.handle({"type": "set", "picked": bad})
+        assert app.picked == ["a", "c"]
+    app.handle({"type": "start"})
+    assert app.driver.sent[-1][2:] == ({"a": 50, "c": 30}, {"a": 198, "c": 120})
+
+
+def test_cup_weights_go_with_the_start_and_must_hold_enough(app):
+    app.handle({"type": "set", "cups": {"a": 150}})
+    assert app.snapshot()["cups"] == {"a": 150.0, "b": 198.0, "c": 198.0}
+    app.handle({"type": "set", "cups": {"a": 70}})           # 50 g 을 쏟으려면 컵 포함 78 g 이상
+    app.handle({"type": "set", "goals": {"a": 140}})         # 컵 150 g 으로는 모자람: 양도 안 바뀜
+    assert (app.goals["a"], app.cups["a"]) == (50, 150.0)
+    app.handle({"type": "start"})
+    assert app.driver.sent[-1][3] == {"a": 150.0, "b": 198.0}
 
 
 def test_start_needs_the_runner(app):
@@ -166,16 +189,16 @@ def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypat
     sent = []
     d = server.DsrDriver.__new__(server.DsrDriver)
     d._send = sent.append
-    d.start_process("r1", ["open"], {"a": 100})
+    d.start_process("r1", ["open"], {"a": 100}, {"a": 198})
     d.resume()
-    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "resume": True}, {"type": "resume"}]
+    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "cup_a": 198, "resume": True}, {"type": "resume"}]
 
 
 def test_restart_continues_from_the_part_where_the_last_run_stopped(app):
     app.driver.runner = {"state": "idle", "id": "x", "result": "중단", "phase": "lid_3 이동", "message": ""}
-    assert app.snapshot()["restart"] == ["lid", "shake"]
+    assert app.snapshot()["restart"] == ["lid", "shake", "wipe"]
     app.handle({"type": "restart"})
-    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake"]
+    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake", "wipe"]
     assert app.done == 3                                                   # 열기·붓기까지는 한 것으로 봄 (통 확인·열기·붓기)
 
 
@@ -192,7 +215,7 @@ def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
 
 def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
     app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
-    assert app.snapshot()["restart"] == ["pour", "lid", "shake"]
+    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "wipe"]
     monkeypatch.setattr(server, "read_status", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
     assert app.snapshot()["restart"] == []
 

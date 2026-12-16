@@ -50,12 +50,20 @@
 
     <aside class="side">
       <section class="panel controls" aria-label="붓는 양과 병 무게">
+        <h2>컵 무게</h2>
+        <div class="goals">
+          <div class="pick" role="group" aria-label="부을 컵 2개 고르기"><span>부을 컵 (2개)</span>
+            <button type="button" data-bottle="a">A</button><button type="button" data-bottle="b">B</button><button type="button" data-bottle="c">C</button></div>
+          <label class="goal"><span>A 컵</span><input id="cup-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <label class="goal"><span>B 컵</span><input id="cup-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <label class="goal"><span>C 컵</span><input id="cup-c" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <p id="cup-hint" class="goal-hint" role="status" aria-live="polite"></p>
+        </div>
         <h2>붓는 양</h2>
         <div class="goals">
-          <label class="goal"><span>A 병</span><input id="goal-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <label class="goal"><span>B 병</span><input id="goal-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
-          <div class="pick" role="group" aria-label="사용할 병 2개 고르기"><span>사용할 병 (2개)</span>
-            <button type="button" data-bottle="A">A</button><button type="button" data-bottle="B">B</button><button type="button" data-bottle="C">C</button></div>
+          <label class="goal"><span>A 컵</span><input id="goal-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <label class="goal"><span>B 컵</span><input id="goal-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <label class="goal"><span>C 컵</span><input id="goal-c" type="number" inputmode="decimal" step="1"><em>g</em></label>
           <p id="goal-hint" class="goal-hint" role="status" aria-live="polite"></p>
         </div>
         <h3 class="sub">결과 통 무게</h3>

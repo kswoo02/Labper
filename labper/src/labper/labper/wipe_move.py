@@ -50,6 +50,7 @@ ROW_X = {0: 718.0, 1: 568.0, 2: 418.0, 3: 268.0}   # 3 = 로봇 쪽 한 줄 더 
 COL_Y = {0: 221.0, 1: 71.0, 2: -79.0, 3: -229.0}
 CELL = 150.0                       # 칸 간격
 BOTTLES = {(1, 3): (571.0, -225.0), (0, 1): (718.0, 71.0), (0, 0): (718.0, 221.0)}   # 병(받침) 가운데
+SKIP_CELLS = set()                 # 받침은 없지만 안 닦는 칸. full_abc 가 C 받침 (0,2) 를 BOTTLES 에 넣으면 (0,3) 은 길이 막혀 여기에 넣음
 RAG_CELL = (2, 0)                  # 걸레가 놓인 칸, 끝나면 여기에 다시 놓음
 HOLDER_W, HOLDER_H = 75.0, 40.0    # 초록 받침 폭·높이
 BOTTLE_W, BOTTLE_H = 65.0, 190.0   # 병 폭·높이
@@ -207,7 +208,7 @@ SAMPLE = 5.0                       # 이어 가도 되는지 볼 때 선 위를 
 # 경로 계획 (로봇 없이 계산)
 # ============================================================
 def wipe_cells():
-    return [(r, c) for r in ROW_X for c in COL_Y if (r, c) not in BOTTLES]
+    return [(r, c) for r in ROW_X for c in COL_Y if (r, c) not in BOTTLES and (r, c) not in SKIP_CELLS]
 
 
 def holder_gap(x, y):

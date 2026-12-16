@@ -289,6 +289,7 @@ export function createBench(host) {
   const gripZ = bottle00.z / 1000;
   const propItems = {
     A: item(bottles.cuso4, bottles.cuso4.userData.grip, 0.037), B: item(bottles.methyl, bottles.methyl.userData.grip, 0.037),
+    C: item(bottles.extra, bottles.extra.userData.grip, 0.037),
     jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
   };
   const props = createProps({ THREE, scene, tool, setFingers, items: propItems });
@@ -333,24 +334,17 @@ export function createBench(host) {
   requestAnimationFrame(frame);
 
   // ---- 서버 상태 반영 ----
-  const BOTTLE_OF = { A: bottles.cuso4, B: bottles.methyl, C: bottles.extra };
-  const TAG_OF = { A: tagCu, B: tagMo, C: tagExtra };
-  const LIQUID = { A: COLORS.cuso4, B: COLORS.methyl, C: COLORS.extra };
-  let pickKey = "";
-  function setPicked(pair) {             // 고른 두 병이 로봇이 쓰는 병. 첫째가 먼저 붓는 병. 안 고른 병은 흐리게
-    const key = pair.join(","); if (key === pickKey) return; pickKey = key;
-    [["A", propItems.A], ["B", propItems.B]].forEach(([role, it], i) => {
-      it.obj = BOTTLE_OF[pair[i]]; it.grip = it.obj.userData.grip;    // 고른 것이 병(C)이면 병 높이로, 컵이면 컵 높이로 잡는다
-      it.home = { x: it.obj.position.x, y: it.obj.position.y, z: it.obj.position.z };
-    });
-    for (const n of ["A", "B", "C"]) {
-      const on = pair.includes(n);
-      BOTTLE_OF[n].children[2].material.color.set(on ? LIQUID[n] : "#9aa5b3");
-      TAG_OF[n].style.opacity = on ? "1" : "0.45";
+  const CUPS = { A: [bottles.cuso4, tagCu], B: [bottles.methyl, tagMo], C: [bottles.extra, tagExtra] };
+  const CUP_COLOR = { A: COLORS.cuso4, B: COLORS.methyl, C: COLORS.extra };
+  function setPicked(picked) {                          // 안 고른 컵은 흐리게
+    for (const [n, [obj, tag]] of Object.entries(CUPS)) {
+      const on = picked.includes(n);
+      obj.children[2].material.color.set(on ? CUP_COLOR[n] : "#9aa5b3");
+      tag.style.opacity = on ? "1" : "0.45";
     }
   }
   function update(snap) {
-    if (snap.picked && (snap.state === "ready" || snap.state === "error")) setPicked(snap.picked);
+    if (snap.picked) setPicked(snap.picked);
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
     props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);

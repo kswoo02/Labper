@@ -168,3 +168,20 @@ def test_resume_ignored_when_not_waiting(tmp_path, monkeypatch):
     r.on_command({"type": "resume"})
     assert not r.resume_path or not os.path.exists(r.resume_path)
     assert wait_idle(r)["result"] == "완료"
+
+
+def test_cup_weights_are_passed_and_checked(tmp_path):
+    r = make(tmp_path)
+    start(r, parts=("pour", "wipe"), a=50, b=50, cup_a=120, cup_b=150.5)
+    assert "part=pour,wipe a=50 cup_a=120 b=50 cup_b=150.5" in wait_idle(r)["message"]
+    for bad in ({"a": 120, "cup_a": 140}, {"a": 50, "cup_a": 400}, {"a": 50, "cup_a": "198"}, {"a": 50, "cup_a": float("nan")}):
+        start(r, rid="c", **bad)
+        assert r.status()["state"] == "idle" and r.status()["result"] == "거부" and "컵 무게" in r.status()["message"]
+
+
+def test_c_site_and_at_most_two_cups(tmp_path):
+    r = make(tmp_path)
+    start(r, parts=("pour",), a=None, b=40, c=50, cup_c=150)
+    assert "part=pour b=40 c=50 cup_c=150" in wait_idle(r)["message"]
+    start(r, rid="c3", a=50, b=50, c=50)
+    assert r.status()["result"] == "거부" and "두 개" in r.status()["message"]

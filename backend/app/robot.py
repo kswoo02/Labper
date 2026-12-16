@@ -1,6 +1,6 @@
 """랩퍼 로봇 연결. DsrDriver 는 실제 M0609: 관절값 구독, 정지, 로봇 노트북의 실행 노드(labper web_runner)에 시작/중단 전달.
 
-동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_process 가 한다).
+동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_abc 가 한다).
 DsrDriver 는 ROS2 환경(sod)이 적용된 터미널에서만 import 가 된다.
 """
 import json
@@ -145,9 +145,9 @@ class DsrDriver:
     def _send(self, cmd):
         self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
 
-    def start_process(self, rid, parts, goals):
-        """goals: {"a": g, "b": g} 병마다 부을 자갈 g (full_process a= b=)"""
-        self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
+    def start_process(self, rid, parts, goals, cups):
+        """goals: 컵마다 쏟을 자갈 g (full_abc a= b=), cups: 자갈 담은 컵 무게 g, 컵 포함 (cup_a= cup_b=). 둘 다 {"a": g, "b": g}"""
+        self._send({"type": "start", "id": rid, "parts": parts, **goals, **{f"cup_{k}": v for k, v in cups.items()}, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
 
     def resume(self):
         """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""

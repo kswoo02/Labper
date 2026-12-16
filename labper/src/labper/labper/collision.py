@@ -11,6 +11,8 @@
 #       step() 은 이동이 아닌 동작(그리퍼, 힘 제어 등) 중에 멈춘 경우 그 단계를 처음부터 다시 함
 # ============================================================
 import os
+import sys
+import termios
 import time
 
 import rclpy
@@ -28,11 +30,15 @@ ASK = "   주변을 확인했으면 Enter: 로봇을 복구하고 멈춘 동작�
 count = [0]   # 이번 실행에서 복구한 횟수
 
 
-def wait_answer(what):
-    """계속하라는 답을 기다림. 터미널에서는 Enter. 화면(web_runner)에서 시작했으면 LABPER_RESUME_FILE 이 생길 때까지"""
+def wait_answer(what, ask=ASK):
+    """계속하라는 답을 기다림. 터미널에서는 Enter (ask 를 보여 줌). 화면(web_runner)에서 시작했으면 LABPER_RESUME_FILE 이 생길 때까지"""
     path = os.environ.get("LABPER_RESUME_FILE")
     if not path:
-        input(ASK)
+        try:
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)      # 기다리기 전에 눌린 Enter 는 답으로 치지 않음 (12-16: 1 초도 안 돼 복구된 적이 있음)
+        except (termios.error, OSError, ValueError):
+            pass                                              # 터미널이 아님
+        input(ask)
         return
     if os.path.exists(path):
         os.remove(path)                  # 기다리기 전에 남아 있던 답은 치지 않음
