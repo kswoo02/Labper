@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         pl.addLayout(top)
         self.lbl_job_phase = label("지금 도는 작업이 없습니다", "cap", wrap=True); pl.addWidget(self.lbl_job_phase)
         self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
-        pl.addSpacing(4); pl.addWidget(self.bar_progress)
+        pl.addSpacing(4); pl.addWidget(self.bar_progress); self.bar_progress.hide()      # 작업이 도는 동안만 보임
         self.lbl_progress = self.lbl_job_time          # 예전 코드가 쓰던 이름 (이동 진행 문구)
         self._task_row(pl)
         left.addWidget(prog)
@@ -342,7 +342,10 @@ class MainWindow(QMainWindow):
         if compact != getattr(self, "_compact", None):
             self._compact = compact
             self.log_mini.setFixedHeight(44 if compact else 84)
-            self.joint_panel.setMinimumHeight(6 * 34 + 16 if compact else 6 * 40 + 16)
+            self.joint_panel.setMinimumHeight(6 * 30 + 16 if compact else 6 * 40 + 16)
+            slim = "min-height: 38px; padding: 0 16px;" if compact else ""             # 작업·컵 버튼 높이도 줄여 관절 막대 자리를 만든다
+            for b in (*self.pick_btn.values(), self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
+                b.setStyleSheet(slim)
 
     def _task_buttons(self):
         return self.task.buttons(time.monotonic(), not self._locked, self._state, self._parts())
@@ -499,6 +502,7 @@ class MainWindow(QMainWindow):
         cur, last = (runs or {}).get("cur"), (runs or {}).get("last")
         if cur:
             self._job_was_running = True
+            self.bar_progress.show()
             self.lbl_job.setText(cur["label"] + "  ● 실행 중")
             self.lbl_job.setStyleSheet(f"color: {GREEN};")
             if cur["name"] != self._eta_name:
@@ -523,7 +527,7 @@ class MainWindow(QMainWindow):
             return
         self.lbl_job.setStyleSheet("")
         self.lbl_job.setText("작업 없음")
-        self.bar_progress.setValue(0)
+        self.bar_progress.setValue(0); self.bar_progress.hide()
         self.lbl_job_time.setText("")
         if last:
             ago = int(time.time() - last["at"])
