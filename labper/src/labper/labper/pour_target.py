@@ -129,6 +129,20 @@ def hi_start_for(w):
     return pts[-1][1]
 
 
+VIRTUAL_DEMO = os.environ.get("LABPER_VIRTUAL_DEMO") == "1"   # 가상 로봇 시연 전용 (힘 측정 없이 동작만 보임)
+GOAL_BASE_G, GOAL_FIRST_FRAC, GOAL_SHIFT_MAX = 120.0, 0.3, 2.0
+
+
+def goal_shift(goal, w):
+    """목표 붓는 양에 따른 처음 깊이 보정(°): 목표 120 g 을 기준으로, 첫 회에 목표의 30 % 쯤 나오게 하는 각도 차이.
+    목표가 크면 깊게, 작으면 얕게 (식은 depth_for 와 같은 k_of: 병이 가벼울수록 1° 당 양이 적어 더 많이 움직임). ±2° 까지만.
+    12-15 사용자 요청. 목표가 120 g(A) 70 g(A) 120·200 g(B)인 기록뿐이라 30 % 와 2° 는 어림이고 실제 시험으로 맞출 것"""
+    if goal is None:
+        return 0.0
+    k = k_of(w if w is not None else 400.0)
+    return round(max(-GOAL_SHIFT_MAX, min(GOAL_SHIFT_MAX, GOAL_FIRST_FRAC * (goal - GOAL_BASE_G) / k)), 2)
+
+
 def parse_params(opts):
     """옵션(dict, 문자열 값) 에서 DEFAULTS 에 있는 것을 꺼내 숫자 P 로. 잘못되면 ValueError(이유)"""
     P = dict(DEFAULTS)
@@ -276,20 +290,30 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
 
     def probe(dr, line, force, pos, tilted, real, log):
         from DR_common2 import posx
-        if not real:
-            raise RuntimeError("가상 로봇에서는 힘을 못 읽어 시험할 수 없음")
         name = getattr(log, "pouring", bottles[0])
         goal = goals[name]
         lift = getattr(log, "robot_fixed", {}).get(name)
+        if not real:
+            if not VIRTUAL_DEMO:
+                raise RuntimeError("가상 로봇에서는 힘을 못 읽어 시험할 수 없음")
+            # 가상 시연 (LABPER_VIRTUAL_DEMO=1 일 때만, 12-16 사용자 요청 GIF): 힘을 못 읽으니 측정 없이 처음 깊이까지 한 번 기울였다 세움.
+            # 부은 양은 잰 값이 아님 -> 기록은 저장하지 않음 (save_bottle)
+            hi_d = min(P["hi"], hi_start_for(lift) + goal_shift(goal, lift))
+            print(f"   [가상 시연] 힘 측정 없이 {hi_d:g}° 까지 기울였다 세움 (부은 양은 재지 않음)", flush=True)
+            line(pos[:5] + [pos[5] + hi_d], [POUR_SLOW, 15])
+            time.sleep(2.0)
+            line(list(pos), [POUR_SLOW, 15])
+            res[name] = {"est": None, "angle": 0.0, "why": "[가상 시연] 측정 없음", "steps": 1, "goal": goal, "hi_start": hi_d, "lo": None}
+            return
         # 충돌로 멈췄다가 복구해 이 단계를 다시 하면(collision.step) 처음부터가 아니라 이어서 부음 (12-14 사용자):
         # 멈추기 전의 0° 기준(J5)·기울기 기준·깊이를 그대로 써서, 멈추는 동안 쏟아진 양까지 다시 재고 이어 감
         prev = res.get(name) or {}
         resume = prev.get("tq_ref") is not None
-        hi_n = prev["hi_n"] if resume else (P["hi_start"] or hi_start_for(lift))
+        hi_n = prev["hi_n"] if resume else (P["hi_start"] or min(P["hi"], hi_start_for(lift) + goal_shift(goal, lift)))
         out = res[name] = prev if resume else {"est": None, "angle": None, "why": "", "steps": 0, "goal": goal, "hi_start": hi_n,
                                                "lo": lo_for(hi_n, P)}
         if not resume:
-            print(f"   처음 깊이 {hi_n:g}°, {out['lo']:g}° 부터 천천히 (들 때 {'-' if lift is None else f'{lift:.0f}'} g)", flush=True)
+            print(f"   처음 깊이 {hi_n:g}°, {out['lo']:g}° 부터 천천히 (들 때 {'-' if lift is None else f'{lift:.0f}'} g, 목표 {goal:g} g 보정 {goal_shift(goal, lift):+g}°)", flush=True)
         t0, k = time.monotonic(), [0]
         j6_0 = prev["j6_0"] if resume else float(dr.get_current_posj()[5])
         state = {}
@@ -658,6 +682,8 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
 
 def save_bottle(log, name, r, P, started_at, auto, result, error, bottle_g=None, after=None, multi=False):
     """병 하나의 기록: pour_target_lift.csv, pour_target_runs.csv, pour.db (pour_runs)"""
+    if VIRTUAL_DEMO:                                  # 가상 시연은 잰 값이 없어 기록·통계에 섞지 않음
+        return
     after, r = after or {}, r or {}
     lift = getattr(log, "robot_fixed", {}).get(name)
     dtq = getattr(log, "robot_dtq", {}).get(name)

@@ -40,6 +40,7 @@ setup(
             "web_runner = labper.web_runner:main",
             "pour_unit = labper.pour_unit:main",
             "weigh_lift = labper.weigh_lift:main",
+            "gripper_probe = labper.gripper_probe:main",
             "tilt_probe = labper.tilt_probe:main",
             "pour_target = labper.pour_target:main",
             "pour_test = labper.pour_test:main",

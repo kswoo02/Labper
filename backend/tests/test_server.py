@@ -97,9 +97,18 @@ def test_failure_and_refusal_show_the_reason(app):
         assert app.state == "error" and "이유" in app.message
 
 
+def press_estop(app, states=(3,)):
+    """비상정지를 누르고, 로봇 상태 확인(service)이 states 를 차례로 돌려주게 해서 바로 돌린다 (확인 스레드는 막아 둠)."""
+    app.driver.states = list(states)
+    app._verify_estop, real = (lambda *a, **k: None), app._verify_estop
+    app.handle({"type": "estop"})
+    del app._verify_estop
+    server.Labper._verify_estop(app, tries=len(states), gap=0)
+
+
 def test_estop_stops_and_stays_locked(app):
     app.handle({"type": "start"})
-    app.handle({"type": "estop"})
+    press_estop(app)
     assert app.driver.stopped == 1
     report(app, "idle", result="중단")
     assert app.state == "estop"
@@ -107,7 +116,7 @@ def test_estop_stops_and_stays_locked(app):
 
 def test_reset_waits_until_the_run_has_ended(app):
     app.handle({"type": "start"})
-    app.handle({"type": "estop"})
+    press_estop(app)
     report(app, "running")
     app.handle({"type": "reset"})
     assert app.state == "estop"                       # 아직 도는 중이면 풀지 않는다
@@ -198,18 +207,31 @@ def test_stop_and_servo_off_use_the_dsr_controller2_names():
     assert robot.STOP_SRV == "dsr_controller2/motion/move_stop" and robot.SERVO_OFF_SRV == "dsr_controller2/system/servo_off"
 
 
-def test_estop_confirms_the_robot_really_stopped_by_service(app):
+def test_estop_changes_state_only_after_the_robot_stop_is_confirmed(app):
+    app.handle({"type": "start"})
     app.driver.states = [1, 3]                       # 처음엔 아직 대기(1), 다음엔 서보 꺼짐(3)
+    app._verify_estop = lambda *a, **k: None
     app.handle({"type": "estop"})
-    assert app.snapshot()["robot"] is None           # 컨트롤러가 답하기 전
-    app._verify_estop(tries=4, gap=0)
     snap = app.snapshot()
-    assert snap["state"] == "estop" and snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True}
-    assert "서보 꺼짐" in snap["message"]
+    assert snap["state"] == "running" and snap["estop_pending"] and "확인하는 중" in snap["message"]   # 확인되기 전에는 바꾸지 않음
+    report(app, "idle", result="중단")
+    app.follow_run()
+    assert app.state == "running"                    # 확인 중에는 실행 노드 보고가 상태를 덮지 않음
+    del app._verify_estop
+    server.Labper._verify_estop(app, tries=4, gap=0)
+    snap = app.snapshot()
+    assert snap["state"] == "estop" and not snap["estop_pending"]
+    assert snap["robot"] == {"state": 3, "name": "서보 꺼짐", "stopped": True} and "서보 꺼짐" in snap["message"]
 
 
-def test_estop_shows_when_the_robot_did_not_stop(app):
-    app.driver.states = [1, 1, 1]
-    app.handle({"type": "estop"})
-    app._verify_estop(tries=3, gap=0)
-    assert app.snapshot()["robot"]["stopped"] is False and app.snapshot()["robot"]["name"] == "대기"
+def test_estop_unconfirmed_becomes_an_error_that_blocks_start(app):
+    press_estop(app, states=(1, 1, 1))               # 계속 대기 상태: 멈추지 않음
+    assert app.state == "error" and not app.estop_pending and "확인하지 못했습니다" in app.message and "대기" in app.message
+    app.driver.stopped = 0
+    app.handle({"type": "start"})
+    assert app.driver.stopped == 0 and app.state == "error"          # 시작 안 됨
+
+
+def test_estop_when_the_controller_does_not_answer(app):
+    press_estop(app, states=(None, None))
+    assert app.state == "error" and "답하지 않음" in app.message

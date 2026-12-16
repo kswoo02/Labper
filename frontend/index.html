@@ -51,11 +51,12 @@
         <div class="goals">
           <label class="goal"><span>A 병</span><input id="goal-a" type="number" inputmode="decimal" step="1"><em>g</em></label>
           <label class="goal"><span>B 병</span><input id="goal-b" type="number" inputmode="decimal" step="1"><em>g</em></label>
+          <div class="pick" role="group" aria-label="사용할 병 2개 고르기"><span>사용할 병 (2개)</span>
+            <button type="button" data-bottle="A">A</button><button type="button" data-bottle="B">B</button><button type="button" data-bottle="C">C</button></div>
           <p id="goal-hint" class="goal-hint" role="status" aria-live="polite"></p>
         </div>
         <h3 class="sub">결과 통 무게</h3>
         <p class="result" id="result-weight">–</p>
-        <p class="bottle-note">섞을 때 로봇이 든 통 전체 무게 · 저울과 다를 수 있습니다</p>
 
         <div class="actions">
           <button id="start" class="primary" type="button">
@@ -70,7 +71,6 @@
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10a6 6 0 1 0 2-4.5M4 3v4h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>초기화
           </button>
         </div>
-        <p class="notice">화면의 비상정지는 소프트웨어 정지입니다. 로봇의 물리 비상정지에 손을 두세요.</p>
       </section>
     </aside>
   </main>

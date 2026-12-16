@@ -5,6 +5,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source /opt/ros/jazzy/setup.bash
 [ -f .envrc ] && { source ./.envrc >/dev/null 2>&1 || true; }     # direnv 용 파일이지만 일반 bash 로도 읽힘. 두산 워크스페이스가 없어도 계속함
 set -a; [ -f .env ] && . ./.env; set +a      # MinIO 접속 정보(RD2_S3_*). 없으면 업로드만 꺼짐
+unset ROS_SUPER_CLIENT                      # 조회용 모드라 실행 신호를 못 받는다. 터미널에서 pm2 restart 하면 그 터미널 값이 따라 들어옴 (12-15)
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-60}" PYTHONUNBUFFERED=1
 cd backend/app
 exec python3 collector_main.py "$@"

@@ -48,6 +48,18 @@ for (const [k, input] of Object.entries(GOAL_IN)) {
   };
 }
 
+// 사용할 병: 선반에는 A·B·C 병이 있고 그중 2개를 고른다. 새로 고르면 먼저 골랐던 병이 빠진다. (화면에서만 기억, 서버로는 아직 안 보낸다)
+let picked = ["A", "B"];
+const PICK_BTNS = [...document.querySelectorAll(".pick button")];
+for (const btn of PICK_BTNS) {
+  btn.onclick = () => {
+    const n = btn.dataset.bottle;
+    if (picked.includes(n)) return;                    // 이미 쓰는 병은 그대로 (다른 병을 눌러 바꾼다)
+    picked = [picked[1], n];
+    renderControls(); bench.update({ ...snap, picked });
+  };
+}
+
 function partNames(parts) {
   return parts.map((p) => (snap.steps.find((s) => s.action === p) || {}).label || p).join(" → ");
 }
@@ -59,7 +71,10 @@ function renderControls() {
     input.min = lo; input.max = hi; input.disabled = !editable;
     if (document.activeElement !== input) input.value = snap.goals[k];
   }
-  $("goal-hint").textContent = goalError || `병에서 덜어 낼 양 (${lo}~${hi} g)`;
+  for (const btn of PICK_BTNS) { btn.setAttribute("aria-pressed", String(picked.includes(btn.dataset.bottle))); btn.disabled = !editable; }
+  $("goal-a").previousElementSibling.textContent = `${picked[0]} 병`;
+  $("goal-b").previousElementSibling.textContent = `${picked[1]} 병`;
+  $("goal-hint").textContent = goalError;                      // 안내 문구는 없고, 범위 밖 값을 넣었을 때만 이유를 보여 준다
   $("goal-hint").classList.toggle("bad", !!goalError);
   $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
@@ -110,7 +125,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function renderSteps() {
   const total = snap.steps.length;
   const live = liveStep();
-  const sig = [snap.state, snap.current, snap.done, snap.message, snap.robot && snap.robot.state, live && live.action + live.i, snap.steps.map((s) => s.label).join("|")].join("#");
+  const sig = [snap.state, snap.current, snap.done, snap.message, snap.estop_pending, snap.robot && snap.robot.state, live && live.action + live.i, snap.steps.map((s) => s.label).join("|")].join("#");
   if (sig === boardSig) return;                      // 바뀐 게 없으면 다시 그리지 않는다 (끝난 칸 효과가 끊기지 않게)
   boardSig = sig;
   const justDone = snap.done > prevDone ? snap.done - 1 : -1; prevDone = snap.done;
@@ -141,6 +156,11 @@ function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;
   const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
   let now = "", sub = "";
+  if (snap.estop_pending) {        // 비상정지를 보냈고 로봇이 멈췄는지 확인하는 중: 확인되면 비상정지 화면으로 바뀐다
+    setHero("error", "비상정지 확인 중", "로봇이 멈췄는지 컨트롤러에 묻고 있습니다");
+    $("pcount").textContent = snap.done; $("ptotal").textContent = total;
+    return;
+  }
   switch (snap.state) {
     case "connecting": now = "로봇에 연결하는 중"; break;
     case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = `${snap.message}. 다시 연결을 눌러 주세요`; break;
@@ -194,16 +214,16 @@ function render() {
   renderHero();
   renderControls();
   renderSteps();
-  bench.update(snap);
+  bench.update({ ...snap, picked });
 }
 
 $("start").onclick = () => {
-  if (confirm(`A 병 ${GOAL_IN.a.value} g, B 병 ${GOAL_IN.b.value} g 을 붓고 섞습니다.\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${picked[0]} 병 ${GOAL_IN.a.value} g, ${picked[1]} 병 ${GOAL_IN.b.value} g 을 붓고 섞습니다.\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];
   if (!rest.length) return;
-  const pour = rest.includes("pour") ? `\n붓기는 A 병 ${GOAL_IN.a.value} g, B 병 ${GOAL_IN.b.value} g 을 처음부터 붓습니다 (이미 부은 병도 다시 붓습니다).` : "";
+  const pour = rest.includes("pour") ? `\n붓기는 ${picked[0]} 병 ${GOAL_IN.a.value} g, ${picked[1]} 병 ${GOAL_IN.b.value} g 을 처음부터 붓습니다 (이미 부은 병도 다시 붓습니다).` : "";
   if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
 };
 $("resume").onclick = () => {

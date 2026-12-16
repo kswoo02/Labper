@@ -48,6 +48,7 @@ class Labper:
         self.done = 0                         # 끝난 단계 수
         self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)
         self.acked = False                    # 실행 노드가 시작 명령을 받았는가
+        self.estop_pending = False            # 비상정지를 보냈고 로봇이 멈췄는지 service 로 확인하는 중 (확인되면 state 를 estop 으로 바꿈)
         self.robot_state = None               # 컨트롤러에 service 로 물어 본 로봇 상태 번호 (비상정지 확인용), 모르면 None
         self.listeners = set()
         self.loop = None
@@ -55,7 +56,7 @@ class Labper:
 
     def snapshot(self):
         return {
-            "state": self.state, "message": self.message, "driver": getattr(self.driver, "name", ""),
+            "state": self.state, "message": self.message, "estop_pending": self.estop_pending, "driver": getattr(self.driver, "name", ""),
             "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
             "steps": self.steps, "current": self.current, "done": self.done,
             "robot": {"state": self.robot_state, "name": ROBOT_STATES.get(self.robot_state, ""), "stopped": self.robot_state in STOPPED_STATES}
@@ -179,7 +180,7 @@ class Labper:
 
     def follow_run(self):
         """실행 노드의 상태를 보고 진행 단계와 끝을 반영한다. 10Hz 로 불린다."""
-        if self.state != "running":
+        if self.state != "running" or self.estop_pending:      # 비상정지 확인 중에는 화면 상태를 건드리지 않는다
             return
         st = self._runner_status()
         if not st or st.get("id") != self.run_id:
@@ -208,28 +209,35 @@ class Labper:
         return next((i for i, s in enumerate(self.steps) if s["action"] == (key or "pour")), None) if part else None
 
     def _estop(self):
+        """비상정지를 로봇에 보내고, 로봇이 정말 멈췄는지 service 로 물어 확인되면 그때 화면 상태를 estop 으로 바꾼다."""
+        if self.estop_pending:
+            return
         if self.driver:
             self.driver.estop()
-        self.robot_state = None                       # 컨트롤러가 답하기 전까지는 '확인 중'
-        self._set("estop", "비상정지 상태")
+        self.estop_pending, self.robot_state = True, None
+        self.message = "비상정지를 보냈습니다 · 로봇이 멈췄는지 확인하는 중"
+        self.publish()
         threading.Thread(target=self._verify_estop, daemon=True).start()
 
-    def _verify_estop(self, tries=6, gap=0.7):
-        """비상정지를 보낸 뒤 로봇 상태를 service 로 물어, 멈춘 상태(서보 꺼짐 등)가 되는지 본다. 서비스는 한 번에 하나씩 느리게 부른다."""
+    def _verify_estop(self, tries=8, gap=0.7):
+        """로봇 상태를 service 로 물어 멈춘 상태(서보 꺼짐 등)가 되면 estop 으로 바꾼다. 서비스는 한 번에 하나씩 느리게 부른다.
+        끝까지 확인이 안 되면 error 로 바꿔 시작을 막고 직접 멈추라고 알린다."""
         import time
+        n = None
         for _ in range(tries):
             time.sleep(gap)
-            if self.state != "estop" or not self.driver:
-                return
-            if not self.lock.acquire(blocking=False):
-                continue
-            try:
-                n = self.driver.robot_state()
-            finally:
-                self.lock.release()
-            self._set_robot_state(n)
+            if self.driver and self.lock.acquire(blocking=False):
+                try:
+                    n = self.driver.robot_state()
+                finally:
+                    self.lock.release()
             if n in STOPPED_STATES:
+                self.robot_state, self.estop_pending = n, False
+                self._set("estop", f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
                 return
+        self.estop_pending = False
+        what = "컨트롤러가 답하지 않음" if n is None else f"지금 로봇 상태: {ROBOT_STATES.get(n, n)}"
+        self._set("error", f"비상정지를 보냈지만 로봇이 멈춘 것을 확인하지 못했습니다 ({what}). 펜던트 비상정지로 직접 멈추세요")
 
     def _set_robot_state(self, n):
         if self.state != "estop" or n == self.robot_state:
