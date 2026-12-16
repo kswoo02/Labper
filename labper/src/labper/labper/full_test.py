@@ -181,15 +181,25 @@ def main():
             sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b 는 10~150 g, cup_a·cup_b 는 붓는 컵만)"))
         normal = cup_pour.CUP_STD + cup_pour.CUP_G
         for k, g in goals.items():
-            if k not in cups:
-                s = "" if nonstop else input(f"{k} 자리 컵 무게 (컵 포함) 넣고 Enter. 그냥 Enter = {normal:g}: ").strip()
-                try:
-                    cups[k] = float(s) if s else normal
-                except ValueError:
-                    sys.exit("컵 무게는 숫자")
             low = max(40.0, g + 10.0) + cup_pour.CUP_G
-            if not low <= cups[k] <= 300.0 + cup_pour.CUP_G:
-                sys.exit(f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{300 + cup_pour.CUP_G:.0f} g 이어야 {g:g} g 을 쏟을 수 있음")
+            top, asked = 300.0 + cup_pour.CUP_G, k not in cups
+            while True:
+                if asked:
+                    try:
+                        t = "" if nonstop else input(f"{k} 자리 컵 무게 (컵 포함) 넣고 Enter. 그냥 Enter = {normal:g}: ").strip()
+                        cups[k] = float(t) if t else normal
+                    except ValueError:
+                        print("   숫자로", flush=True)
+                        continue
+                    except (KeyboardInterrupt, EOFError):
+                        print("\n취소 (로봇은 안 움직임)", flush=True)
+                        sys.exit(1)
+                if low <= cups[k] <= top:
+                    break
+                msg = f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{top:.0f} g 이어야 {g:g} g 을 쏟을 수 있음"
+                if not asked or nonstop:
+                    sys.exit(msg)
+                print("   " + msg, flush=True)
         print("붓기 목표: " + ", ".join(f"{k} 컵 {cups[k]:g} g (컵 포함) 에서 {g:g} g" for k, g in goals.items())
               + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:

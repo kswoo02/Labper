@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<!-- 받는 병 (2026-12-16): 높이 190, 몸통 폭 65, 입구 지름 50 mm. 원점 = 바닥 가운데, +Z = 입구 쪽
+     몸통과 목의 경계 높이(165 mm)는 어림. 속은 비우지 않고 원통으로 그림 -->
+<robot name="bottle">
+  <link name="bottle_link">
+    <visual>
+      <origin xyz="0 0 0.0825"/>
+      <geometry><cylinder radius="0.0325" length="0.165"/></geometry>
+      <material name="bottle_clear"><color rgba="0.8 0.88 0.95 0.55"/></material>
+    </visual>
+    <visual>
+      <origin xyz="0 0 0.1775"/>
+      <geometry><cylinder radius="0.025" length="0.025"/></geometry>
+      <material name="bottle_clear"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.095"/>
+      <geometry><cylinder radius="0.0325" length="0.19"/></geometry>
+    </collision>
+  </link>
+</robot>
