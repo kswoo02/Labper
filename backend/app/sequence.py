@@ -3,9 +3,9 @@
 full_test 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 고른 두 컵, 목표량) -> 뚜껑 닫기 -> 흔들어 섞기 -> 바닥 닦기 가 다 들어 있다 (12-16: 병 full_process -> 컵 full_test)
 (12-14: 붓기만/섞기 고르기 없음). 세부 동작은 그 프로그램이 안다.
 """
-PARTS = ("open", "pour", "lid", "shake", "wipe")  # full_test 의 part= 이름 (실행 노드에 보내는 것)
+PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_test 의 part= 이름 (실행 노드에 보내는 것)
 STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
-         ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("wipe", "바닥 닦기"))
+         ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
 GOAL_MIN, GOAL_MAX = 10, 150                       # full_test 가 받는 컵마다 쏟는 양 (g)
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
@@ -19,6 +19,8 @@ def part_of(phase):
     head = (phase or "").split(" ")[0]
     if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
         return "pour"
+    if head == "handover":                          # 건네기는 'handover 설명' 으로 온다
+        return "hand"
     key = head.split("_")[0]
     return key if key in ("open", "lid", "shake", "wipe") else None
 

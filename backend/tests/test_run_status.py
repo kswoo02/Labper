@@ -41,3 +41,9 @@ def test_full_process2_shows_parts_like_full_process():
 def test_full_process2_bottle_check_before_start():
     d = rs.describe("full_process2", "check_2 A 위로")
     assert (d["part"], d["step"], d["text"]) == ("통 확인", 2, "A 위로")
+
+
+def test_handover_phase_is_shown_as_its_own_part():
+    d = rs.describe("full_process", "handover 이제 통을 잡고 위로 들어 올리세요")
+    assert d["part"] == "건네기" and d["text"] == "이제 통을 잡고 위로 들어 올리세요"
+    assert rs.describe("full_process", "open 뚜껑 열고 내려놓기")["part"] == "뚜껑 열기"

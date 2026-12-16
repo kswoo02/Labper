@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# handover: 섞은 통을 (3,3) 위에서 들고 기다리다가, 사람이 잡고 들어 올리면 그리퍼를 놓음 (2026-12-16 사용자 요청)
+# handover: 섞은 통을 옆(3번 열 바깥, -Y 쪽)에 선 사람에게 팔을 뻗어 내밀고 기다리다가, 사람이 잡고 들어 올리면 그리퍼를 놓음 (2026-12-16 사용자 요청)
 #
 # [놓는 판단] 들고 멈춘 뒤 수직 힘 Fz (베이스 기준, N) 기준값을 잡음. 통 무게는 아래로 걸려 Fz 가 음수.
 #   사람이 받쳐 들면 Fz 가 0 쪽으로 오름 -> 받친 힘 = Fz - 기준.
@@ -13,9 +13,10 @@
 #   공정에 붙일 곳은 full_test (full_process 는 main 에서 지워짐): 섞기 끝(to_home=False, 통 위 Z 520) 에서 from_high 로 부름
 # [힘 값] 실제 로봇: get_tool_force 를 dt(0.1 초) 마다 (서비스를 너무 자주 부르면 컨트롤러 응답이 막힘, CLAUDE.md)
 #         가상 로봇: 힘 값이 없어서 가짜 힘 (FakeForce). fake=key (키보드) / fake=auto (정해진 순서)
-# [길] 시작좌표 -> 위 Z 450 -> 관절 이동 통 위 높은 곳 Z 520 (섞기 끝난 자리) -> Z 520 그대로 (3,3) 위로 직선
-#      (그리퍼를 바닥 Z 축으로 yaw° 돌리며) -> 똑바로 전달 높이 z -> [기다림, 놓기] -> 그리퍼 뒤쪽으로 back mm 물러남
-#      -> 똑바로 Z 520 -> 시작좌표 위 -> 시작좌표.  (3,3) 은 격자 계산값 (실측 아님). 가상 도달 확인: docs/2026-12-16-handover
+# [길] 시작좌표 -> 위 Z 450 -> 관절 이동 통 위 높은 곳 Z 520 (섞기 끝난 자리) -> 사람 쪽 (x, y, z) 로 한 번에 직선
+#      (그리퍼를 바닥 Z 축으로 yaw° 돌려 사람 쪽을 보게, 마지막 120 mm 는 천천히) -> [기다림, 놓기] -> 그리퍼 뒤쪽으로 back mm 물러남
+#      -> 똑바로 Z 520 -> 시작좌표 위 -> 시작좌표.
+#      12-16 저녁 사용자: 정말 사람이 건네주는 것처럼. 그 전에는 (3,3) 위 (268, -229, 350, yaw 30) 에서 들고만 있었음 (실제 로봇 2 번 됨)
 #   pick: 시작좌표 -> 통 위 높은 곳 다음에, 섞는 통 자리 (1,3) 에 놓인 통을 shake_move 와 같은 방식으로 잡음
 #         (통 위 LIFT 240 mm -> 똑바로 내려가 잡기 -> 똑바로 들기) 뒤 위 길을 이어 감. 시작좌표에서 잡으면 그리퍼가 아래를 봐서
 #         통 자리 자세로 가는 동안 통이 90° 돌기 때문 (12-16 사용자). 잡힌 폭이 HELD_W 밖이면 벌리고 멈춤
@@ -27,7 +28,7 @@
 #         ros2 run labper handover pick fake=auto  통 자리에서 잡는 것부터. RD2_SIM_MISSING=통 이면 통이 없는 것으로 흉내
 #   실제: ros2 run labper handover pick load_g=350 통을 섞는 통 자리 (1,3) 에 두고, 로봇이 잡는 것부터 (실물 단독 시험은 이것)
 #         ros2 run labper handover held load_g=350 그리퍼가 이미 통을 잡고 있을 때 (pick 도 held 도 없으면 시작 안 함)
-#   옵션: z=350 yaw=30 drop=0.5 hold=0.4 timeout=30 back=60 load_g=300 (통 무게 g, 판단 기준)
+#   옵션: x=268 y=-550 z=450 yaw=-50 (건네는 자리·방향) drop=0.5 hold=0.4 timeout=30 back=100 load_g=300 (통 무게 g, 판단 기준)
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 통은 놓지 않음)
 # [기록] 화면 run_logs/, 한 번에 한 줄 logs/handover_runs.csv
 # ============================================================
@@ -38,9 +39,9 @@ import threading
 import time
 
 G = 9.80665
-DEFAULTS = {"z": 350.0, "yaw": 30.0, "drop": 0.5, "hold": 0.4, "timeout": 30.0, "dt": 0.1,
-            "settle": 1.5, "base_n": 10, "back": 60.0, "load_g": 300.0}
-CELL_33 = (267.55, -228.62)     # 격자 규칙 (행 +1 = x -150, 열 +1 = y -150) 으로 계산한 (3,3). 실측 아님
+DEFAULTS = {"x": 268.0, "y": -550.0, "z": 450.0, "yaw": -50.0, "drop": 0.5, "hold": 0.4, "timeout": 30.0, "dt": 0.1,
+            "settle": 1.5, "base_n": 10, "back": 100.0, "load_g": 300.0}
+NEAR = 120.0                    # 사람에게 내밀 때 마지막 이만큼(mm) 은 천천히
 HELD_W = (40.0, 90.0)           # 실제 로봇 held: 이 폭 사이로 잡혀 있어야 통을 든 것으로 봄 (통 지름 63.3)
 SIM_W = 63.3                    # 가상 그리퍼: 통을 잡은 폭으로 그림
 SIM_OPEN_RAD, SIM_CLOSED_RAD = -0.558505, 0.785398
@@ -52,6 +53,24 @@ def trim_mean(xs, cut=0.2):
     k = int(len(xs) * cut) if len(xs) >= 5 else 0
     xs = xs[k:len(xs) - k] if k else xs
     return sum(xs) / len(xs)
+
+
+STEADY_N, STEADY_TRIES = 0.3, 15     # 이어서 잰 두 평균이 이 안(N)으로 같아야 힘이 가라앉은 것으로 봄 / 최대 몇 번 재 보나
+
+
+def steady_base(window, tries=STEADY_TRIES, tol=STEADY_N):
+    """힘이 가라앉을 때까지 window() (한 번에 여러 개 읽은 목록) 를 되풀이해 기준값을 잡음. -> 평균 또는 None (안 가라앉음)
+    12-16 16:42 실제 로봇: 도착 1.5 초 뒤 바로 기준을 잡았더니 1.4 초 만에 놓음 (사람이 약 7 N 으로 들어 올린 것, 사용자 확인). 저절로 놓지 않게 더 확실히 함"""
+    last = None
+    for _ in range(tries):
+        vals = window()
+        if not vals:
+            raise RuntimeError("힘 값을 읽지 못함")
+        now = trim_mean(vals)
+        if last is not None and abs(now - last) <= tol:
+            return (now + last) / 2
+        last = now
+    return None
 
 
 class ReleaseJudge:
@@ -142,8 +161,8 @@ def options(argv):
             flags.add(a)
     P.setdefault("fake", "key")
     if not (0.1 <= P["drop"] <= 1.0 and 0.0 <= P["hold"] <= 3.0 and 0.0 <= P["back"] <= 120.0
-            and 150.0 <= P["z"] <= 520.0 and 50.0 <= P["load_g"] <= 2000.0 and P["fake"] in ("key", "auto")):
-        raise ValueError("drop 0.1~1, hold 0~3, back 0~120, z 150~520, load_g 50~2000, fake=key|auto")
+            and 150.0 <= P["z"] <= 520.0 and 150.0 <= P["x"] <= 450.0 and -650.0 <= P["y"] <= -200.0 and 50.0 <= P["load_g"] <= 2000.0 and P["fake"] in ("key", "auto")):
+        raise ValueError("drop 0.1~1, hold 0~3, back 0~120, z 150~520, x 150~450, y -650~-200, load_g 50~2000, fake=key|auto")
     return P, flags
 
 
@@ -157,10 +176,12 @@ def run(node, log, P, held=False, from_high=False, pick=False):
     from labper import collision, link, run_signal
     from labper.pour_move import (A_J, ACC_J, FAST, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
                                   POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP,
-                                  TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, append_csv, pos_gap,
-                                  r2, rot_gap, rot_zyz, dsr_set_mode, dsr_set_tcp, dsr_set_tool, at, GRIP_FORCE,
+                                  TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap,
+                                  rot_gap, rot_zyz, dsr_set_mode, dsr_set_tcp, dsr_set_tool, at, GRIP_FORCE,
                                   LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
     from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
+    # 사람 옆에서 움직이므로 full_fast 가 속도를 올려도 여기서는 원래 속도까지만
+    VEL_J, ACC_J, FAST, SLOW = min(VEL_J, 30), min(ACC_J, 30), min(FAST, 120), min(SLOW, 50)
     if pick and (held or from_high):
         raise ValueError("pick 은 held·from_high 와 같이 쓰지 않음")
     link.guard(node, dr)
@@ -251,18 +272,22 @@ def run(node, log, P, held=False, from_high=False, pick=False):
     start_up = start_x[:2] + [START_UP_Z] + start_x[3:]
     high = BODY_X[:2] + [HIGH_Z] + BODY_X[3:]
     up = at(BODY_X, 0, 0, LIFT)                                     # 통 위 LIFT (shake_move 와 같음)
-    above = [CELL_33[0], CELL_33[1], HIGH_Z, BODY_X[3] + P["yaw"]] + BODY_X[4:]
-    hand = above[:2] + [P["z"]] + above[3:]
+    hand = [P["x"], P["y"], P["z"], BODY_X[3] + P["yaw"]] + BODY_X[4:]      # 사람 쪽으로 팔을 뻗고 그리퍼도 사람 쪽을 봄 (12-16 사용자)
+    k_near = max(0.0, 1.0 - NEAR / pos_gap(high, hand))
+    near = [a + (b - a) * k_near for a, b in zip(high, hand)]               # 같은 직선 위, 마지막 NEAR 앞
     zaxis = [row[2] for row in rot_zyz(*hand[3:6])]                 # 그리퍼가 통 쪽을 보는 방향 (툴 Z)
     retreat = [hand[k] - P["back"] * zaxis[k] for k in range(3)] + hand[3:]
     retreat_up = retreat[:2] + [HIGH_Z] + retreat[3:]
+    if from_high:                                                   # 검사한 길은 통 위 높은 곳에서 시작함: 정말 거기 있는지 봄
+        now = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
+        if pos_gap(now, high) > 10.0 or rot_gap(now, high) > 2.0:
+            raise RuntimeError(f"섞기 끝 자리(통 위 Z {HIGH_Z:g})가 아님: {[round(v, 1) for v in now]}")
 
     print("경로 검사 중...", flush=True)
     start_up_j = path(start_x, start_up, START_J, "시작좌표 -> 위로", int(dr.get_solution_space(posj(START_J))))
     body_j = solve(BODY_X, A_J, "통 자리")
     high_j = path(BODY_X, high, body_j, "통 자리 -> 높은 곳")
-    above_j = path(high, above, high_j, "높은 곳 -> (3,3) 위")
-    hand_j = path(above, hand, above_j, "(3,3) 위 -> 전달 높이")
+    hand_j = path(high, hand, high_j, "높은 곳 -> 건네는 자리")
     back_j = path(hand, retreat, hand_j, f"놓은 뒤 뒤로 {P['back']:g} mm")
     retreat_up_j = path(retreat, retreat_up, back_j, "물러난 뒤 위로")
 
@@ -297,7 +322,7 @@ def run(node, log, P, held=False, from_high=False, pick=False):
     if pick:
         gaps += [check_clear(line_poses(high, up) + line_poses(up, BODY_X), OPEN_WIDTH, "통 위 -> 잡는 곳"),
                  check_clear(line_poses(BODY_X, high), 2 * BOTTLE_R, "통 들기")]
-    gaps += [check_clear(line_poses(high, above) + line_poses(above, hand), 2 * BOTTLE_R, "통 들고 (3,3) 으로"),
+    gaps += [check_clear(line_poses(high, hand, 24), 2 * BOTTLE_R, "통 들고 건네는 자리로"),
              check_clear(line_poses(hand, retreat) + line_poses(retreat, retreat_up), w_back, "놓고 물러나기"),
              check_clear(joint_poses(retreat_up_j, start_up_j) + line_poses(start_up, start_x), OPEN_WIDTH, "시작좌표로 돌아가기")]
     d, who = min(gaps)
@@ -413,11 +438,11 @@ def run(node, log, P, held=False, from_high=False, pick=False):
         step("통 잡기", grip)
         step(f"똑바로 {LIFT:g} mm 들기", lambda: carry(up, SLOW))
         step(f"똑바로 통 위 높은 곳 Z {HIGH_Z:g} 까지 들기", lambda: carry(high, FAST))
-    step(f"Z {HIGH_Z:g} 그대로 (3,3) 위로, 그리퍼 {P['yaw']:+g}°", lambda: carry(above, [FAST, 30]))
-    step(f"똑바로 내려가 전달 높이 Z {P['z']:g}", lambda: carry(hand, SLOW))
+    step("사람 쪽으로 팔을 뻗어 내밀기", lambda: carry(near, [FAST, 30]))
+    step(f"마지막 {NEAR:g} mm 는 천천히 내밀기", lambda: carry(hand, [SLOW, 15]))
 
     # --- 기다리며 판단 ---
-    run_signal.phase("handover 기다림")
+    run_signal.phase("handover 힘 재는 중: 아직 잡지 마세요")   # 웹 화면에 보임
     load_n = P["load_g"] / 1000.0 * G
     fake = None if real else FakeForce(load_n)
     t_start = time.monotonic()
@@ -432,18 +457,24 @@ def run(node, log, P, held=False, from_high=False, pick=False):
             return None
 
     time.sleep(P["settle"])
-    vals = []
-    for _ in range(int(P["base_n"])):
-        v = read_fz()
-        if v is not None:
-            vals.append(v)
-        time.sleep(P["dt"])
-    if not vals:
-        raise RuntimeError("힘 값을 읽지 못함")
-    base = trim_mean(vals)
+    print("   힘이 가라앉기를 기다리는 중: 아직 통을 잡지 마세요", flush=True)
+
+    def window():
+        vals = []
+        for _ in range(int(P["base_n"])):
+            v = read_fz()
+            if v is not None:
+                vals.append(v)
+            time.sleep(P["dt"])
+        return vals
+    base = steady_base(window)
+    if base is None:
+        raise RuntimeError("힘 값이 가라앉지 않아 건네지 않음: 통은 잡은 채 그대로 둠. 통에 손을 대고 있지 않았는지 확인")
     out["base_fz"] = base
     print(f"   기준 Fz {base:.2f} N (통 무게 기준 {P['load_g']:g} g = {load_n:.2f} N). "
           f"받친 힘이 {P['drop'] * 100:.0f} % 이상 {P['hold']:g} 초 이어지면 놓음", flush=True)
+    print("   >> 이제 통을 잡고 위로 들어 올리세요", flush=True)
+    run_signal.phase("handover 이제 통을 잡고 위로 들어 올리세요")
 
     if fake is not None and P["fake"] == "key":
         print("   [가상] 사람 흉내: l Enter = 잡고 들어 올림, t = 툭 침, p = 살짝 받침(30 %), d = 위에서 누름, r = 원래대로", flush=True)
@@ -500,12 +531,25 @@ def run(node, log, P, held=False, from_high=False, pick=False):
     return out
 
 
-def main():
+def write_run(out, P, start, result, error):
+    """logs/handover_runs.csv 에 한 줄"""
     import datetime
+    from labper.pour_move import append_csv, r2
+    append_csv("handover_runs.csv", {
+        "날짜": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "로봇": out.get("mode", ""),
+        "결과": result, "오류/중단 내용": error, "가짜 힘": "" if out.get("mode") == "실제" else P["fake"],
+        "시작": start,
+        "전달 높이 z": P["z"], "그리퍼 방향 yaw": P["yaw"], "통 무게 기준(g)": P["load_g"],
+        "놓는 기준 drop": P["drop"], "유지 hold(s)": P["hold"], "기준 Fz(N)": r2(out.get("base_fz")),
+        "기다린 시간(s)": r2(out.get("wait_s")), "최대 받친 비율": r2(out.get("max_ratio")),
+        "잡은 폭(mm)": r2(out.get("grip_w")), "놓은 폭(mm)": r2(out.get("release_w"))})
+
+
+def main():
     import rclpy
     from rclpy.signals import SignalHandlerOptions
     import DR_init
-    from labper.pour_move import ROBOT_ID, append_csv, r2, stop_robot
+    from labper.pour_move import ROBOT_ID, stop_robot
     from labper.run_log import Log
 
     P, flags = options(sys.argv[1:])
@@ -527,14 +571,7 @@ def main():
         error = str(e)
         stop_robot(node)
     finally:
-        append_csv("handover_runs.csv", {
-            "날짜": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "로봇": out.get("mode", ""),
-            "결과": result, "오류/중단 내용": error, "가짜 힘": "" if out.get("mode") == "실제" else P["fake"],
-            "시작": "pick" if "pick" in flags else ("held" if "held" in flags else ""),
-            "전달 높이 z": P["z"], "그리퍼 방향 yaw": P["yaw"], "통 무게 기준(g)": P["load_g"],
-            "놓는 기준 drop": P["drop"], "유지 hold(s)": P["hold"], "기준 Fz(N)": r2(out.get("base_fz")),
-            "기다린 시간(s)": r2(out.get("wait_s")), "최대 받친 비율": r2(out.get("max_ratio")),
-            "잡은 폭(mm)": r2(out.get("grip_w")), "놓은 폭(mm)": r2(out.get("release_w"))})
+        write_run(out, P, "pick" if "pick" in flags else ("held" if "held" in flags else ""), result, error)
         log.close(result)
         rclpy.shutdown()
     sys.exit(code)

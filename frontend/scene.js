@@ -7,9 +7,9 @@ import { createProps, LID_PLACE, OPEN_X } from "./props.js";
 
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
-const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "닦기": "wipe" };
+const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
 const LID_ON_JAR_Z = 0.196;   // 뚜껑 가운데 높이 = 병 높이 190 + 6
-const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중" };
+const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중", hand: "건네는 중", wipe: "닦는 중" };
 
 // ---- 작업대 배치 (미터, z 위쪽, 로봇 베이스가 원점) ----
 // 맵 좌표는 labper/grid_coordinates.json (15cm 격자, mm, 베이스 기준). 백엔드가 /api/grid 로 내준다.

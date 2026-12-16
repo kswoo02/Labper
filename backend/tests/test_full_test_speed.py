@@ -71,14 +71,14 @@ def test_full_fast_keeps_pour_weigh_turn_and_touch():
     try:
         full_fast.apply(1.0)
         assert before == {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
-        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 50 and lid_open.TURN_LINE == 20 == lid_close.TURN_ACC
+        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 200 and lid_open.TURN_LINE == 20 == lid_close.TURN_ACC
     finally:
         for m, v in old:
             for n, x in v.items():
                 setattr(m, n, x)
 
 
-@pytest.mark.parametrize("args, vel", [([], "vel=300"), (["part=wipe"], "vel=300"), (["part=pour"], None), (["vel=80"], "vel=80"), (["speed=50"], "vel=300")])
+@pytest.mark.parametrize("args, vel", [([], "vel=350"), (["part=wipe"], "vel=350"), (["part=pour"], None), (["vel=80"], "vel=80"), (["speed=50"], "vel=350")])
 def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
     from labper import full_fast
     monkeypatch.setattr(full_fast, "apply", lambda k: None)
@@ -87,3 +87,8 @@ def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
     full_fast.main()
     import sys
     assert [a for a in sys.argv if a.startswith("vel=")] == ([vel] if vel else [])
+
+
+def test_wipe_speed_is_350_unless_given():
+    src = Path(full_test.__file__).read_text(encoding="utf-8")
+    assert full_test.RUB == 350 and 'wkeys.setdefault("vel", f"{RUB:g}")' in src

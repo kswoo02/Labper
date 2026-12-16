@@ -15,9 +15,9 @@ NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "lid_close": "뚜�
 # 전체 과정(full_process)은 붓기 -> 뚜껑 닫기 -> 섞기. 단계 이름이 '9 설명' / 'lid_3 설명' / 'shake_2 설명' 꼴이다.
 # full_process2 는 시작 전 통 확인을 'check_3 설명' 으로 낸다.
 FULL_PROCESS = ("full_process", "full_process2")   # full_process2 는 앞에 뚜껑 열기가 붙은 판
-PART_LABEL = {"check": "통 확인", "open": "뚜껑 열기", "": "붓기", "lid": "뚜껑 닫기", "shake": "섞기", "wipe": "닦기"}
+PART_LABEL = {"check": "통 확인", "open": "뚜껑 열기", "": "붓기", "lid": "뚜껑 닫기", "shake": "섞기", "hand": "건네기", "wipe": "닦기"}
 _PHASE = re.compile(r"^\s*(?:(check|open|lid|shake|wipe)_)?(\d+)(?:\s*/\s*(\d+))?\s+(.*)$")
-_OPEN = re.compile(r"^\s*open\s+(.*)$")            # 뚜껑 열기 부분은 번호 없이 'open 설명' 으로 온다
+_OPEN = re.compile(r"^\s*(open|handover)\s+(.*)$")            # 뚜껑 열기 부분은 번호 없이 'open 설명' 으로 온다
 
 
 def describe(name, phase):
@@ -26,9 +26,9 @@ def describe(name, phase):
     out = {"label": NAMES.get(name, name or "작업"), "part": None, "step": None, "total": 0, "text": phase or ""}
     o = None if m else _OPEN.match(phase or "")
     if o:
-        out["text"] = o.group(1)
+        out["text"] = o.group(2)
         if name in FULL_PROCESS:
-            out["part"] = PART_LABEL["open"]
+            out["part"] = PART_LABEL["open" if o.group(1) == "open" else "hand"]
     if m:
         out["step"], out["total"], out["text"] = int(m.group(2)), int(m.group(3) or 0), m.group(4)
         if name in FULL_PROCESS:

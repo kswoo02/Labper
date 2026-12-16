@@ -184,3 +184,8 @@ def test_c_site_and_at_most_two_cups(tmp_path):
     assert "part=pour b=40 c=50" in wait_idle(r)["message"]
     start(r, rid="c3", a=50, b=50, c=50)
     assert r.status()["result"] == "거부" and "두 개" in r.status()["message"]
+
+
+def test_web_runs_the_fast_program_with_the_handover():
+    from labper import web_runner as wr
+    assert wr.COMMAND[-1] == "full_fast" and wr.PARTS[-2:] == ("hand", "wipe")

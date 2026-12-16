@@ -1001,8 +1001,7 @@ def run(node, auto, log, groups, opt, out):
     what = ("걸레 집기 시험" if opt["grab"] else "dry (걸레 없이 띄워서)" if dry else f"걸레질 {press:g} N")
     print(f"\n{'실제 로봇' if real else '가상 로봇 (힘 동작은 건너뜀, 그리퍼는 가상 그리퍼로 그림에서만 움직임)'} | {what} | 묶음 {len(groups)} 개 | Ctrl+C = 멈춤", flush=True)
     if auto:
-        print("auto: 1초 뒤 출발 (Ctrl+C = 취소)", flush=True)
-        time.sleep(1.0)
+        print("auto: 바로 출발 (Ctrl+C = 멈춤)", flush=True)
     else:
         input(("걸레 위로 갑니다" if opt["from_here"] else "시작좌표로 갑니다") + " - Enter 를 누르면 진행")
     if not opt["from_here"]:
@@ -1085,11 +1084,43 @@ def parse_opts(opts, flags=()):
     return opt
 
 
+PLAN_FILE = os.path.join(os.path.expanduser("~"), ".cache", "labper", "wipe_plan.pkl")
+
+
+def saved_plan(*args):
+    """make_plan 은 5 초쯤 걸려서 결과를 저장해 두고 다시 씀 (12-16 사용자: 명령을 치면 바로 시작).
+    옵션, 병·안 닦는 칸, 여유, 이 파일이나 lid_close (자세 기준) 가 하나라도 바뀌면 새로 계산함. 저장·읽기가 안 되면 그냥 계산"""
+    import hashlib
+    import pickle
+    from labper import lid_close
+    key = hashlib.sha256(repr((args, sorted(BOTTLES.items()), sorted(NO_WIPE), sorted(EXTRA_MARGIN.items()), lid_close.PLACE_X)).encode())
+    for path in (__file__, lid_close.__file__):
+        with open(path, "rb") as f:
+            key.update(f.read())
+    key = key.hexdigest()
+    try:
+        with open(PLAN_FILE, "rb") as f:
+            old, result = pickle.load(f)
+        if old == key:
+            return result
+    except Exception:
+        pass
+    result = make_plan(*args)
+    try:
+        os.makedirs(os.path.dirname(PLAN_FILE), exist_ok=True)
+        with open(PLAN_FILE + ".tmp", "wb") as f:
+            pickle.dump((key, result), f)
+        os.replace(PLAN_FILE + ".tmp", PLAN_FILE)
+    except Exception as e:
+        print(f"   (걸레질 계획을 저장하지 못함: {e})", flush=True)
+    return result
+
+
 def plan(opt):
     """(1,3) 여유를 opt 대로 두고 경로 계획. 묶음 목록을 돌려주고 opt 에 links·back·info 를 넣음"""
     EXTRA_MARGIN[(1, 3)] = opt["m13"] - COLLIDE_MARGIN
     print(f"병·받침 여유 {COLLIDE_MARGIN:g} mm, (1,3) 만 {opt['m13']:g} mm (카메라)", flush=True)
-    groups, info = make_plan(opt["pitch"], opt["clear"], opt["edge"], opt["tilt"])
+    groups, info = saved_plan(opt["pitch"], opt["clear"], opt["edge"], opt["tilt"])
     opt["links"], opt["back"], opt["info"] = info["links"], info["back"], info
     return groups
 

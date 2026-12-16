@@ -379,7 +379,7 @@ class MainWindow(QMainWindow):
         if bottles is None:
             return
         names = " → ".join(n for k, n in PARTS if k in parts)
-        if not self._confirm("작업 시작", f"{names}\n\n5초 뒤 로봇과 그리퍼가 움직이기 시작해 끝까지 갑니다.\n"
+        if not self._confirm("작업 시작", f"{names}\n\n확인을 누르면 로봇과 그리퍼가 바로 움직이기 시작해 끝까지 갑니다.\n"
                              "주변을 확인하고 비상정지 버튼에 손을 두세요.", "시작"):
             return
         if not self._task_buttons()["start"]:                    # 확인 창이 떠 있는 동안 상태가 바뀜

@@ -756,9 +756,8 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     for i, (bottle, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()
         if auto and i == 1:
-            # auto 는 Enter 없이 끝까지 감. 출발 전 1초만 알려 줌 (이때 Ctrl+C 로 취소)
-            print("auto: 1초 뒤 출발 (Ctrl+C = 취소)", flush=True)
-            time.sleep(1.0)
+            # auto 는 Enter 없이 바로 끝까지 감 (12-16 사용자: 출발 전 1초 없앰)
+            print("auto: 바로 출발 (Ctrl+C = 멈춤)", flush=True)
         if not auto:
             input(f"[{i}/{len(steps)}] {name}  - Enter 를 누르면 진행")
         else:

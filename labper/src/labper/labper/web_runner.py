@@ -7,7 +7,7 @@
 #                  컵 무게는 받지 않음: full_test 가 든 직후 로봇이 잰 값을 씀
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
 #   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
-# 실행은 `ros2 run labper full_test nonstop part=.. a=.. b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
+# 실행은 `ros2 run labper full_fast nonstop part=.. a=.. b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
 # 중단은 Ctrl+C(SIGINT): full_test 가 로봇을 멈추고 끝낸다.
 # 터미널 입력을 닫아 두므로, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
 # !! 이 노드가 켜져 있으면 웹에서 로봇을 움직일 수 있다. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
@@ -24,8 +24,8 @@ import tempfile
 import threading
 import time
 
-COMMAND = ["ros2", "run", "labper", "full_test"]     # 12-16 사용자: 웹에서도 컵 통합 실행을
-PARTS = ("open", "pour", "lid", "shake", "wipe")
+COMMAND = ["ros2", "run", "labper", "full_fast"]     # 12-16 사용자: 웹에서도 컵 통합 실행. 17:20 작업 말고 이동은 속도 100 -> full_fast (걸레 350)
+PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")   # hand = 사람에게 건네기 (12-16 사용자)
 GOAL_MIN, GOAL_MAX = 10, 150     # full_test 가 받는 컵마다 쏟는 양 (g)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄

@@ -64,7 +64,7 @@ def report(app, state, result="", phase="", message="", rid=None, wait=None):
 def test_start_sends_parts_and_follows_progress(app):
     app.handle({"type": "start"})
     assert app.state == "running"
-    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "wipe"], {"a": 50, "b": 50})]
+    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "hand", "wipe"], {"a": 50, "b": 50})]
     report(app, "running", phase="check_2 A 위로")
     assert (app.current, app.done) == (0, 0)
     report(app, "running", phase="open 뚜껑 열고 내려놓기")
@@ -75,10 +75,12 @@ def test_start_sends_parts_and_follows_progress(app):
     assert (app.current, app.done) == (3, 3)
     report(app, "running", phase="shake_2 흔들기")
     assert (app.current, app.done) == (4, 4)
-    report(app, "running", phase="wipe_5 [1] 문지르기 (점 7 개)")
+    report(app, "running", phase="handover 이제 통을 잡고 위로 들어 올리세요")
     assert (app.current, app.done) == (5, 5)
+    report(app, "running", phase="wipe_5 [1] 문지르기 (점 7 개)")
+    assert (app.current, app.done) == (6, 6)
     report(app, "idle", result="완료")
-    assert (app.state, app.current, app.done) == ("ready", -1, 6)
+    assert (app.state, app.current, app.done) == ("ready", -1, 7)
 
 
 def test_goals_are_set_from_screen_and_bad_values_ignored(app):
@@ -213,9 +215,9 @@ def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypat
 
 def test_restart_continues_from_the_part_where_the_last_run_stopped(app):
     app.driver.runner = {"state": "idle", "id": "x", "result": "중단", "phase": "lid_3 이동", "message": ""}
-    assert app.snapshot()["restart"] == ["lid", "shake", "wipe"]
+    assert app.snapshot()["restart"] == ["lid", "shake", "hand", "wipe"]
     app.handle({"type": "restart"})
-    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake", "wipe"]
+    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake", "hand", "wipe"]
     assert app.done == 3                                                   # 열기·붓기까지는 한 것으로 봄 (통 확인·열기·붓기)
 
 
@@ -232,7 +234,7 @@ def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
 
 def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
     app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
-    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "wipe"]
+    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "hand", "wipe"]
     monkeypatch.setattr(server, "read_status", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
     assert app.snapshot()["restart"] == []
 

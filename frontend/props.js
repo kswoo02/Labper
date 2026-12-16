@@ -97,6 +97,10 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
       if (n >= 7 && n < 22) {
         if (held !== "jar") { take("jar"); lidFollowsJar(true); }
       } else if (n >= 22 && held === "jar") { lidFollowsJar(false); drop(); }
+    } else if (part === "hand") {           // 건네기: 섞은 통을 든 채 오거나, (1,3) 에서 잡음. 놓으면 사람이 가져간 것으로 보고 화면에서 뺀다
+      if (/그리퍼 놓기|물러나|올라가기/.test(text)) {
+        if (held === "jar") { lidFollowsJar(true); items.jar.obj.removeFromParent(); held = ""; grip(OPEN_X); }
+      } else if (held !== "jar" && items.jar.obj.parent && /잡기|들기|내밀|잡지 마세요|들어 올리세요/.test(text)) { take("jar"); lidFollowsJar(true); }
     }
   }
 

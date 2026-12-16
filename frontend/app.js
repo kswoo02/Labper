@@ -105,9 +105,10 @@ const SUBSTEPS = {
   pour: () => snap.picked.flatMap((k) => [`${k.toUpperCase()} 컵 들기`, `${k.toUpperCase()} 컵 붓고 제자리`]),
   lid: ["뚜껑 집기", "통에 씌우기", "돌려 잠그기"],
   shake: ["통 들어 옮기기", "손목 돌려 섞기", "제자리에 놓기"],
+  hand: ["사람 쪽으로 내밀기", "잡지 마세요 · 힘 재는 중", "지금 잡고 들어 올리세요", "놓고 물러나기"],
   wipe: ["걸레 집기", "바닥 문지르기", "걸레 제자리에"],
 };
-const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "닦기": "wipe" };
+const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
 const subsOf = (a) => { const s = SUBSTEPS[a] || []; return typeof s === "function" ? s() : s; };
 let bottle = "", lastSub = { action: "", i: -1 };
 function liveStep() {
@@ -127,6 +128,7 @@ function liveStep() {
   }
   if (action === "lid" && n) i = n <= 8 ? 0 : n <= 12 ? 1 : 2;          // lid_close 단계 번호
   if (action === "shake" && n) i = n <= 10 ? 0 : n <= 18 ? 1 : 2;       // shake_move 단계 번호
+  if (action === "hand") i = /놓기|물러나|올라가기/.test(text) ? 3 : /들어 올리세요/.test(text) ? 2 : /잡지 마세요|힘 재는/.test(text) ? 1 : /내밀|잡기|들기/.test(text) ? 0 : -1;   // handover 단계 이름
   if (action === "wipe") i = /^\[\d+\]/.test(text) ? 1 : lastSub.action === "wipe" && lastSub.i >= 1 ? 2 : 0;      // 문지르는 묶음은 '[1] ...' 로 온다
   if (i < 0 && lastSub.action === action) i = lastSub.i;                // 시작좌표 이동 같은 사이 동작은 앞의 것을 유지
   lastSub = { action, i };
@@ -271,14 +273,14 @@ function render() {
 const needTwo = () => needPick() > 0 && (alert(`부을 컵을 ${PICK_N}개 골라야 시작할 수 있습니다.\n지금 ${snap.picked.length}개 골랐습니다. A·B·C 중 ${PICK_N}개를 누르세요.`), true);
 $("start").onclick = () => {
   if (needTwo()) return;
-  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 통을 사람에게 건넨 뒤 바닥을 닦습니다.\n통 받을 사람은 (3,3) 칸 바깥 옆에 서 있다가, 화면에 \"지금 잡고 들어 올리세요\"가 나오면 잡아 들고 물러나세요.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];
   if (!rest.length) return;
   if (rest.includes("pour") && needTwo()) return;
   const pour = rest.includes("pour") ? `\n붓기는 ${pickedText((n, k) => `${n} 컵 ${snap.goals[k]} g`)} 을 처음부터 붓습니다 (이미 부은 컵도 다시 붓습니다). 컵을 다시 재서 컵 무게를 고쳤는지 확인하세요.` : "";
-  if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
+  if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
 };
 $("resume").onclick = () => {
   if (noCup()) {
