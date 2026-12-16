@@ -34,7 +34,8 @@ import DR_init
 from labper import pour_db, pour_move, run_signal
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROBOT_ID, ROT_TOL, RunLog, append_csv, pos_gap, r2, rot_gap, rot_zyz, stop_robot
-from labper.pour_target import EMPTY_G, move_stop, trim_mean
+
+EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (g). 저울 값에서 뺌
 
 # 붓는 자리: 병 때 자리를 안 쓰고 컵 크기와 받는 통 자리로 계산 (12-15 사용자: 컵 크기가 달라졌으니, 더 내려가고, 찌그러진 쪽이 향하게)
 #   두 손가락이 누르면 컵은 그 90° 옆(그리퍼 앞쪽)이 뾰족해짐 -> 그리퍼 앞쪽으로 숙여 부음. 손가락은 컵 양옆이라 받는 통에 안 걸림
@@ -75,6 +76,28 @@ CALM, CALM_MAX = 3.0, 2.5      # 안정 판단: 최근 0.5 초 평균이 그 앞
 SCALE = (0.31, 0.16, 5.0)      # 기록이 적을 때 쓰는 관절 -> 저울 환산: J4 배율, J5 배율 (g/mNm), 상수 (g)
 J45 = (224.19, 216.25, 90.0)   # J4, J5 변화 (mNm), 저울로 잰 자갈 (g): 10:23 실행. 파일에는 저울 값이 없어서 여기 둠
 G = 9.80665
+
+
+def trim_mean(xs, cut=0.2):
+    """위아래 cut 비율씩 버린 평균 (값이 5 개 미만이면 그냥 평균)"""
+    xs = sorted(xs)
+    k = int(len(xs) * cut) if len(xs) >= 5 else 0
+    xs = xs[k:len(xs) - k] if k else xs
+    return sum(xs) / len(xs)
+
+
+def move_stop(node, mode=2):
+    """dsr_controller2 의 motion/move_stop (2 = 부드럽게 멈춤). 움직이는 중 바로 세울 때. 성공 True"""
+    from dsr_msgs2.srv import MoveStop
+    cli = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
+    try:
+        if not cli.wait_for_service(timeout_sec=1.0):
+            return False
+        fut = cli.call_async(MoveStop.Request(stop_mode=mode))
+        rclpy.spin_until_future_complete(node, fut, timeout_sec=2.0)
+        return bool(fut.done() and fut.result() and fut.result().success)
+    finally:
+        node.destroy_client(cli)
 
 
 def ahead(pos):
