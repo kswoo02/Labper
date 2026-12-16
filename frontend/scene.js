@@ -26,7 +26,7 @@ const SLOT_Z = 0;                                                // 바닥에 �
 const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z),
                 extra: new THREE.Vector3(bottle02.x / 1000, bottle02.y / 1000, SLOT_Z) };
 const ANSWER = new THREE.Vector3(bottle13.x / 1000, bottle13.y / 1000, SLOT_Z);   // 1,3 칸
-const MOP = new THREE.Vector3(bottle10.x / 1000, bottle10.y / 1000, SLOT_Z);       // 걸레 자리: 1,0 칸 (사용자 12-16)
+const MOP = new THREE.Vector3(0.41755, 0.22138, SLOT_Z);                       // 걸레 자리: 2,0 칸 (사용자 12-16, wipe_move 와 같음)
 const LID_SPOT = new THREE.Vector3(0.418, -0.229, SLOT_Z);                      // 뚜껑 놓는 위치: 2,3 칸 (full_abc 의 LID_PLACE_X. 1,2 는 C 컵을 잡을 때 위가 닿아 못 씀)
 // 병·받침 실제 치수 (labper/urdf/bottle.urdf, wipe_move.py 의 사용자 알림): 병 높이 190, 몸통 지름 65 x 높이 165, 입구(목) 지름 50.
 // 병은 받침(75 mm 정사각형, 높이 40) 위에 서 있다 -> 입구 높이 230 mm. 병 그룹의 원점은 병 높이의 가운데
