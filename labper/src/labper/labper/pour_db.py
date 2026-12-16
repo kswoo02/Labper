@@ -90,6 +90,7 @@ CUP_COLUMNS = """
     j1_mnm REAL, j2_mnm REAL, j3_mnm REAL, j4_mnm REAL, j5_mnm REAL, j6_mnm REAL,   -- 기준 대비 관절 토크 변화
     grip_n      REAL,               -- 잡는 힘 N
     lip_up      REAL, lip_back REAL,   -- 입구 높이·뒤쪽 거리 mm (cup_pour 의 up, back)
+    base_j1_mnm REAL, base_j2_mnm REAL, base_j3_mnm REAL, base_j4_mnm REAL, base_j5_mnm REAL, base_j6_mnm REAL,   -- 붓기 전 기준 재기(컵을 들고 60° 들렀다 세운 채)의 관절 토크 mNm. DB 에만 남김 (CSV 에는 없음)
     PRIMARY KEY (run_id, site, step)
 """
 CUP_KEYS = {"목표(g)": "goal_g", "컵 처음(g)": "cup_start_g", "붓기 전 컵(g)": "cup_before_g", "추천(deg)": "rec_deg",
@@ -220,6 +221,10 @@ def save_cup(csv_row, site, **more):
         try:
             with db:
                 db.execute(f"CREATE TABLE IF NOT EXISTS cup_pours ({CUP_COLUMNS})")
+                have = {r[1] for r in db.execute("PRAGMA table_info(cup_pours)")}
+                for k in range(1, 7):                   # 옛 표에는 기준 토크 칸이 없음 -> 덧붙임
+                    if f"base_j{k}_mnm" not in have:
+                        db.execute(f"ALTER TABLE cup_pours ADD COLUMN base_j{k}_mnm REAL")
                 db.execute(f"INSERT INTO cup_pours ({', '.join(row)}) VALUES ({', '.join('?' * len(row))}) "
                            f"ON CONFLICT (run_id, site, step) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in row)}", list(row.values()))
         finally:

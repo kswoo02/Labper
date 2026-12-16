@@ -587,6 +587,8 @@ def check_start(node):
 
 def save_db(row, st, **more):
     """붓기 한 줄을 pour.db 의 cup_pours 에도 남김. 실패하면 알리기만 하고 계속 (CSV 에는 남아 있음)"""
+    if st.get("t0"):                                            # 붓기 전 기준 토크 (DB 에만)
+        more.update({f"base_j{k + 1}_mnm": r2(st["t0"][k]) for k in range(6)})
     _, err = pour_db.save_cup(row, st.get("site", SITE), at=time.strftime("%Y-%m-%d %H:%M:%S"), **more)
     if err:
         print(f"   !! DB 저장 실패 (CSV 에는 남음): {err}", flush=True)

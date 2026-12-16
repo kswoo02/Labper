@@ -36,7 +36,7 @@ from ros_worker import RosWorker as RobotWorker
 from gripper import GripperReader
 from trend_page import TrendPage
 from cup_page import CupPage, CupPourPage, CupWeightPage
-from weight_store import last_weight, weight_line
+import cup_store
 from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, remaining_seconds
 from run_tracker import korean
@@ -163,7 +163,9 @@ class MainWindow(QMainWindow):
         self._upload_timer = QTimer(self); self._upload_timer.timeout.connect(self._upload_log)
         self._upload_timer.start(LOG_UPLOAD_MS)
         self._update_controls()
+        self._cup_text, self._cup_busy = "", False
         QTimer.singleShot(800, self._load_recent)
+        QTimer.singleShot(1200, self._load_cup_weight)
 
     # ================= 화면 =================
     @staticmethod
@@ -249,7 +251,7 @@ class MainWindow(QMainWindow):
         self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
         pl.addSpacing(4); pl.addWidget(self.bar_progress)
         self.lbl_weight = label("", "cap", wrap=True); self.lbl_weight.setStyleSheet("font-size: 16px; font-weight: 700;")
-        self.lbl_weight.setVisible(False); pl.addWidget(self.lbl_weight)     # 붓기 프로그램이 병을 들면 수집기가 잰 무게
+        self.lbl_weight.setVisible(False); pl.addWidget(self.lbl_weight)     # 컵 붓기에서 로봇이 잰 받는 병 무게 (cup_store)
         self.lbl_progress = self.lbl_job_time          # 예전 코드가 쓰던 이름 (이동 진행 문구)
         self._task_row(pl)
         left.addWidget(prog)
@@ -311,10 +313,10 @@ class MainWindow(QMainWindow):
         """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process 를 실행한다."""
         lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
         row = QHBoxLayout(); row.setSpacing(8)
-        self.spin_g = {}                                        # 병마다 부을 자갈 g (web_runner 가 요구한다)
+        self.spin_g = {}                                        # 컵마다 부을 자갈 g (web_runner 가 요구한다)
         for k in ("a", "b"):
             s = QSpinBox(); s.setRange(10, 320); s.setValue(120); s.setSuffix(" g"); s.setMinimumWidth(76)
-            row.addWidget(label(f"{k.upper()} 병", "cap")); row.addWidget(s); self.spin_g[k] = s
+            row.addWidget(label(f"{k.upper()} 컵", "cap")); row.addWidget(s); self.spin_g[k] = s
         row.addStretch()
         self.btn_task_start = button("작업 시작", "go", tip="잠금을 풀고 로봇이 대기 상태일 때 누를 수 있습니다")
         self.btn_task_resume = button("복구하고 이어서", "warn", tip="충돌 등으로 멈춘 작업을 이어서 합니다")
@@ -370,10 +372,10 @@ class MainWindow(QMainWindow):
         parts, bottles = self.task.restart_parts(), "AB"
         if not parts:
             return
-        if "pour" in parts:                                      # 이미 부은 병을 또 붓지 않게 묻는다
-            choices = {"A, B 둘 다 붓기": "AB", "A 병만 붓기": "A", "B 병만 붓기": "B", "붓기는 끝남 (뚜껑 닫기부터)": ""}
-            picked, ok = QInputDialog.getItem(self, "남은 부분 이어서", "아직 부어야 하는 병을 고르세요.\n"
-                                              "조금 부은 병은 먼저 A·B 칸의 값을 남은 양으로 줄이세요.", list(choices), 0, False)
+        if "pour" in parts:                                      # 이미 부은 컵을 또 붓지 않게 묻는다
+            choices = {"A, B 둘 다 붓기": "AB", "A 컵만 붓기": "A", "B 컵만 붓기": "B", "붓기는 끝남 (뚜껑 닫기부터)": ""}
+            picked, ok = QInputDialog.getItem(self, "남은 부분 이어서", "아직 부어야 하는 컵을 고르세요.\n"
+                                              "조금 부은 컵은 먼저 A·B 칸의 값을 남은 양으로 줄이세요.", list(choices), 0, False)
             if not ok:
                 return
             bottles = choices[picked]
@@ -383,8 +385,8 @@ class MainWindow(QMainWindow):
         grams = self._grams()
         pour = ", ".join(f"{b} {grams[b.lower()]} g" for b in bottles) if "pour" in parts else ""
         if not self._confirm("남은 부분 이어서", f"{names}" + (f"  ({pour})" if pour else "") +
-                             "\n\n멈춘 부분의 처음부터 합니다. 뚜껑을 세워 든 채라면 '뚜껑 닫기'가 잡는 동작을 건너뛰고 잇습니다.\n그 밖에 병·통을 들고 있으면 먼저 내려놓으세요 (시작할 때 벌립니다).\n"
-                             "병·뚜껑·통이 그 부분을 시작할 자리에 있는지 확인하고 비상정지 버튼에 손을 두세요.", "이어서 시작"):
+                             "\n\n멈춘 부분의 처음부터 합니다. 뚜껑을 세워 든 채라면 '뚜껑 닫기'가 잡는 동작을 건너뛰고 잇습니다.\n그 밖에 컵·통을 들고 있으면 먼저 내려놓으세요 (시작할 때 벌립니다).\n"
+                             "컵·뚜껑·통이 그 부분을 시작할 자리에 있는지 확인하고 비상정지 버튼에 손을 두세요.", "이어서 시작"):
             return
         if not self._task_buttons()["restart"]:
             self.add_log("WARN", "지금은 이어서 시작할 수 없습니다")
@@ -454,6 +456,20 @@ class MainWindow(QMainWindow):
         job.finished.connect(lambda j=job: self._recent_jobs.remove(j) if j in self._recent_jobs else None)
         self._recent_jobs.append(job); job.start()
 
+    def _load_cup_weight(self):
+        """가장 최근 컵 붓기의 로봇 무게 한 줄 (DB 를 읽어 느리므로 스레드에서)."""
+        if self._cup_busy:
+            return
+        self._cup_busy = True
+        job = Job(lambda: cup_store.last_line(cup_store.load_steps()[0]), self)
+        def done(text):
+            self._cup_busy, self._cup_text = False, text
+        def fail(_msg):
+            self._cup_busy = False
+        job.done.connect(done); job.failed.connect(fail)
+        job.finished.connect(lambda j=job: self._recent_jobs.remove(j) if j in self._recent_jobs else None)
+        self._recent_jobs.append(job); job.start()
+
     def _today_text(self):
         if not (self._today_done or self._today_err):
             return ""
@@ -461,10 +477,8 @@ class MainWindow(QMainWindow):
 
     def _update_job(self, runs):
         """현재 작업 칸. runs = 작업 추적기의 snapshot()."""
-        weight = last_weight()
-        self.lbl_weight.setVisible(bool(weight))
-        if weight:
-            self.lbl_weight.setText(weight_line(weight))
+        self.lbl_weight.setVisible(bool(self._cup_text))
+        self.lbl_weight.setText(self._cup_text)
         cur, last = (runs or {}).get("cur"), (runs or {}).get("last")
         if cur:
             self._job_was_running = True
@@ -505,6 +519,7 @@ class MainWindow(QMainWindow):
         if self._job_was_running:                            # 작업이 방금 끝났다: 업로드를 기다렸다가 최근 실행을 다시 읽는다
             self._job_was_running = False
             QTimer.singleShot(8000, self._load_recent)
+            QTimer.singleShot(8000, self._load_cup_weight)
 
     # ---------- 제어 ----------
     def _control_page(self):

@@ -159,3 +159,15 @@ def pour_rows(steps):
         rows.append({"run_id": s["run_id"], "pc": s["pc"], "n": s["n"], "deg": s["deg"], "est": s["est"], "poured": s["poured"], "err": s["est"] - s["poured"]})
     rows.sort(key=lambda r: (r["run_id"], r["n"] is None, r["n"]), reverse=True)
     return rows, _stat([r["err"] for r in rows])
+
+
+def last_line(steps):
+    """대시보드용 한 줄: 가장 최근 컵 붓기 단계에서 로봇이 잰 받는 병 무게. 없으면 ''."""
+    rows = [s for s in steps if s.get("robot_g") is not None]
+    if not rows:
+        return ""
+    s = max(rows, key=lambda x: (x["run_id"], x["n"] or 0))
+    text = f"컵 붓기 {int(s['n']) if s['n'] else '?'}번 · 받는 병 로봇이 잰 무게 약 {s['robot_g'] + EMPTY_G:.0f} g"
+    if s.get("scale_g") is not None:
+        text += f" (저울 {s['scale_g']:.0f} g)"
+    return text + f" · {s['run_id']}"

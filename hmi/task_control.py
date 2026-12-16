@@ -5,7 +5,7 @@ PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기")
 
 
 def start_command(rid, parts, grams, bottles="AB"):
-    """web_runner 에 보낼 시작 명령. grams: {"a": g, "b": g}, bottles: 부을 병 ("AB", "A", "B")."""
+    """web_runner 에 보낼 시작 명령. grams: {"a": g, "b": g}, bottles: 부을 컵 ("AB", "A", "B")."""
     cmd = {"type": "start", "id": rid, "parts": list(parts), "resume": True}
     if "pour" in parts:
         cmd.update({k: grams[k] for k in ("a", "b") if k.upper() in bottles})
