@@ -13,6 +13,8 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
         ("share/" + package_name + "/rviz", glob("rviz/*.rviz")),
+        ("share/" + package_name + "/urdf", glob("urdf/*.urdf")),
+        ("share/" + package_name + "/meshes", glob("meshes/*.stl")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -40,6 +42,9 @@ setup(
             "hyst_test = labper.hyst_test:main",
             "wipe_move = labper.wipe_move:main",
             "wipe_viz = labper.wipe_viz:main",
+            "cup_viz = labper.cup_viz:main",
+            "cup_grip = labper.cup_grip:main",
+            "cup_pour = labper.cup_pour:main",
         ],
     },
 )
