@@ -118,8 +118,9 @@ class Labper:
                 self.driver = self.driver_factory()
                 self.driver.connect()
             self._set("ready", "준비 완료")
-        except Exception as e:                   # 연결 실패는 화면에 이유를 보여준다
-            self._set("disconnected", f"연결 실패: {e}")
+        except Exception as e:                   # 자세한 이유는 서버 로그에만 남기고 화면에는 짧게만 보인다
+            print(f"[server] 로봇 연결 실패: {e}", flush=True)
+            self._set("disconnected", "로봇에 연결하지 못했습니다")
 
     def watch_connection(self):
         """대기 중일 때만 연결 상태를 확인한다 (동작 중 서비스 호출과 겹치지 않게)."""

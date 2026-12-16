@@ -29,6 +29,7 @@ class RunTracker:
         self.timeout_s = timeout_s
         self.runs = {}             # 실행 id -> {"id","name","phase","t0","last","phase_t0"} (시각은 monotonic). 여러 개가 동시에 신호를 낼 수 있다
         self.last = None           # {"name","result","at"(time.time)}
+        self.events = []           # 로그에 남길 일 [(레벨, 문구)]. 작업 시작·단계가 바뀔 때마다·끝(결과). take_events() 로 가져가면 비움
 
     @property
     def cur(self):
@@ -41,6 +42,26 @@ class RunTracker:
         c = self.runs.pop(rid, None)
         if c:
             self.last = {"name": c["name"], "result": result, "at": now_wall}
+            if c["name"] != "key_move":
+                level = "ERROR" if result == "오류" else "WARN" if result in ("중단", "끊김") else "INFO"
+                why = " (신호가 끊겨 끝난 것으로 봄: 로봇 프로그램이 꺼졌거나 네트워크가 끊겼는지 확인)" if result == "끊김" else ""
+                self.events.append((level, f"작업 끝: {korean(c['name'])} · {result}{why} — 마지막 단계: {self.line(c)}"))
+
+    def line(self, c):
+        """실행 하나의 지금 단계를 한 줄로. 예: '붓기 · 6단계 붓기: 그 자리에서 ...'"""
+        v = self._view(c, 0.0)
+        head = v["label"] + (f" · {v['part']}" if v["part"] else "")
+        if v["part"]:
+            tail = (f"{v['step']}단계 " if v["step"] else "") + v["text"]
+        elif v["num"] is not None:
+            tail = f"{v['num']}" + (f"/{v['total']}" if v["total"] else "") + f"단계 {v['text']}"
+        else:
+            tail = v["text"]
+        return f"{head} · {tail}".rstrip(" ·") if tail else head
+
+    def take_events(self):
+        out, self.events = self.events, []
+        return out
 
     def on_message(self, text, now=None, wall=None):
         now = time.monotonic() if now is None else now
@@ -59,11 +80,16 @@ class RunTracker:
         c = self.runs.get(rid)
         if not c:
             c = self.runs[rid] = {"id": rid, "name": m.get("name") or "", "phase": "", "t0": now, "last": now, "phase_t0": now}
+            if c["name"] != "key_move":
+                self.events.append(("INFO", f"작업 시작: {korean(c['name'])}"))
         c["last"] = now
         new_phase = m.get("phase") or c["phase"] if ev == "alive" else (m.get("phase") or "")
         if new_phase != c["phase"]:
             c["phase_t0"] = now
         c["phase"] = new_phase
+        if new_phase and new_phase != c.get("logged") and c["name"] != "key_move":
+            c["logged"] = new_phase
+            self.events.append(("INFO", f"진행: {self.line(c)}"))        # 단계가 바뀔 때마다 한 줄
 
     def snapshot(self, now=None, wall=None):
         """화면에 줄 값. {"cur": {...} 또는 None, "last": {...} 또는 None}"""
@@ -74,17 +100,21 @@ class RunTracker:
         c = self.cur
         cur = None
         if c:
-            num, total, text = split_phase(c["phase"])
-            sp = split_phase_name(c["phase"])
-            part = step = None
-            if sp and sp[1] == 0 and sp[0] != "open":
-                sp = None
-            if sp:                                       # 통합 실행이면 지금 어느 부분(붓기·뚜껑 닫기·섞기)인지, 부분 안에서 몇 번째 단계인지
-                step, text, total = sp[1], sp[3], sp[2]
-                num = PART_BASE[sp[0]] + sp[1]           # 부분마다 번호가 1부터 다시 시작하므로 부분 순서를 더해 이어 붙인다
-                if is_full_process(c["name"]):
-                    part = PART_LABEL[sp[0]]
-            cur = {"name": c["name"], "label": korean(c["name"]), "phase": c["phase"],
-                   "num": num, "total": total, "text": text, "part": part, "step": step, "elapsed": now - c["t0"],
-                   "phase_elapsed": now - c["phase_t0"]}
+            cur = self._view(c, now)
         return {"cur": cur, "last": dict(self.last) if self.last else None}
+
+    def _view(self, c, now):
+        """실행 하나 -> 화면·로그용 값 {"label","phase","num","total","text","part","step","elapsed","phase_elapsed",...}"""
+        num, total, text = split_phase(c["phase"])
+        sp = split_phase_name(c["phase"])
+        part = step = None
+        if sp and sp[1] == 0 and sp[0] != "open":
+            sp = None
+        if sp:                                       # 통합 실행이면 지금 어느 부분(붓기·뚜껑 닫기·섞기)인지, 부분 안에서 몇 번째 단계인지
+            step, text, total = sp[1], sp[3], sp[2]
+            num = PART_BASE[sp[0]] + sp[1]           # 부분마다 번호가 1부터 다시 시작하므로 부분 순서를 더해 이어 붙인다
+            if is_full_process(c["name"]):
+                part = PART_LABEL[sp[0]]
+        return {"name": c["name"], "label": korean(c["name"]), "phase": c["phase"],
+               "num": num, "total": total, "text": text, "part": part, "step": step, "elapsed": now - c["t0"],
+               "phase_elapsed": now - c["phase_t0"]}

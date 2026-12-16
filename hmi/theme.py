@@ -61,7 +61,7 @@ QToolTip {{ background: {INK}; color: white; border: none; padding: 4px 8px; }}
 #clock, #value {{ font-family: "DejaVu Sans Mono"; font-weight: 700; }}
 #clock {{ font-size: 15px; }}
 #value {{ font-size: 19px; }}
-#value:disabled {{ color: #9AA6C0; }}
+#value:disabled {{ color: #6B7898; }}
 #cap {{ color: {MUTED}; font-size: 13px; }}
 #head {{ font-size: 13px; font-weight: 700; }}
 
@@ -95,9 +95,10 @@ QPushButton[kind="seg"]:checked {{ background: {INK}; color: white; }}
 #lock:checked {{ background: {AMBER}; color: {INK}; }}
 #jog {{ min-width: 70px; min-height: 42px; font-size: 20px; padding: 0 10px; }}
 #jog:pressed {{ background: {BLUE}; }}
-QPushButton:disabled {{ background: #D5DDEE; color: #9AA6C0; border-color: #D5DDEE; }}
-QPushButton[kind="seg"]:disabled {{ background: transparent; color: #9AA6C0; border-color: #B8C4DE; }}
-QPushButton[kind="seg"]:checked:disabled {{ background: #9AA6C0; color: {PANEL}; }}
+QPushButton:disabled {{ background: #D5DDEE; color: #52618A; border-color: #D5DDEE; }}
+QPushButton[kind="seg"]:disabled {{ background: transparent; color: #52618A; border-color: #9AA6C0; }}
+QPushButton[kind="seg"]:checked:disabled {{ background: #6B7898; color: {PANEL}; }}
+QHeaderView::section {{ background: {PANEL}; color: {INK}; font-weight: 700; padding: 6px 14px; border: none; border-bottom: 1px solid {RULE}; }}
 
 QSlider::groove:horizontal {{ height: 6px; background: #D3DCF0; border-radius: 3px; }}
 QSlider::sub-page:horizontal {{ background: {INK}; border-radius: 3px; }}

@@ -36,17 +36,17 @@ from ros_worker import RosWorker as RobotWorker
 from gripper import GripperReader
 from trend_page import TrendPage
 from cup_page import CupPourPage, CupWeightPage
-import cup_store
 from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, remaining_seconds
 from run_tracker import korean
 from log_store import LogFile
-from task_control import PARTS, TaskState, start_command
+from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, TaskState, start_command
 import alarm_text
 
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
-FILTERS = ["전체", "명령 이력", "INFO", "WARN", "ERROR"]
+FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
+LEVEL_KO = {"INFO": "정보", "WARN": "경고", "ERROR": "오류"}      # 화면에는 한글, 저장 파일에는 원래 영문 등급
 LOG_COLOR = {"INFO": INK, "WARN": "#8A5A00", "ERROR": RED}
 
 
@@ -144,6 +144,7 @@ class MainWindow(QMainWindow):
         self._logs = []
         self.logfile, self._log_error_shown = LogFile(), ""
         self.task = TaskState()
+        self._runner_was_alive = None                          # 실행 노드 신호가 있었는지 (바뀔 때만 로그)
         self._alarm_unseen = 0
         self._collision = False
         self._speed_mode = None                  # 마지막으로 본 로봇 속도 모드
@@ -163,9 +164,7 @@ class MainWindow(QMainWindow):
         self._upload_timer = QTimer(self); self._upload_timer.timeout.connect(self._upload_log)
         self._upload_timer.start(LOG_UPLOAD_MS)
         self._update_controls()
-        self._cup_text, self._cup_busy = "", False
         QTimer.singleShot(800, self._load_recent)
-        QTimer.singleShot(1200, self._load_cup_weight)
 
     # ================= 화면 =================
     @staticmethod
@@ -213,7 +212,7 @@ class MainWindow(QMainWindow):
         b_view = button("알람 보기", "outline"); b_view.clicked.connect(lambda: self.menu.setCurrentRow(PAGE_ALARM))
         b_ack = button("확인", "outline"); b_ack.clicked.connect(f.hide)
         for b in (b_view, b_ack):
-            b.setFixedHeight(28); b.setMinimumWidth(80); b.setStyleSheet("padding: 0 14px; font-size: 13px; min-height: 0;")
+            b.setFixedHeight(28); b.setMinimumWidth(80); b.setStyleSheet("padding: 0 14px; font-size: 13px; min-height: 0; border-radius: 8px;")
         lay.addWidget(b_view); lay.addWidget(b_ack)
         f.hide(); self.alarm_banner = f
         return f
@@ -250,8 +249,6 @@ class MainWindow(QMainWindow):
         self.lbl_job_phase = label("지금 도는 작업이 없습니다", "cap", wrap=True); pl.addWidget(self.lbl_job_phase)
         self.bar_progress = QProgressBar(); self.bar_progress.setRange(0, 100); self.bar_progress.setTextVisible(False)
         pl.addSpacing(4); pl.addWidget(self.bar_progress)
-        self.lbl_weight = label("", "cap", wrap=True); self.lbl_weight.setStyleSheet("font-size: 16px; font-weight: 700;")
-        self.lbl_weight.setVisible(False); pl.addWidget(self.lbl_weight)     # 컵 붓기에서 로봇이 잰 받는 병 무게 (cup_store)
         self.lbl_progress = self.lbl_job_time          # 예전 코드가 쓰던 이름 (이동 진행 문구)
         self._task_row(pl)
         left.addWidget(prog)
@@ -313,11 +310,15 @@ class MainWindow(QMainWindow):
         """작업 시작·중단·이어서. 로봇 노트북의 web_runner 가 full_process 를 실행한다."""
         lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
         row = QHBoxLayout(); row.setSpacing(8)
-        self.spin_g = {}                                        # 컵마다 부을 자갈 g (web_runner 가 요구한다)
-        for k in ("a", "b"):
-            s = QSpinBox(); s.setRange(10, 320); s.setValue(120); s.setSuffix(" g"); s.setMinimumWidth(76)
-            row.addWidget(label(f"{k.upper()} 컵", "cap")); row.addWidget(s); self.spin_g[k] = s
+        self.spin_g, self.pick_btn = {}, {}                     # 컵마다 부을 자갈 g (web_runner 가 요구한다), 부을 컵 고르기 (A·B·C 중 정확히 2개)
+        for k in ("a", "b", "c"):
+            pb = QPushButton(f"{k.upper()} 컵"); pb.setCheckable(True); pb.setMinimumWidth(84); pb.setProperty("kind", "seg")     # 눌린 컵은 진한 색 (theme 의 seg)
+            pb.setToolTip("부을 컵을 눌러 고릅니다 (A·B·C 중 2개)")
+            s = QSpinBox(); s.setRange(GOAL_MIN, GOAL_MAX); s.setValue(GOAL_DEFAULT); s.setSuffix(" g"); s.setMinimumWidth(76)
+            row.addWidget(pb); row.addWidget(s); self.spin_g[k] = s; self.pick_btn[k] = pb
         row.addStretch()
+        lay.addLayout(row)                                      # 윗줄: 부을 컵과 양. 작업 버튼은 아랫줄로 (한 줄이면 화면 폭을 넘음)
+        row = QHBoxLayout(); row.setSpacing(8)
         self.btn_task_start = button("작업 시작", "go", tip="잠금을 풀고 로봇이 대기 상태일 때 누를 수 있습니다")
         self.btn_task_resume = button("복구하고 이어서", "warn", tip="충돌 등으로 멈춘 작업을 이어서 합니다")
         self.btn_task_restart = button("남은 부분 이어서", "warn", tip="중단·오류로 끝난 작업을 멈춘 부분의 처음부터 다시 합니다")
@@ -328,11 +329,20 @@ class MainWindow(QMainWindow):
         self.btn_task_stop.clicked.connect(self._task_stop)
         for b in (self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
             row.addWidget(b)
+        row.addStretch()
         lay.addLayout(row)
         self.lbl_task = label("", "cap", wrap=True); lay.addWidget(self.lbl_task)
 
     def _parts(self):
         return [k for k, _ in PARTS]          # 늘 전체 과정을 돌린다 (사용자 요청)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        compact = self.height() < 780                                  # 노트북 작은 화면: 대시보드 관절 막대가 더 보이게 아래 로그와 막대 높이를 줄인다
+        if compact != getattr(self, "_compact", None):
+            self._compact = compact
+            self.log_mini.setFixedHeight(44 if compact else 84)
+            self.joint_panel.setMinimumHeight(6 * 34 + 16 if compact else 6 * 40 + 16)
 
     def _task_buttons(self):
         return self.task.buttons(time.monotonic(), not self._locked, self._state, self._parts())
@@ -344,8 +354,16 @@ class MainWindow(QMainWindow):
         self.btn_task_restart.setEnabled(b["restart"])
         self.btn_task_stop.setEnabled(b["stop"])
         now = time.monotonic()
+        alive = self.task.alive(now)
+        if self._runner_was_alive is not None and alive != self._runner_was_alive:       # 실행 노드(다른 컴퓨터의 web_runner) 신호가 끊기거나 돌아옴
+            if alive:
+                self.add_log("INFO", "실행 노드(web_runner)와 연결됨")
+            else:
+                self.add_log("WARN", "실행 노드(web_runner) 신호가 끊겼습니다: 로봇 컴퓨터에서 꺼졌거나 네트워크가 끊겼는지 확인하세요")
+        self._runner_was_alive = alive
         self.lbl_task.setText(self.task.line(now))
-        self.lbl_task.setStyleSheet(f"color: {RED}; font-weight: 700;" if self.task.waiting(now) else "")
+        self.lbl_task.setStyleSheet(f"color: {RED}; font-weight: 700; font-size: 15px;" if self.task.waiting(now)
+                                    else "color: #8A5A00; font-weight: 700; font-size: 15px;" if not b["start"] and not self.task.running(now) else "")   # 시작을 못 누르는 이유를 진한 색으로
 
     def _on_task_status(self, status):
         for level, msg in self.task.on_status(status, time.monotonic()):
@@ -354,6 +372,9 @@ class MainWindow(QMainWindow):
 
     def _task_start(self):
         parts = self._parts()
+        bottles = self._picked() if "pour" in parts else ""
+        if bottles is None:
+            return
         names = " → ".join(n for k, n in PARTS if k in parts)
         if not self._confirm("작업 시작", f"{names}\n\n5초 뒤 로봇과 그리퍼가 움직이기 시작해 끝까지 갑니다.\n"
                              "주변을 확인하고 비상정지 버튼에 손을 두세요.", "시작"):
@@ -362,20 +383,32 @@ class MainWindow(QMainWindow):
             self.add_log("WARN", "지금은 작업을 시작할 수 없습니다")
             return
         self.add_log("INFO", f"작업 시작: {names}", "command")
-        cmd = start_command(uuid.uuid4().hex, parts, self._grams())
+        cmd = start_command(uuid.uuid4().hex, parts, self._grams(), bottles)
         self._command(lambda: self.req_task.emit(cmd))
 
     def _grams(self):
         return {k: s.value() for k, s in self.spin_g.items()}
 
+    def _picked(self):
+        """고른 컵 (예: "AC"). A·B·C 중 정확히 2개가 아니면 알림창을 띄우고 None."""
+        got = "".join(k.upper() for k, b in self.pick_btn.items() if b.isChecked())
+        if len(got) != PICK_N:
+            QMessageBox.warning(self, "부을 컵 선택", f"부을 컵을 {PICK_N}개 골라야 시작할 수 있습니다.\n"
+                                f"지금 {len(got)}개 골랐습니다. A·B·C 중 {PICK_N}개를 누르세요.")
+            return None
+        return got
+
     def _task_restart(self):
-        parts, bottles = self.task.restart_parts(), "AB"
+        parts, bottles = self.task.restart_parts(), ""
         if not parts:
             return
         if "pour" in parts:                                      # 이미 부은 컵을 또 붓지 않게 묻는다
-            choices = {"A, B 둘 다 붓기": "AB", "A 컵만 붓기": "A", "B 컵만 붓기": "B", "붓기는 끝남 (뚜껑 닫기부터)": ""}
+            both = self._picked()
+            if both is None:
+                return
+            choices = {f"{both[0]}, {both[1]} 둘 다 붓기": both, f"{both[0]} 컵만 붓기": both[0], f"{both[1]} 컵만 붓기": both[1], "붓기는 끝남 (뚜껑 닫기부터)": ""}
             picked, ok = QInputDialog.getItem(self, "남은 부분 이어서", "아직 부어야 하는 컵을 고르세요.\n"
-                                              "조금 부은 컵은 먼저 A·B 칸의 값을 남은 양으로 줄이세요.", list(choices), 0, False)
+                                              f"조금 부은 컵은 먼저 {both[0]}·{both[1]} 칸의 값을 남은 양으로 줄이세요.", list(choices), 0, False)
             if not ok:
                 return
             bottles = choices[picked]
@@ -456,20 +489,6 @@ class MainWindow(QMainWindow):
         job.finished.connect(lambda j=job: self._recent_jobs.remove(j) if j in self._recent_jobs else None)
         self._recent_jobs.append(job); job.start()
 
-    def _load_cup_weight(self):
-        """가장 최근 컵 붓기의 로봇 무게 한 줄 (DB 를 읽어 느리므로 스레드에서)."""
-        if self._cup_busy:
-            return
-        self._cup_busy = True
-        job = Job(lambda: cup_store.last_line(cup_store.load_steps()[0]), self)
-        def done(text):
-            self._cup_busy, self._cup_text = False, text
-        def fail(_msg):
-            self._cup_busy = False
-        job.done.connect(done); job.failed.connect(fail)
-        job.finished.connect(lambda j=job: self._recent_jobs.remove(j) if j in self._recent_jobs else None)
-        self._recent_jobs.append(job); job.start()
-
     def _today_text(self):
         if not (self._today_done or self._today_err):
             return ""
@@ -477,8 +496,6 @@ class MainWindow(QMainWindow):
 
     def _update_job(self, runs):
         """현재 작업 칸. runs = 작업 추적기의 snapshot()."""
-        self.lbl_weight.setVisible(bool(self._cup_text))
-        self.lbl_weight.setText(self._cup_text)
         cur, last = (runs or {}).get("cur"), (runs or {}).get("last")
         if cur:
             self._job_was_running = True
@@ -519,7 +536,6 @@ class MainWindow(QMainWindow):
         if self._job_was_running:                            # 작업이 방금 끝났다: 업로드를 기다렸다가 최근 실행을 다시 읽는다
             self._job_was_running = False
             QTimer.singleShot(8000, self._load_recent)
-            QTimer.singleShot(8000, self._load_cup_weight)
 
     # ---------- 제어 ----------
     def _control_page(self):
@@ -964,7 +980,7 @@ class MainWindow(QMainWindow):
         self._logs.append((ts, level, kind, msg))
         del self._logs[:-1000]
         tag = "› " if kind == "command" else ""
-        lvl = "" if level == "INFO" else f"[{level}] "
+        lvl = "" if level == "INFO" else f"[{LEVEL_KO.get(level, level)}] "
         self.log_mini.appendPlainText(f"{ts}  {lvl}{tag}{msg}")
         if self._matches(level, kind):
             self.log_view.append(self._html(ts, level, kind, msg))
@@ -981,13 +997,13 @@ class MainWindow(QMainWindow):
 
     def _matches(self, level, kind):
         f = self.cmb_filter.currentText()
-        return f == "전체" or (f == "명령 이력" and kind == "command") or f == level
+        return f == "전체" or (f == "명령 이력" and kind == "command") or (f == "진행 과정" and kind == "step") or f == LEVEL_KO.get(level)
 
     def _html(self, ts, level, kind, msg):
         weight = "700" if level == "ERROR" else "400"
         tag = "› " if kind == "command" else ""
         return (f'<span style="color:{LOG_COLOR[level]};font-weight:{weight}">'
-                f'{ts}&nbsp;&nbsp;{"" if level == "INFO" else "[" + level + "]&nbsp;"}{tag}{html.escape(msg)}</span>')
+                f'{ts}&nbsp;&nbsp;{"" if level == "INFO" else "[" + LEVEL_KO.get(level, level) + "]&nbsp;"}{tag}{html.escape(msg)}</span>')
 
     def _render_log(self):
         self.log_view.clear()

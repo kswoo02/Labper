@@ -180,7 +180,7 @@ class TimeSeriesPlot(QWidget):
 
         data = self._data()
         n = max((len(s) for s in data), default=0)
-        if n < 2 and self.static:
+        if n < 2 and (self.static or self.empty_text):      # 값이 없으면 빈 눈금 대신 안내 문구 (문구를 정한 그래프만)
             p.setPen(QColor(MUTED)); p.setFont(QFont("Noto Sans CJK KR", 12))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, self.empty_text)
             return

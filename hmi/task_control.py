@@ -4,11 +4,15 @@ CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # labper/web_runn
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"))
 
 
+GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 10, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
+PICK_N = 2                                          # 부을 컵은 A·B·C 중 정확히 2개 (한 개만 이어 붓는 것은 이어서 하기에서만)
+
+
 def start_command(rid, parts, grams, bottles="AB"):
-    """web_runner 에 보낼 시작 명령. grams: {"a": g, "b": g}, bottles: 부을 컵 ("AB", "A", "B")."""
+    """web_runner 에 보낼 시작 명령. grams: {"a": g, "b": g, "c": g}, bottles: 부을 컵 ("AB", "AC", "A" 처럼 A·B·C 중)."""
     cmd = {"type": "start", "id": rid, "parts": list(parts), "resume": True}
     if "pour" in parts:
-        cmd.update({k: grams[k] for k in ("a", "b") if k.upper() in bottles})
+        cmd.update({k: grams[k] for k in ("a", "b", "c") if k.upper() in bottles})
     return cmd
 
 
@@ -36,12 +40,14 @@ class TaskState:
         ended = prev.get("state") == "running"
         refused = status.get("result") == "거부" and (prev.get("id"), prev.get("result")) != (status.get("id"), "거부")
         result, message = status.get("result"), status.get("message", "")
+        phase = status.get("phase") or ""
+        at = f" (멈춘 단계: {phase})" if phase else ""          # 어느 과정에서 안 됐는지
         if refused:
             out.append(("WARN", f"작업 시작 거부: {message}"))
         elif ended and result == "완료":
             out.append(("INFO", "작업 완료"))
         elif ended and result:
-            out.append(("WARN", f"작업 {result}: {message}"))
+            out.append(("ERROR" if result == "오류" else "WARN", f"작업 {result}: {message}{at}"))
         return out
 
     def alive(self, now):

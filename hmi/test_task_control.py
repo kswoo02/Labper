@@ -99,7 +99,7 @@ def test_start_command_is_accepted_by_web_runner():
     every = [k for k, _ in PARTS]
     for parts, bottles in ((every, "AB"), (every[1:], "B"), (["lid", "shake"], "")):
         r = Runner(command=["true"])
-        r.on_command(start_command("t", parts, {"a": 100, "b": 150}, bottles))
+        r.on_command(start_command("t", parts, {"a": 100, "b": 150, "c": 20}, bottles))
         assert r.status()["result"] != "거부", r.status()["message"]
     cmd = start_command("t", every[1:], {"a": 100, "b": 150}, "B")
     assert "a" not in cmd and cmd["b"] == 150 and cmd["resume"] is True
@@ -121,3 +121,38 @@ def test_restart_button_needs_the_same_conditions_as_start():
     assert t.buttons(100.0, True, "STANDBY", ["pour"])["restart"]
     assert not t.buttons(100.0, False, "STANDBY", ["pour"])["restart"]
     assert not state(IDLE).buttons(100.0, True, "STANDBY", ["pour"])["restart"]
+
+
+def test_start_command_sends_only_the_picked_cups_including_c():
+    from task_control import start_command
+    g = {"a": 10, "b": 20, "c": 30}
+    cmd = start_command("t", ["pour"], g, "AC")
+    assert cmd["a"] == 10 and cmd["c"] == 30 and "b" not in cmd
+
+
+def test_failed_run_log_says_which_step_it_stopped_at():
+    from task_control import TaskState
+    t = TaskState()
+    t.on_status({"state": "idle", "result": "", "id": "a"}, 0.0)
+    t.on_status({"state": "running", "id": "w1", "phase": "6 붓기: 그 자리에서 기울이기"}, 1.0)
+    out = t.on_status({"state": "idle", "id": "w1", "result": "오류", "message": "충돌 감지로 멈춤", "phase": "6 붓기: 그 자리에서 기울이기"}, 2.0)
+    assert out == [("ERROR", "작업 오류: 충돌 감지로 멈춤 (멈춘 단계: 6 붓기: 그 자리에서 기울이기)")]
+
+
+def test_run_tracker_logs_start_each_step_and_end_with_reason():
+    import json
+    from run_tracker import RunTracker
+    r = RunTracker()
+    send = lambda ev, phase="", **x: r.on_message(json.dumps({"run": "r1", "event": ev, "name": "full_process", "phase": phase, **x}), now=1.0)
+    send("start"); send("alive", "3 A 잡기"); send("alive", "3 A 잡기"); send("alive", "6 붓기: 기울이기")
+    send("end", result="오류")
+    ev = r.take_events()
+    assert ev[0] == ("INFO", "작업 시작: 전체 과정")
+    assert sum(1 for l, t in ev if t.startswith("진행:")) == 2                     # 같은 단계의 되풀이 신호는 한 번만
+    assert ev[-1][0] == "ERROR" and "작업 끝: 전체 과정 · 오류" in ev[-1][1] and "기울이기" in ev[-1][1]
+    assert r.take_events() == []
+    r.on_message(json.dumps({"run": "r2", "event": "start", "name": "key_move"}), now=1.0)     # 키 이동은 계속 신호를 내므로 로그에 안 남김
+    assert r.take_events() == []
+    r.on_message(json.dumps({"run": "r3", "event": "alive", "name": "full_process", "phase": "2 뚜껑"}), now=1.0)
+    r.take_events(); r.snapshot(now=100.0)
+    assert r.take_events()[0][0] == "WARN"                                         # 신호가 끊기면 경고

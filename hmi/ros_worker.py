@@ -226,6 +226,17 @@ class RosWorker(QObject):
     def _on_run(self, msg):
         self._note("labper_run")
         self._runs.on_message(msg.data)
+        self._emit_run_events()
+
+    def _snap_runs(self):
+        snap = self._runs.snapshot()                    # 신호가 끊긴 작업은 여기서 '끊김'으로 닫히므로 그 로그도 보낸다
+        self._emit_run_events()
+        return snap
+
+    def _emit_run_events(self):
+        """작업 시작·진행 단계·끝을 화면 로그로 보낸다 (kind='step')."""
+        for level, text in self._runs.take_events():
+            self._log(level, text, "step")
 
     def _on_runner(self, msg):
         try:
@@ -697,6 +708,6 @@ class RosWorker(QObject):
             "sources": [{"key": k, "hz": s["hz"], "n": s["n"], "fail": s["fail"],
                          "age": None if s["last"] is None else now - s["last"]}
                         for k, s in self._src.items()],
-            "runs": self._runs.snapshot(),                 # 지금 도는 작업, 마지막 작업 (/labper/run 신호)
+            "runs": self._snap_runs(),                     # 지금 도는 작업, 마지막 작업 (/labper/run 신호)
             "stamp": now, "seq": self._seq,
         })

@@ -128,6 +128,8 @@ class RunsPage(QFrame):
             self.list.addItem(it); self.list.setItemWidget(it, w)
         self.list.blockSignals(False)
         self.status.setText(f"최근 순 {len(runs)}건" if runs else "아직 저장된 실행이 없습니다"); self.status.setStyleSheet(f"color:{MUTED}")
+        if not runs:
+            self.title.setText("저장된 실행이 없습니다")          # 고를 것이 없는데 "왼쪽에서 고르세요"라고 하지 않는다
 
     def _list_failed(self, msg):
         self.btn.setEnabled(True); self.status.setText(msg); self.status.setStyleSheet(f"color:{RED}")

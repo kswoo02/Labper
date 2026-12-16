@@ -54,7 +54,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
 
   function reset() {
     held = ""; bottle = ""; lidAtJar = false;
-    for (const name of ["A", "B", "C", "jar"]) put(name, items[name].home);
+    for (const name of ["A", "B", "C", "jar", "mop"]) put(name, items[name].home);
     put("lid", lidHome());
     grip(OPEN_X);
   }
@@ -86,6 +86,9 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     } else if (part === "pour") {
       if (/그리퍼 놓기|다 벌리/.test(text)) drop();
       else if (bottle && /^[ABC] 잡기$|무게 재기$/.test(text) && !/빈손/.test(text)) take(bottle);
+    } else if (part === "wipe") {           // wipe_move 단계 이름: "N N 누른 채 걸레 집기" ~ "걸레 놓기 (그리퍼 ..)". 도중에 열었어도 문지르는 단계면 들고 있는 것으로 본다
+      if (/걸레 놓기/.test(text)) drop();
+      else if (/걸레 집기$|문지르기|^\[\d+\]|받침을 피해|걸레 든 채/.test(text)) take("mop");
     } else if (part === "lid" && n) {       // lid_close 단계 번호: 6 잡기 ~ 11 내리기, 12 부터는 통 위에 놓인 뚜껑
       if (n >= 6 && n < 12) take("lid");
       else if (n >= 12 && held === "lid") drop();

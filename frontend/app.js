@@ -187,7 +187,7 @@ function renderHero() {
   }
   switch (snap.state) {
     case "connecting": now = "로봇에 연결하는 중"; break;
-    case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = `${snap.message}. 다시 연결을 눌러 주세요`; break;
+    case "disconnected": now = "로봇에 연결되지 않았습니다"; sub = "다시 연결 버튼을 눌러 주세요"; break;
     case "ready":
       if (finished) { now = "혼합 완료"; sub = "비커를 확인하세요. 새로 시작하려면 초기화를 누르세요"; }
       else if (!snap.runner && !snap.external) {        // 시작 명령을 받을 실행 노드가 없으면 대기가 아니라 연결 안 됨이다

@@ -7,7 +7,7 @@ import { createProps, LID_PLACE, OPEN_X } from "./props.js";
 
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
-const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake" };
+const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "닦기": "wipe" };
 const LID_ON_JAR_Z = 0.196;   // 뚜껑 가운데 높이 = 병 높이 190 + 6
 const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중" };
 
@@ -176,7 +176,7 @@ export function createBench(host) {
     holder.position.set(pos.x, pos.y, HOLDER_H / 2); scene.add(holder);
   }
   // 걸레: 1,0 칸에 평평하게 (납작한 25 cm 천, wipe_move)
-  { const mop = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.008), solid("#e8d98a")); mop.position.set(MOP.x, MOP.y, 0.004); scene.add(mop); }
+  const mopMesh = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.25, 0.008), solid("#e8d98a")); mopMesh.position.set(MOP.x, MOP.y, 0.004); scene.add(mopMesh);   // 걸레 (로봇이 집으면 그리퍼를 따라옴)
   // 1,3 칸: 통 + 뚜껑 (lid_open). 뚜껑은 위에서 잡는 점(z)에 얇은 원판으로 표시
   // 정답 위치의 받는 병 (bottle.urdf: 높이 190, 몸통 지름 65 x 165, 목 지름 50). 원점 = 병 높이의 가운데. 위에 뚜껑
   const jar = new THREE.Group();
@@ -291,6 +291,7 @@ export function createBench(host) {
     A: item(bottles.cuso4, bottles.cuso4.userData.grip, 0.037), B: item(bottles.methyl, bottles.methyl.userData.grip, 0.037),
     C: item(bottles.extra, bottles.extra.userData.grip, 0.037),
     jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
+    mop: item(mopMesh, 0.004 - 0.02577, 0.003),       // 걸레: 손끝이 바닥에 닿는 TCP 높이 25.77 mm (wipe_move TABLE_Z) 에서 걸레 가운데(4 mm)까지. 얇아서 손가락을 거의 닫음
   };
   const props = createProps({ THREE, scene, tool, setFingers, items: propItems });
 
