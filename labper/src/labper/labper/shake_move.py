@@ -58,6 +58,8 @@ TWIST_REPEAT = 2       # 위 동작을 몇 번 할지
 TWIST_VEL, TWIST_ACC = 220.0, 600.0   # J6 회전 속도 (deg/s, deg/s^2). M0609 J6 최대 225 deg/s (이전 150, 300)
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
+LIFT_V = SLOW          # 통을 잡아 드는 속도 (mm/s). full_fast 만 올림
+QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
 NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위
 
 # --- 부딪힘 검사 ---
@@ -362,6 +364,12 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
             line(target[:2] + [target[2] + NEAR_UP] + target[3:], FREE_LINE)
         line(target, SLOW)
 
+    def put_down(target):
+        """들고 자리로 내려놓기. 보통은 전부 SLOW"""
+        if QUICK_PUT:
+            line(target[:2] + [target[2] + NEAR_UP] + target[3:], FAST)
+        line(target, SLOW)
+
     def leave(low, top):
         """빈손으로 자리에서 똑바로 올라가기. full_test speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
         if FREE_LINE > FAST:
@@ -473,15 +481,15 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True):
     else:
         steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j, free=True)),
-        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기", lambda: (line(up, FAST), settle())),
+        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기", lambda: (line(up, min(FAST, 120)), settle())),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
         ("통", "잡기", "통 세워 잡기", grip),
-        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기", lambda: (carry(up, SLOW), settle())),
+        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기", lambda: (carry(up, LIFT_V), settle())),
         ("통", "옮기기", f"잡은 자세 그대로 비스듬히 바로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),   # 통 위 높은 곳에 안 들름 (12-16 사용자)
     ] + mixing + [
         ("통", "옮기기", "통 위 높은 곳으로 돌아가기", lambda: carry(high, FAST)),
         ("통", "옮기기", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: carry(up, FAST)),
-        ("통", "내려놓기", f"똑바로 {LIFT:g} mm 내려놓기", lambda: line(BODY_X, SLOW)),
+        ("통", "내려놓기", f"똑바로 {LIFT:g} mm 내려놓기", lambda: put_down(BODY_X)),
         ("통", "놓기", "그리퍼 놓기", release),
         ("통", "물러나기", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: leave(BODY_X, up)),
         ("통", "물러나기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FREE_LINE)),

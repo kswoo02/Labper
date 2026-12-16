@@ -50,7 +50,7 @@ ROW_X = {0: 718.0, 1: 568.0, 2: 418.0, 3: 268.0}   # 3 = 로봇 쪽 한 줄 더 
 COL_Y = {0: 221.0, 1: 71.0, 2: -79.0, 3: -229.0}
 CELL = 150.0                       # 칸 간격
 BOTTLES = {(1, 3): (571.0, -225.0), (0, 1): (718.0, 71.0), (0, 0): (718.0, 221.0)}   # 병(받침) 가운데
-SKIP_CELLS = set()                 # 받침은 없지만 안 닦는 칸. full_test 가 C 받침 (0,2) 를 BOTTLES 에 넣으면 (0,3) 은 길이 막혀 여기에 넣음
+NO_WIPE = {(0, 1), (0, 2), (0, 3), (1, 3)}   # 병이 없어도 안 닦는 칸 (2026-12-16 사용자 요청: (0,1)(0,2)(0,3)(1,3) 빼고 닦음. (0,0) 은 병이라 원래 빠짐)
 RAG_CELL = (2, 0)                  # 걸레가 놓인 칸, 끝나면 여기에 다시 놓음
 HOLDER_W, HOLDER_H = 75.0, 40.0    # 초록 받침 폭·높이
 BOTTLE_W, BOTTLE_H = 65.0, 190.0   # 병 폭·높이
@@ -208,7 +208,7 @@ SAMPLE = 5.0                       # 이어 가도 되는지 볼 때 선 위를 
 # 경로 계획 (로봇 없이 계산)
 # ============================================================
 def wipe_cells():
-    return [(r, c) for r in ROW_X for c in COL_Y if (r, c) not in BOTTLES and (r, c) not in SKIP_CELLS]
+    return [(r, c) for r in ROW_X for c in COL_Y if (r, c) not in BOTTLES and (r, c) not in NO_WIPE]
 
 
 def holder_gap(x, y):
@@ -502,6 +502,8 @@ def show_plan(groups, info, path=None):
         h = HOLDER_W / 2
         ax.add_patch(Rectangle((by - h, bx - h), HOLDER_W, HOLDER_W, color="#2e8b57", alpha=0.8))
         ax.text(by, bx, f"({r},{c})", ha="center", va="center", color="white", fontsize=8)
+    for r, c in NO_WIPE:                                    # 안 닦는 칸: 빗금
+        ax.add_patch(Rectangle((COL_Y[c] - CELL / 2, ROW_X[r] - CELL / 2), CELL, CELL, fill=False, ec="#cc8888", hatch="//", lw=0))
     for r in ROW_X:
         for c in COL_Y:
             if (r, c) not in BOTTLES:
@@ -591,7 +593,7 @@ def run(node, auto, log, groups, opt, out):
         raise RuntimeError(f"{', '.join(failed)} 설정 실패")
     print(f"툴 {TOOL} / TCP {tcp}", flush=True)
     gap = pos_gap(dr.fkin(posj(PLACE_J), dr.DR_BASE), PLACE_X)
-    if gap > (2.0 if real else 10.0):                     # 가상 로봇 TCP 는 역산한 근사값이라 몇 mm 어긋남 (pour_move 의 SIM 허용과 같은 이유)
+    if gap > (5.0 if real else 10.0):                     # 실제 5 mm: PLACE_J 가 12-16 부터 계산값이라 실제 로봇에서 2.9 mm 차이 (lid_open, lid_close 의 허용과 같게). 가상 로봇 TCP 는 역산한 근사값이라 몇 mm 어긋남 (pour_move 의 SIM 허용과 같은 이유)
         raise RuntimeError(f"lid_close 의 PLACE 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
     if not real:                                           # PLACE 확인은 pour_move 와 같은 TCP 로 하고, 걸레질은 손가락 끝 TCP 로
         tip_pos = TCP_SIM_POS[:2] + [TCP_SIM_POS[2] + SIM_TIP] + TCP_SIM_POS[3:]
@@ -1078,8 +1080,8 @@ def parse_opts(opts, flags=()):
     except ValueError:
         raise ValueError("숫자로")
     if not (2 <= opt["press"] <= 30 and 10 <= opt["pitch"] <= 100 and 30 <= opt["clear"] <= 150 and 0 <= opt["edge"] <= 60
-            and 5 <= opt["vel"] <= 250 and 20 <= opt["open"] <= 110 and 10 <= opt["dry_z"] <= 100 and 10 <= opt["grab_lift"] <= 150 and 0 <= opt["tilt"] <= 30 and 20 <= opt["m13"] <= 60):
-        raise ValueError("m13 20~60, tilt 0~30, grab_lift 10~150, press 2~30 N, pitch 10~100, clear 30~150, edge 0~60, vel 5~250, open 20~110, dry_z 10~100")
+            and 5 <= opt["vel"] <= 450 and 20 <= opt["open"] <= 110 and 10 <= opt["dry_z"] <= 100 and 10 <= opt["grab_lift"] <= 150 and 0 <= opt["tilt"] <= 30 and 20 <= opt["m13"] <= 60):
+        raise ValueError("m13 20~60, tilt 0~30, grab_lift 10~150, press 2~30 N, pitch 10~100, clear 30~150, edge 0~60, vel 5~450, open 20~110, dry_z 10~100")
     return opt
 
 

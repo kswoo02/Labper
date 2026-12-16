@@ -36,6 +36,7 @@ setup(
             "lid_close = labper.lid_close:main",
             "shake_move = labper.shake_move:main",
             "full_test = labper.full_test:logged",
+            "full_fast = labper.full_fast:logged",
             "web_runner = labper.web_runner:main",
             "wipe_move = labper.wipe_move:main",
             "wipe_viz = labper.wipe_viz:main",
