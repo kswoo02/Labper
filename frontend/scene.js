@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { createProps, OPEN_X } from "./props.js";
+import { createProps, LID_PLACE, OPEN_X } from "./props.js";
 
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
@@ -17,17 +17,17 @@ const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫�
 const GRID = await fetch("/api/grid").then((r) => (r.ok ? r.json() : null)).catch(() => null);
 if (!GRID) console.error("격자 좌표(/api/grid)를 읽지 못했다. 맵의 통 위치가 기본값으로 그려진다.");
 // 읽지 못했을 때의 기본값: 위 파일의 실측 기준 좌표(통 0,0 / 통 1,3 / 뚜껑 1,3)와 0,1 = 0,0 에서 y -150
-const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,2": { x: 567.55, y: -78.62, z: 104.7 }, "1,0": { x: 567.55, y: 221.38, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
+const FALLBACK = { bottle: { "0,0": { x: 717.55, y: 221.38, z: 104.7 }, "0,1": { x: 717.55, y: 71.38, z: 104.7 }, "0,2": { x: 717.55, y: -78.62, z: 104.7 }, "1,0": { x: 567.55, y: 221.38, z: 104.7 }, "1,3": { x: 570.68, y: -225.13, z: 100.93 } },
                    lid: { "1,3": { x: 576.73, y: -219.56, z: 204.26 } } };
 const cellOf = (kind, key) => (GRID && GRID[kind] && GRID[kind][key]) || FALLBACK[kind === "통_옆으로_잡기" ? "bottle" : "lid"][key];
 const bottle00 = cellOf("통_옆으로_잡기", "0,0"), bottle01 = cellOf("통_옆으로_잡기", "0,1"), bottle02 = cellOf("통_옆으로_잡기", "0,2");
-const bottle10 = cellOf("통_옆으로_잡기", "1,0"), bottle12 = cellOf("통_옆으로_잡기", "1,2"), bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
+const bottle10 = cellOf("통_옆으로_잡기", "1,0"), bottle13 = cellOf("통_옆으로_잡기", "1,3"), lid13 = cellOf("뚜껑_위에서_잡기", "1,3");
 const SLOT_Z = 0;                                                // 바닥에 둔다 (선반 높이는 코드에 없다)
 const SLOT = { cuso4: new THREE.Vector3(bottle00.x / 1000, bottle00.y / 1000, SLOT_Z), methyl: new THREE.Vector3(bottle01.x / 1000, bottle01.y / 1000, SLOT_Z),
                 extra: new THREE.Vector3(bottle02.x / 1000, bottle02.y / 1000, SLOT_Z) };
 const ANSWER = new THREE.Vector3(bottle13.x / 1000, bottle13.y / 1000, SLOT_Z);   // 1,3 칸
 const MOP = new THREE.Vector3(0.41755, 0.22138, SLOT_Z);                       // 걸레 자리: 2,0 칸 (사용자 12-16, wipe_move 와 같음)
-const LID_SPOT = new THREE.Vector3(bottle12.x / 1000, bottle12.y / 1000, SLOT_Z); // 뚜껑 놓는 위치: 1,2 칸 (사용자 12-16 확인)
+const LID_SPOT = new THREE.Vector3(LID_PLACE.x, LID_PLACE.y, SLOT_Z); // 뚜껑 놓는 위치: 2,3 칸. 뚜껑이 실제로 놓이는 자리(props.js)와 같은 값을 쓴다
 // 병·받침 실제 치수 (labper/urdf/bottle.urdf, wipe_move.py 의 사용자 알림): 병 높이 190, 몸통 지름 65 x 높이 165, 입구(목) 지름 50.
 // 병은 받침(75 mm 정사각형, 높이 40) 위에 서 있다 -> 입구 높이 230 mm. 병 그룹의 원점은 병 높이의 가운데
 const BOTTLE_H = 0.19, BOTTLE_BODY_H = 0.165, BOTTLE_R = 0.0325, NECK_R = 0.025, HOLDER_H = 0.04, HOLDER_W = 0.075;

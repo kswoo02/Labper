@@ -8,7 +8,8 @@ STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓�
          ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("wipe", "바닥 닦기"))
 GOAL_MIN, GOAL_MAX = 10, 150                       # full_test 가 받는 컵마다 쏟는 양 (g)
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
-DEFAULT_PICKED = ["a", "b"]
+DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
+PICK_N = 2                                         # 붓기를 시작하려면 골라야 하는 컵 수
 DEFAULT_GOALS = {"a": 50, "b": 50, "c": 50}
 
 
@@ -47,7 +48,7 @@ def check_goals(goals):
 
 
 def check_picked(picked):
-    """부을 컵 자리 두 개 -> ["a", "c"] 처럼 자리 순서대로. 서로 다른 두 개가 아니면 ValueError."""
-    if not isinstance(picked, list) or len(picked) != 2 or len(set(picked)) != 2 or any(k not in SITES for k in picked):
-        raise ValueError("컵은 A·B·C 중 두 개를 고르세요")
+    """고른 컵 자리(0~2개, 고르는 중일 수 있음) -> ["a", "c"] 처럼 자리 순서대로. 겹치거나 두 개가 넘으면 ValueError."""
+    if not isinstance(picked, list) or len(picked) > PICK_N or len(set(picked)) != len(picked) or any(k not in SITES for k in picked):
+        raise ValueError("컵은 A·B·C 중 두 개까지 고르세요")
     return [k for k in SITES if k in picked]

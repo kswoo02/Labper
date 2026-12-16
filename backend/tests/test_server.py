@@ -43,6 +43,7 @@ def app(monkeypatch):
     monkeypatch.setattr(server, "read_status", lambda: None)
     l = server.Labper(lambda: None)
     l.driver, l.state = Fake(), "ready"
+    l.picked = ["a", "b"]                  # 사람이 A·B 를 고른 상태 (처음 상태는 test_no_cup_is_picked_at_first)
     return l
 
 
@@ -92,11 +93,28 @@ def test_goals_are_set_from_screen_and_bad_values_ignored(app):
     assert app.goals["a"] == 90.0
 
 
+def test_no_cup_is_picked_at_first(app):
+    """처음에는 아무 컵도 안 골라져 있고, 두 개를 눌러야 시작된다. 다 끝난 뒤 초기화하면 다시 비워진다"""
+    assert server.Labper(lambda: None).snapshot()["picked"] == []
+    for picked in ([], ["b"]):
+        app.handle({"type": "set", "picked": picked})
+        assert app.picked == picked
+        app.handle({"type": "start"})
+        assert app.driver.sent == [] and app.state == "ready"
+    app.handle({"type": "set", "picked": ["b", "a"]})
+    app.handle({"type": "start"})
+    assert app.driver.sent[0][2] == {"a": 50, "b": 50}
+    report(app, "idle", "완료")
+    assert app.picked == ["a", "b"]
+    app.handle({"type": "reset"})
+    assert app.picked == []
+
+
 def test_two_of_three_cups_are_picked_and_only_those_are_sent(app):
     assert app.snapshot()["picked"] == ["a", "b"]
     app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 30}})
     assert app.snapshot()["picked"] == ["a", "c"]                       # 붓는 순서대로
-    for bad in (["a"], ["a", "a"], ["a", "b", "c"], ["a", "d"], "ab", [["a"], "b"], None):
+    for bad in (["a", "a"], ["a", "b", "c"], ["a", "d"], "ab", [["a"], "b"], None):
         app.handle({"type": "set", "picked": bad})
         assert app.picked == ["a", "c"]
     app.handle({"type": "start"})

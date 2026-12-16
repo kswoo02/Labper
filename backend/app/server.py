@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
 from weight import read_bottles, read_cup_estimate, read_weight
-from sequence import DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, build_steps, check_goals, check_picked, restart_parts
+from sequence import DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, build_steps, check_goals, check_picked, restart_parts
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +44,7 @@ class Labper:
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
         self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_test a= b=)
-        self.picked = list(DEFAULT_PICKED)    # 부을 컵 자리 두 개
+        self.picked = list(DEFAULT_PICKED)    # 부을 컵 자리. 처음에는 비어 있고 두 개를 골라야 시작됨
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수
         self.run_id, self.started_at = "", 0.0    # 웹에서 시작한 실행 (실행 노드의 상태와 맞춰 본다)
@@ -66,6 +66,7 @@ class Labper:
             "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
             "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
+            "missing": self._missing(),      # 컵·통이 없어 기다리는 중이면 {"what", "web"}, 아니면 None (웹 알림 창)
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
             "alarm": self.driver.alarm() if self.driver and hasattr(self.driver, "alarm") else None,   # 컨트롤러 경고·오류 (코드와 설명), 없으면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
@@ -167,6 +168,14 @@ class Labper:
         st = self._runner_status()
         return bool(self.state == "running" and st and st.get("waiting"))
 
+    def _missing(self):
+        """컵·통이 없어 기다리는 중인가. 웹에서 시작한 실행이면 web=True (웹에서 답할 수 있음), 터미널이면 False (터미널에서 Enter)."""
+        if self._waiting():
+            what = (self._runner_status() or {}).get("wait_what", "")
+            return {"what": what, "web": True} if what.startswith("통이 없음") else None
+        what = self.driver.missing() if self.driver and self.state not in ("connecting", "running") and hasattr(self.driver, "missing") else ""
+        return {"what": what, "web": False} if what else None
+
     def _restart_parts(self):
         """실행 노드가 기억한 마지막 실행(중단·오류)에서 이어 할 부분. 다른 작업이 돌거나 실행 노드가 없으면 []."""
         st = self._runner_status()
@@ -178,6 +187,9 @@ class Labper:
             print("[server] 실행 노드가 없거나 다른 작업이 도는 중이라 시작 요청을 무시함", flush=True)
             return                             # 둘이 동시에 명령하면 위험
         parts = list(parts or PARTS)
+        if "pour" in parts and len(self.picked) != PICK_N:
+            print("[server] 부을 컵 두 개를 고르지 않아 시작 요청을 무시함", flush=True)
+            return
         self.current = -1
         self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
@@ -261,6 +273,8 @@ class Labper:
         if st and st.get("state") == "running":
             self._set(self.state, "실행이 아직 끝나지 않았습니다")
             return
+        if self.done >= len(self.steps):
+            self.picked = []                   # 한 번 다 끝난 뒤의 초기화: 다음 작업의 컵은 다시 고른다
         self.current, self.done = -1, 0
         self._set("ready", "준비 완료")
 

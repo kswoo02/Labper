@@ -128,6 +128,8 @@ TURN_VEL = 20          # 돌리는 속도 (deg/s)
 VIA_BACK, VIA_UP = 150.0, 50.0   # 뚜껑 위로 가기 전에 거치는 곳: 로봇 쪽으로 이만큼, 위로 이만큼 (mm)
 VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
 FAST, SLOW = 60, 20    # 직선 이동 (mm/s). SLOW 는 내려가고 올라올 때
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+FREE_J, FREE_LINE = VEL_J, FAST
 SPEED_MAX, SLOW_MAX = 3.0, 1.5   # speed= 배율의 최대값: 빈 공간 이동 / 닿는 동작(SLOW, TURN_VEL)
 J3_MAX = 133.0         # J3 이 이보다 접히는 자리는 거부 (실제 로봇은 약 135 에서 안 움직임)
 J6_MIN = -340.0        # J6 이 이보다 더 돌아가는 TURN 은 거부 (로봇 한계 -360)
@@ -318,7 +320,7 @@ def run(node, lid, auto, part, speed, go, short=False):
         return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
 
     def joint(target, vel=VEL_J, k=speed):
-        send_done(lambda: dr.amovej(posj(target), vel=vel * k, acc=ACC_J * k), "관절 이동")
+        send_done(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(ACC_J, 2 * FREE_J) if vel == FREE_J > VEL_J else ACC_J) * k), "관절 이동")
         arrive(lambda: [float(v) for v in dr.get_current_posj()], target, 0.5, "관절값")
 
     def where():
@@ -839,8 +841,8 @@ def run(node, lid, auto, part, speed, go, short=False):
     steps = [
         ("위로 빠진 뒤 시작좌표로 이동", to_start, None),
         (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, START_J),
-        ("뚜껑에서 로봇 쪽으로 물러난 위쪽으로 이동", lambda: joint(via_j), START_J),
-        ("뚜껑 위로 이동", lambda: line(above_x, FAST), via_j),
+        ("뚜껑에서 로봇 쪽으로 물러난 위쪽으로 이동", lambda: joint(via_j, FREE_J), START_J),
+        ("뚜껑 위로 이동", lambda: line(above_x, FREE_LINE), via_j),
         (f"{above_x[2] - grip_x[2]:.0f} mm 내려가기", lambda: line(grip_x, SLOW), above_j),
         (f"순응제어로 뚜껑을 잡고 바로 왼쪽으로 {TURN:g}도 돌리기 (J6 {grip_j[5]:.0f} -> {turned_j[5]:.0f}, {rise:.1f} mm 같이 올라감)", twist, grip_j),
         ("뚜껑을 잡은 채 위로 올리기", lift, turned_j),
@@ -857,7 +859,7 @@ def run(node, lid, auto, part, speed, go, short=False):
     opening = list(steps)      # 열어서 내려놓고 그리퍼를 벌리는 데까지 (go=all 에서 씀)
     if lid in BODIES:
         steps += [
-            ("시작좌표로 이동", lambda: joint(START_J), place_via_j),
+            ("시작좌표로 이동", lambda: joint(START_J, FREE_J), place_via_j),
             ("통 위로 이동 (그리퍼를 옆으로 눕힘)", to_body, START_J),
             (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, body_top_j),
             (f"{body_top[2] - body[2]:.0f} mm 내려가기", lambda: line(body, SLOW), body_top_j),

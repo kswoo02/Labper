@@ -52,6 +52,10 @@ STATE_NAMES = {0: "INITIALIZING", 1: "STANDBY", 2: "MOVING", 3: "SAFE_OFF", 4: "
                9: "SAFE_STOP2", 10: "SAFE_OFF2", 15: "NOT_READY"}
 
 
+# 직선 이동 중 손목·팔이 특이점 근처를 드나들 때 컨트롤러가 내는 안내 (level 1)
+SINGULAR_INFO = {3205: "특이점 근처로 들어감", 3206: "특이점 근처에서 나옴"}
+
+
 class RosWorker(QObject):
     connection_changed = pyqtSignal(bool)
     data_received = pyqtSignal(dict)
@@ -242,7 +246,10 @@ class RosWorker(QObject):
         self._note("error")
         lv = {1: "INFO", 2: "WARN", 3: "ERROR"}.get(msg.level, "WARN")
         text = " ".join(t for t in (msg.msg1, msg.msg2, msg.msg3) if t)
-        self._log(lv, f"컨트롤러 오류 (그룹 {msg.group}, 코드 {msg.code}): {text}")
+        name = {1: "안내", 2: "경고"}.get(msg.level, "오류")                        # 1(정보)은 오류가 아니다
+        if msg.level == 1 and msg.code in SINGULAR_INFO:
+            text = SINGULAR_INFO[msg.code]
+        self._log(lv, f"컨트롤러 {name} (그룹 {msg.group}, 코드 {msg.code}): {text}")
 
     def _on_disconnection(self, msg):
         self._note("robot_disconnection")

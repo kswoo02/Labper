@@ -159,7 +159,7 @@ class RunsPage(QFrame):
         need = [r for r in runs if r["key"] not in self.cache]
 
         def work():
-            return {r["key"]: self.store.fetch(r) for r in need}
+            return self.store.fetch_many(need)
         self._start(work, lambda got, keys=tuple(r["key"] for r in runs): self._many_loaded(got, keys), self._open_failed)
 
     def _many_loaded(self, got, keys):

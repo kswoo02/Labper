@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # ============================================================
 # full_test: full_process 시험본 (2026-12-15 사용자). 순서·옵션은 full_process 와 같고, 필요 없는 동선만 뺐음. 좌표 개선도 여기서.
-#   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (1,2) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
+#   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (2,3) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
 #   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 없던 자리만 다시 확인함
 #   full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
 #   뺀 것:
@@ -22,11 +22,13 @@
 #
 # [실행] full_process 와 같은 옵션
 #   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
-#   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (1,2) 에 놓음: 그 칸을 비울 것 (lid=23 이면 (2,3))
+#   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (2,3) 에 놓음: 그 칸을 비울 것 (lid=12 면 (1,2))
 #   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
 #   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 5초 세고 출발해 걸레질까지 끝까지 (컵 무게도 안 물음)
 #                                                       충돌 복구, 뚜껑이 높은 곳에서 멈춤 같은 안전 확인은 그대로 Enter 를 기다림
-#   cup_a=198 cup_b=198                                 자갈 담은 컵 무게 (컵 18 g 포함, 시험용). 안 주면 든 직후 로봇이 잰 값을 씀 (못 재면 198)
+#                                                       컵 무게는 넣지 않음: 늘 든 직후 로봇이 잰 값을 씀 (못 재면 그 컵은 붓지 않고 제자리에 놓고 멈춤, 12-16 사용자)
+#   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
+#   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
@@ -62,7 +64,7 @@ wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)           # 걸레질은 C 받침을 
 wipe_move.SKIP_CELLS.add((0, 3))                     # C 받침에 막혀 닿는 길이 없음 -> (0,2), (0,3) 은 안 닦음
 
 # --- 뚜껑 놓는 자리: 예전 자리 (0,2) 가 C 자리라 옮김 (12-16 사용자). 높이·손목 방향은 예전 자리와 같고 관절값은 계산값 ---
-# 늘 (1,2) (12-16 사용자: C 컵을 잡을 때도 안 부딪힘. 계산으로는 그리퍼가 뚜껑 위 약 10 mm). lid=23 을 주면 (2,3)
+# 늘 (2,3) (12-16 14:56 뒤 사용자. 그 전에는 (1,2) 였고, 거기는 C 컵을 잡을 때 그리퍼가 뚜껑 위 약 10 mm, 계산). lid=12 를 주면 (1,2)
 # (2,3) 은 바로 앞이 받는 통이라 물러나는 곳이 로봇 쪽이 아니라 똑바로 340 mm 위 (200, 225 면 통에 걸림, 계산)
 # 이름 -> (좌표, 관절값, 로봇 쪽으로 물러나는 거리, 위로). 관절값은 실행할 때 fkin 으로 5 mm 안인지 다시 봄 (lid_open, lid_close)
 LID_PLACES = {
@@ -70,7 +72,7 @@ LID_PLACES = {
     "23": ([418.0, -229.0, 20.44, 122.66, -177.32, -51.45], [-28.82, 19.78, 97.86, -1.45, 60.01, -202.24], 0.0, 340.0),
 }
 LID_FILE = os.path.join(pour_move.LOG_DIR, "lid_place.txt")   # 열 때 놓은 자리. 다 닫으면 지움 (part=lid 로 따로 닫을 때 씀)
-lid_at = ["12"]                                               # 이번 실행의 뚜껑 자리 (main 에서 정함)
+lid_at = ["23"]                                               # 이번 실행의 뚜껑 자리 (main 에서 정함)
 
 
 def saved_lid():
@@ -87,7 +89,7 @@ def choose_lid(chosen, want):
     """뚜껑 자리를 정함. want = lid= 옵션 (없으면 None). 열지 않고 닫기만 하면 지난번에 놓은 자리"""
     if want is not None and want not in LID_PLACES:
         raise ValueError("lid= 는 12 나 23")
-    return want or (None if "open" in chosen else saved_lid()) or "12"
+    return want or (None if "open" in chosen else saved_lid()) or "23"
 
 
 @contextlib.contextmanager
@@ -147,7 +149,7 @@ PARTS = {
     "wipe": ("걸레질 (바닥 닦기)", "wipe_", None, write_wipe),            # run 은 main 에서 (옵션)
 }
 ORDER = ["open", "pour", "lid", "shake", "wipe"]
-WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 1,0)", "C": "C 자리 (격자 2,0)", "통": "빈 통 자리 (격자 3,1)"}
+WHERE = {"A": "A 자리 (격자 0,0)", "B": "B 자리 (격자 0,1)", "C": "C 자리 (격자 0,2, B 바로 옆)", "통": "받는 통 자리 (격자 1,3)"}   # 뚜껑·걸레·웹과 같은 표기
 
 
 class Missing(RuntimeError):
@@ -195,16 +197,33 @@ def wait_bottles(node, auto, chosen, goals):
             return check_bottles(node, auto, chosen, goals, only)
         except Missing as e:
             only = e.sites
-            run_signal.phase("check_0 통을 넣기를 기다림")
+            run_signal.phase(f"check_0 {e}")               # "통이 없음: C 자리 .." 웹이 이 말을 보고 알림 창을 띄움 (backend robot.py)
             collision.wait_answer(str(e), "   통을 넣고 손을 뺀 뒤 Enter: 바로 로봇이 움직여 없던 자리만 다시 확인하고 끝까지 감  (그만두려면 Ctrl+C) ")
+        run_signal.phase("check_1 없던 자리만 다시 확인")   # 웹 알림 창을 닫음
         print(f"\n========== [시작 전] 없던 자리만 다시 확인: {', '.join(b for b in (*SITES, '통') if b in only)} ==========", flush=True)
         if "pour" in chosen:
             cup_pour.check_start(node)                   # 기다리는 동안 로봇·그리퍼가 바뀌었을 수 있음
 
 
-WORDS = ("auto", "nonstop", "nocheck")   # = 없이 쓰는 옵션
+FREE_MAX_J, FREE_MAX_LINE = 150.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 12-14 full_fast 로 쓰던 값
+WORDS = ("auto", "nonstop", "nocheck", "hold")   # = 없이 쓰는 옵션
 NONSTOP_WAIT = 5      # nonstop: 출발 전에 세는 초 (이때 Ctrl+C 로 취소)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
+
+
+def set_speed(text):
+    """speed=50 : 빈손 이동만 최대(관절 150°/s, 직선 1000 mm/s)의 50 % 로 (12-16 사용자). 원래 속도보다 느려지지는 않음.
+    컵·뚜껑·통을 들었을 때, 자리에 내리고 올릴 때, 무게 잴 때, 붓기, 걸레질은 원래 속도 그대로"""
+    try:
+        pct = float(text)
+    except ValueError:
+        pct = 0.0
+    if not 1 <= pct <= 100:
+        sys.exit("speed= 는 1~100 (빈손 이동 속도, 최대의 %)")
+    from labper import lid_open
+    for m in (lid_open, pour_move, lid_close, shake_move):
+        m.FREE_J, m.FREE_LINE = max(m.VEL_J, FREE_MAX_J * pct / 100), max(m.FAST, FREE_MAX_LINE * pct / 100)
+    print(f"빈손 이동 속도 {pct:g} % (관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름. 든 이동·내려놓기·무게 재기·붓기는 원래 속도", flush=True)
 
 
 def skip_step_asks():
@@ -237,6 +256,8 @@ def main():
             sys.exit("쓰는 법: part=open,pour,lid,shake,wipe 중에서 고르기 (예: part=lid,shake)")
         chosen = [n for n in ORDER if n in names]
     opts = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("part="))
+    if "speed" in opts:
+        set_speed(opts.pop("speed"))
     wopt = None
     wkeys = {k: opts.pop(k) for k in list(opts) if k in wipe_move.KEYS}   # 걸레질 옵션 (붓기 옵션과 이름이 안 겹침)
     if "wipe" in chosen:
@@ -248,28 +269,23 @@ def main():
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
     want_lid = opts.pop("lid", None)
-    goals, cups = {}, {}
+    if "hold" in args and chosen != ["pour"]:
+        sys.exit("hold (붓는 위치에서 멈춤) 는 part=pour 일 때만")
+    goals = {}
     if "pour" in chosen:
-        usage = ("쓰는 법: full_test a=50 b=50 [cup_a=198] [cup_b=198] [auto|nonstop] [part=...]  "
-                 "(a·b·c 중 두 개까지 = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. cup_a·cup_b·cup_c = 자갈 담은 컵 무게 g, 컵 포함)")
+        usage = ("쓰는 법: full_test a=50 b=50 [auto|nonstop] [part=...]  "
+                 "(a·b·c 중 두 개까지 = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. 컵 무게는 로봇이 재므로 넣지 않음)")
         try:
             for k in SITES.lower():
                 if k in opts:
                     goals[k.upper()] = float(opts.pop(k))
-                if f"cup_{k}" in opts:
-                    cups[k.upper()] = float(opts.pop(f"cup_{k}"))
         except ValueError as e:
             sys.exit(usage + f"  ({e})")
         if len(goals) > MAX_CUPS:
             sys.exit(usage + f"  (컵은 {MAX_CUPS} 개까지)")
-        if not goals or opts or set(cups) - set(goals) or not all(10 <= g <= 150 for g in goals.values()):
-            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b·c 는 10~150 g, cup_a·cup_b·cup_c 는 붓는 컵만)"))
-        for k, g in goals.items():                       # 컵 무게는 줄 때만 확인함. 안 주면 든 직후 로봇이 잰 값을 씀 (cup_pour.start_weight)
-            if k in cups:
-                low, top = max(40.0, g + 10.0) + cup_pour.CUP_G, cup_pour.CUP_TOP
-                if not low <= cups[k] <= top:
-                    sys.exit(f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{top:.0f} g 이어야 {g:g} g 을 쏟을 수 있음")
-        print("붓기 목표: " + ", ".join(f"{k} 컵에서 {g:g} g" + (f" (컵 {cups[k]:g} g, 컵 포함)" if k in cups else "") for k, g in goals.items())
+        if not goals or opts or not all(10 <= g <= 150 for g in goals.values()):
+            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b·c 는 10~150 g)"))
+        print("붓기 목표: " + ", ".join(f"{k} 컵에서 {g:g} g" for k, g in goals.items())
               + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:
         sys.exit(f"모르는 옵션: {', '.join(opts)}")
@@ -320,7 +336,7 @@ def main():
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
-                run = lambda node, auto, log, **kw: cup_pour.run_full(node, auto, log, goals, cups, **kw)
+                run = lambda node, auto, log, **kw: cup_pour.run_full(node, auto, log, goals, hold="hold" in args, **kw)
             if name == "wipe":
                 run = lambda node, auto, log, **kw: wipe_move.run_full(node, auto, log, wopt, **kw)
             # 부분 사이에 시작좌표 들르지 않기 (12-14 저녁 사용자: 쓸데없는 궤적 빼기, 백업 backup_20261214_1740)

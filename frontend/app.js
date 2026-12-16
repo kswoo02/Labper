@@ -49,19 +49,21 @@ for (const [k, input] of Object.entries(GOAL_IN)) {
   };
 }
 
-// 부을 컵: A·B·C 중 2개. 새로 누르면 먼저 골랐던 컵이 빠진다. 무엇을 고를지는 서버가 기억하고 로봇에 보낸다 (붓는 순서는 늘 A, B, C)
+// 부을 컵: A·B·C 중 2개. 처음에는 비어 있다. 고른 컵을 다시 누르면 빠지고, 세 번째를 누르면 먼저 골랐던 컵이 빠진다. 무엇을 고를지는 서버가 기억하고 로봇에 보낸다 (붓는 순서는 늘 A, B, C)
+const PICK_N = 2;
 let pickOrder = [];                                                  // 고른 순서 (먼저 고른 것이 앞)
 const PICK_BTNS = [...document.querySelectorAll(".pick button")];
 for (const btn of PICK_BTNS) {
   btn.onclick = () => {
     const k = btn.dataset.bottle;
-    if (!snap || snap.picked.includes(k)) return;                      // 이미 고른 컵은 그대로 (다른 컵을 눌러 바꾼다)
+    if (!snap) return;
     if ([...pickOrder].sort().join() !== snap.picked.join()) pickOrder = [...snap.picked];
-    pickOrder = [pickOrder[1], k];
+    pickOrder = pickOrder.includes(k) ? pickOrder.filter((x) => x !== k) : [...pickOrder, k].slice(-PICK_N);
     send({ type: "set", picked: pickOrder });
   };
 }
-const noCup = () => !!snap.waiting && (snap.wait_what || "").startsWith("통이 없음");      // 통 확인에서 없어서 기다리는 중 (충돌로 멈춘 것이 아님)
+const noCup = () => !!(snap.missing && snap.missing.web);      // 통 확인에서 없어서 기다리는 중 (충돌로 멈춘 것이 아님)
+const needPick = () => PICK_N - snap.picked.length;             // 더 골라야 하는 컵 수
 const pickedText = (f) => snap.picked.map((k) => f(k.toUpperCase(), k)).join(", ");
 
 function partNames(parts) {
@@ -76,16 +78,17 @@ function renderControls() {
     if (document.activeElement !== input) input.value = snap.goals[k];
   }
   for (const btn of PICK_BTNS) { btn.setAttribute("aria-pressed", String(snap.picked.includes(btn.dataset.bottle))); btn.disabled = !editable; }
-  $("goal-hint").textContent = goalError || `컵에서 쏟을 양 (${lo}~${hi} g)`;
+  $("goal-hint").textContent = goalError || (needPick() > 0 ? `부을 컵을 ${needPick()}개 더 누르세요` : "") || `컵에서 쏟을 양 (${lo}~${hi} g)`;
   $("goal-hint").classList.toggle("bad", !!goalError);
-  $("start").disabled = snap.state !== "ready" || !!snap.external || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
+  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner || needPick() > 0;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요"
-    : "";
+    : needPick() > 0 ? "부을 컵 2개를 먼저 고르세요" : "";
   const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
   $("restart").hidden = !rest.length || snap.state === "running";
-  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error");
+  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error") || (rest.includes("pour") && needPick() > 0);
   $("restart").title = rest.length ? `${partNames(rest)} 부분을 멈춘 곳의 처음부터 다시 합니다` : "";
   $("resume").textContent = noCup() ? "컵·통 넣음, 다시 확인" : "복구하고 이어서";
+  $("start").hidden = !!snap.waiting;                                                      // 기다릴 때는 시작 자리에 이어서 버튼을 둬 비상정지가 아래로 밀리지 않게
   $("resume").hidden = !snap.waiting;                                                    // 충돌 등으로 멈춰 복구를 기다릴 때만
   $("reset").disabled = snap.state === "running" || snap.state === "connecting";
   $("reset").lastChild.textContent = snap.state === "disconnected" ? "다시 연결" : "초기화";
@@ -115,7 +118,7 @@ function liveStep() {
   let i = -1;
   if (action === "check") {
     const m = text.match(/(?:^|\s)([ABC]) /);
-    i = m ? snap.picked.indexOf(m[1].toLowerCase()) : /통/.test(text) ? 2 : -1;
+    i = m ? snap.picked.indexOf(m[1].toLowerCase()) : /통/.test(text) ? snap.picked.length : -1;
   }
   if (action === "pour") {
     bottle = (text.match(/(?:^|\s)([ABC]) /) || [])[1] || bottle;
@@ -164,6 +167,11 @@ function renderSteps() {
 }
 function renderHero() {
   const total = snap.steps.length, cur = snap.current >= 0 ? snap.steps[snap.current] : null;
+  if (snap.missing && !snap.missing.web && snap.state === "ready") {      // 터미널에서 돌린 것이 컵·통을 기다리는 중
+    setHero("error", "컵이나 통이 없어 기다리는 중", `${snap.missing.what} · 제자리에 넣고 터미널에서 Enter`);
+    $("pcount").textContent = 0; $("ptotal").textContent = total;
+    return;
+  }
   const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
   if (snap.state === "ready" && snap.external) {          // 다른 곳(터미널·HMI)에서 돌리는 중: 맨 위에도 지금 하는 일을 보여 준다 (아래 단계 표시와 같은 기준)
     const x = snap.external, at = snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]);
@@ -189,7 +197,7 @@ function renderHero() {
         $("pcount").textContent = snap.done; $("ptotal").textContent = total;
         return;
       }
-      else { now = "대기 중"; sub = snap.runner ? `${snap.picked.map((k) => `${k.toUpperCase()} ${snap.goals[k]} g`).join(" · ")} 붓습니다. 맞으면 혼합 시작을 누르세요` : ""; }
+      else { now = "대기 중"; sub = !snap.runner ? "" : needPick() > 0 ? `부을 컵을 ${needPick()}개 더 고르세요` : `${snap.picked.map((k) => `${k.toUpperCase()} ${snap.goals[k]} g`).join(" · ")} 붓습니다. 맞으면 혼합 시작을 누르세요`; }
       break;
     case "running":
       if (noCup()) { setHero("error", "컵이나 통이 없어 기다리는 중", `${snap.wait_what} · 제자리에 넣고 '컵·통 넣음, 다시 확인'을 누르세요`); $("pcount").textContent = snap.done; $("ptotal").textContent = total; return; }
@@ -211,6 +219,23 @@ function renderHero() {
 // 컨트롤러가 낸 경고·오류(코드와 설명)를 맨 위에 보여 준다. 닫으면 그 알람만 숨기고, 새 알람이 오면 다시 뜬다
 let alarmClosed = 0;
 $("alarm-close").onclick = () => { alarmClosed = (snap.alarm || {}).id || 0; renderAlarm(); };
+// 컵·통이 없어 기다리면 알림 창을 띄운다. 비상정지를 가리거나 막지 않게 화면 전체를 덮지 않는다. 닫으면 이번 기다림 동안만 숨긴다
+let missingClosed = false;
+$("missing-close").onclick = () => { missingClosed = true; renderMissing(); };
+$("missing-ok").onclick = () => $("resume").onclick();
+function renderMissing() {
+  const m = snap.missing, box = $("missing"), was = box.hidden;
+  if (!m) missingClosed = false;
+  box.hidden = !m || missingClosed;
+  if (box.hidden) return;
+  const what = m.what.replace(/^통이 없음:\s*/, ""), cup = /[ABC] 자리/.test(what), jar = what.includes("통 자리");
+  $("missing-title").textContent = cup && jar ? "컵과 통이 없습니다" : jar ? "받는 통이 없습니다" : "컵이 없습니다";
+  $("missing-what").textContent = what;
+  $("missing-how").textContent = m.web ? "제자리에 넣고 손을 뺀 뒤 아래 버튼을 누르세요. 로봇이 없던 자리만 다시 확인하고 이어서 합니다."
+    : "제자리에 넣고 손을 뺀 뒤, 로봇을 돌린 터미널에서 Enter 를 누르세요. 없던 자리만 다시 확인하고 이어서 합니다.";
+  $("missing-ok").hidden = !m.web;
+  if (was) $(m.web ? "missing-ok" : "missing-close").focus();
+}
 function renderAlarm() {
   const a = snap.alarm, box = $("alarm");
   box.hidden = !a || a.id === alarmClosed;
@@ -245,6 +270,7 @@ function renderResult() {
 
 function render() {
   renderAlarm();
+  renderMissing();
   renderExternal();
   renderResult();
   renderHero();
@@ -254,7 +280,7 @@ function render() {
 }
 
 $("start").onclick = () => {
-  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (1,2) 칸 (C 자리와 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 뒤 바닥을 닦습니다.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n로봇이 5초 뒤 움직이기 시작합니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];

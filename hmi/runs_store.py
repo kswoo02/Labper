@@ -12,11 +12,16 @@ import math
 import os
 import re
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote, urlsplit
 
 MCLI = os.environ.get("RD2_MCLI") or os.path.expanduser("~/.cn7/minio/current/mcli")
 ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
 KEYS = ("RD2_S3_ENDPOINT", "RD2_S3_BUCKET", "RD2_S3_ACCESS_KEY", "RD2_S3_SECRET_KEY")
+FETCH_AT_ONCE = 6                     # 여러 실행을 받을 때 동시에 받는 수 (하나씩이면 30건에 12초, 12-16)
+KEEP_TEXTS = 60                       # 받은 기록을 이만큼 기억해 새로고침 때 다시 받지 않는다 (30건에 약 18 MB)
+_texts, _texts_lock = {}, threading.Lock()
 MAX_BYTES = 20 * 1024 * 1024          # 이보다 큰 파일은 화면이 멈출 수 있어 열지 않는다
 EXTRA_KEYS = ("vel", "tcp", "force", "ext", "jt")
 RESULTS = ("완료", "중단", "오류", "끊김", "통 없음")   # 통 없음: 시작 전 통 확인에서 걸려 끝난 실행
@@ -221,10 +226,28 @@ class RunStore:
     def fetch_text(self, run):
         if run.get("size", 0) > MAX_BYTES:
             raise RunStoreError(f"파일이 너무 큽니다 ({run['size'] // 1024 // 1024} MB)")
-        return self._call("cat", f"rd2/{self.cfg['bucket']}/{run['key']}", timeout=60)
+        tag = (self.cfg and self.cfg["endpoint"], run["key"], run.get("size"), run.get("modified"))     # 파일이 바뀌면 다시 받는다
+        with _texts_lock:
+            if run.get("modified") and tag in _texts:
+                _texts[tag] = _texts.pop(tag)            # 방금 쓴 것을 맨 뒤로
+                return _texts[tag]
+        text = self._call("cat", f"rd2/{self.cfg['bucket']}/{run['key']}", timeout=60)
+        if run.get("modified"):
+            with _texts_lock:
+                _texts[tag] = text
+                while len(_texts) > KEEP_TEXTS:
+                    del _texts[next(iter(_texts))]
+        return text
 
     def fetch(self, run):
         return parse_rows(self.fetch_text(run))
+
+    def fetch_many(self, runs):
+        """여러 실행을 동시에 받는다: {key: rows}. 하나라도 못 받으면 fetch 처럼 RunStoreError."""
+        if not runs:
+            return {}
+        with ThreadPoolExecutor(FETCH_AT_ONCE) as pool:
+            return {r["key"]: parse_rows(t) for r, t in zip(runs, pool.map(self.fetch_text, runs))}
 
 
 def build_profile(store, name, n=3):

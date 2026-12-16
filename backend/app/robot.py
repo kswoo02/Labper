@@ -7,6 +7,7 @@ import json
 import threading
 import time
 
+RUN_TOPIC = "/labper/run"                # labper/run_signal.py 와 같은 이름
 CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"    # labper/web_runner.py 와 같은 이름
 RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
@@ -82,6 +83,10 @@ class DsrDriver:
         self._String = String
         self._cmd_pub = self._stop_node.create_publisher(String, CMD_TOPIC, 10)
         self._stop_node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
+        # 컵·통이 없어 기다리는 중인지: 로봇 프로그램의 실행 신호를 직접 듣는다 (터미널에서 돌린 것도, 수집기가 없어도 보이게)
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+        self._stop_node.create_subscription(String, RUN_TOPIC, self._on_run, QoSProfile(
+            depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._stop_exec = SingleThreadedExecutor()
         self._stop_exec.add_node(self._stop_node)
         threading.Thread(target=self._stop_exec.spin, daemon=True).start()
@@ -111,6 +116,25 @@ class DsrDriver:
         """컨트롤러가 낸 가장 최근 경고·오류 {id, level, group, code, text}. 없거나 오래됐으면 None"""
         a = getattr(self, "_alarm", None)
         return a if a and time.time() - a["id"] < self.ALARM_KEEP_S else None
+
+    MISSING_WORD = "통이 없음"                # full_test 가 컵·통을 기다릴 때 단계 이름에 넣는 말
+    MISSING_KEEP_S = 4.0                      # 신호는 1초마다 온다. 이만큼 안 오면 기다리는 것으로 보지 않음
+
+    def _on_run(self, msg):
+        try:
+            d = json.loads(msg.data)
+            run, phase = d["run"], str(d.get("phase") or "")
+        except (ValueError, KeyError, TypeError):
+            return
+        if d.get("event") != "end" and self.MISSING_WORD in phase:
+            self._missing = {"run": run, "what": phase[phase.index(self.MISSING_WORD):], "at": time.time()}
+        elif (getattr(self, "_missing", None) or {}).get("run") == run:
+            self._missing = None
+
+    def missing(self):
+        """컵·통이 없어 기다리는 중이면 그 말("통이 없음: C 자리 .."), 아니면 빈 글."""
+        m = getattr(self, "_missing", None)
+        return m["what"] if m and time.time() - m["at"] < self.MISSING_KEEP_S else ""
 
     def joints(self):
         """실제 로봇 관절각 [rad] 6개. 아직 못 받았으면 None."""
@@ -146,7 +170,7 @@ class DsrDriver:
         self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
 
     def start_process(self, rid, parts, goals):
-        """goals: 컵마다 쏟을 자갈 g (full_test a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_test 가 기본값으로 시작하고 붓는 동안 잰 값으로 고침)"""
+        """goals: 컵마다 쏟을 자갈 g (full_test a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_test 가 든 직후 로봇이 잰 값으로 시작함. 못 재면 안 부음)"""
         self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
 
     def resume(self):

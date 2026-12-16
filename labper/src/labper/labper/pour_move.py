@@ -62,6 +62,7 @@ B_X = [717.55, 71.38, 104.70, 178.07, -90.82, -89.55]     # 격자 (1,0) = A 에
 C_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]    # 격자 (2,0) (걸레질·웹 표기로는 (0,2)). 12-15 사용자가 key_move 로 딴 값. 컵 통합(full_test)만 씀
                                                            # (뚜껑 놓는 옛 자리와 같은 곳: full_test 는 뚜껑을 격자 (1,2) 에 놓음)
 # B·C 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
+PUT_X = {}                     # 부은 뒤 놓는 자리가 잡는 자리와 다를 때만: 이름 -> posx (cup_pour 가 C 컵에 씀). 없으면 잡은 자리에 그대로
 EMPTY_XY = [567.55, -228.62]   # 빈 병 = 격자 (3,1): 그 병을 A 와 같은 자세로 잡을 때의 TCP X, Y
 MOUTH_Z = 230.95               # 병 입구 맨 위 Z (펜던트로 잰 값. 병은 박스에 꽂혀 바닥에서 떠 있음)
 
@@ -105,6 +106,9 @@ RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
 VEL_J, ACC_J = 30, 30  # 관절 이동 (deg/s)  (이전 20)
 FAST, SLOW = 120, 50   # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때, 내려놓을 때  (이전 80, 30)
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+FREE_J, FREE_LINE = VEL_J, FAST
+NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위 (컵은 45 mm 위라 cup_pour 가 80 으로 바꿈)
 WEIGH_J, WEIGH_LINE = 30, 120   # 무게 재는 두 동작(빈손 영점 자리로 관절 이동 deg/s, 병 들기 mm/s)의 최대 속도. full_fast 도 안 넘음:
                        # 멈춘 뒤 재도 도착 속도에 따라 관절 토크가 달라짐 (12-15). TQ_MNM_PER_G 를 맞춘 속도라 바꾸면 다시 맞출 것
 CARRY = 120            # 병을 들고 옮길 때 (들기, 붓기 위치로, 자리 위로 돌아가기) 직선 속도 (mm/s)  (이전 50 -> 80)
@@ -469,6 +473,11 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             q = path(turn, front, turn_j[name], f"{name} 뒤 위쪽 -> 앞")
             q = path(front, P_X, q, f"{name} 앞 -> 자리")
         q = path(P_X, up, q, f"{name} 자리 -> 위 {LIFT:g} mm")
+        if name in PUT_X and lift_zero:                         # 놓는 자리가 다르면 그 길도 검사 (붓는 곳 -> 놓을 자리 위 -> 놓을 자리)
+            over = list(PUT_X[name][:2]) + [up[2]] + list(PUT_X[name][3:])
+            qq = path(up, over, q, f"{name} 위 -> 놓을 자리 위")
+            path(over, PUT_X[name], qq, f"{name} 놓을 자리로 내려가기")
+            path(over, POUR_ABOVE, qq, f"{name} 놓을 자리 위 -> 붓기 위치 위")
         q = path(up, POUR_ABOVE, q, f"{name} 위 -> 붓기 위치 위")
         q = path(POUR_ABOVE, POUR_POS, q, "붓기 위치 위 -> 붓기 위치")
         q = path(POUR_POS, POUR_TILT, q, f"붓기 위치에서 {TILT_DEG:g}° 기울이기")
@@ -526,8 +535,10 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                     raise
                 print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
 
-    def joint(target, vmax=None):
+    def joint(target, vmax=None, free=False):
         vel, acc = (VEL_J, ACC_J) if vmax is None else (min(VEL_J, vmax), min(ACC_J, vmax))
+        if free and FREE_J > VEL_J:
+            vel, acc = FREE_J, 2 * FREE_J
         move(lambda: dr.amovej(posj(target), vel=vel, acc=acc),
              lambda: max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], target)),
              jtol, "관절 이동")
@@ -544,6 +555,20 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         if log.cur:
             now = dr.get_current_posx(dr.DR_BASE)[0]
             log.cur["pos"], log.cur["rot"] = pos_gap(now, target), rot_gap(now, target)
+
+    def drop(target):
+        """빈손으로 자리까지 똑바로 내려가기. full_test speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
+        if FREE_LINE > FAST:
+            line(at(target, 0, 0, NEAR_UP), FREE_LINE)
+        line(target, SLOW)
+
+    def leave(low, top):
+        """빈손으로 자리에서 똑바로 올라가기. full_test speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
+        if FREE_LINE > FAST:
+            line(at(low, 0, 0, NEAR_UP), SLOW)
+            line(top, FREE_LINE)
+        else:
+            line(top, SLOW)
 
     rg, held = Gripper(), [0.0]
 
@@ -619,7 +644,8 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         # 12-14 은 +26~+105 g 틀림 (값이 날·시간에 따라 흘러감). db 에는 예전처럼 보정 전 값을 남김 (weight.py 가 그 값을 씀)
         # lift_zero 면 자리마다 다름. A: J2+J3 관절 토크 (12-15, Fz 는 손목 토크 오차가 커져 약 +200 g). 토크를 못 읽으면 (Z-174)/1.126.
         # B: 같은 자세 빈손이면 Z 그대로 (12-14 15:46 B 500 g 병 Z 495 g, A 식이면 285 g 로 틀림). B 는 한 번만 본 값
-        fixed, z_tq = gz if (name == "B" and lift_zero) else (gz - 174.0) / 1.126, getattr(log, "_zero_tq", {}).get(name)
+        # C: B 와 같은 식 (12-16 14:55 컵 포함 198 g 을 예전 식은 29 g, Z 그대로면 약 207 g). C 도 한 번만 본 값
+        fixed, z_tq = gz if (name in ("B", "C") and lift_zero) else (gz - 174.0) / 1.126, getattr(log, "_zero_tq", {}).get(name)
         if name == "A" and lift_zero:
             if z_tq and tq_last[0]:
                 fixed = -1000.0 * sum(tq_last[0][j] - z_tq[j] for j in (1, 2)) / TQ_MNM_PER_G
@@ -653,20 +679,22 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             # 12-14 저녁 사용자: 쓸데없는 궤적 빼기. 병 위(들 자세)로 바로 관절 이동 -> 빈손 재기 -> 똑바로 내려가 잡기 ... 놓기 -> 다 벌리고 똑바로 위로
             # (예전: 뒤 위쪽에서 방향 맞추기 -> 병 위 / 놓은 뒤 -X 50 mm -> 뒤 위쪽. 백업 backup_20261214_1740)
             kinds = ["접근", "접근", "잡기", "옮기기", "옮기기", "옮기기", "붓기", "옮기기", "옮기기", "내려놓기", "놓기", "물러나기"]
+            put = list(PUT_X.get(name, P_X))                     # 놓는 자리 (보통 잡은 자리)
+            over = put[:2] + [P_X[2] + LIFT] + put[3:]           # 그 바로 위. 높이는 잡은 자리 위와 같음
             steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
                 (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기",
                  lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name))),
-                (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
+                (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: drop(at(P_X))),
                 (f"{name} 잡기", grip),
                 (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE) if lift_weigh else CARRY), weigh(name))),
                 ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
                 (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
                 ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, SLOW)),
-                (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(at(P_X, 0, 0, LIFT), CARRY)),
-                (f"{name} 자리로 내려놓기", lambda: line(at(P_X), SLOW)),
+                (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(over, CARRY)),
+                (f"{name} 자리로 내려놓기", lambda: line(put, SLOW)),
                 (f"{name} 그리퍼 놓기", release),
-                (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), line(at(P_X, 0, 0, LIFT), SLOW))),
+                (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), leave(put, over))),
             ])]
             if list(POUR_ABOVE) == list(POUR_POS):          # 위에 안 들르면 (cup_pour) 0 mm 내려가기·올라가기는 뺌
                 steps_p = [x for x in steps_p if "내려가 붓기 위치로" not in x[2] and "붓기 위치 위로 올라가기" not in x[2]]
@@ -702,17 +730,17 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         feel(rg, real, name, check, log)
 
     def check_steps(name, P_X):
-        return [(name, "확인", f"{name} 자리 위 {LIFT:g} mm 로 관절 이동", lambda: joint(up_j[name])),
-                (name, "확인", f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
+        return [(name, "확인", f"{name} 자리 위 {LIFT:g} mm 로 관절 이동", lambda: joint(up_j[name], free=True)),
+                (name, "확인", f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: drop(at(P_X))),
                 (name, "확인", f"{name} 병이 있는지 잡아 보고 바로 놓기 (들지 않음)", lambda: try_grip(name)),
-                (name, "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: line(at(P_X, 0, 0, LIFT), SLOW))]
+                (name, "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: leave(at(P_X), at(P_X, 0, 0, LIFT)))]
 
     per_bottle = check_steps if check is not None else pick_and_pour
     steps = (
-        ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J))])
+        ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J, free=True))])
         + ([] if from_here and skip_open else [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)])
         + sum([per_bottle(b, {"A": at(A_X, 0, 0, -A_DOWN), "B": B_X, "C": C_X}[b]) for b in bottles], [])
-        + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))] if to_home else [])
+        + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J, free=True))] if to_home else [])
     )
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "
           f"A Y {A_X[1]:.1f}, B Y {B_X[1]:.1f} | "

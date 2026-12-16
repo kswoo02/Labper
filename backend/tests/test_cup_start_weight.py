@@ -1,4 +1,4 @@
-"""컵 무게(컵 포함)를 안 줬을 때 쓰는 값: 든 직후 로봇이 잰 값, 말이 안 되면 기본값. 로봇 없이."""
+"""컵 무게(컵 포함)로 쓰는 값: 든 직후 로봇이 잰 값, 말이 안 되면 None (안 부음). 로봇 없이."""
 import os
 import sys
 
@@ -8,18 +8,88 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "labper",
 cup_pour = pytest.importorskip("labper.cup_pour")
 
 
-def test_given_value_wins():
-    assert cup_pour.start_weight(150.0, 50, given=200.0) == (200.0, "입력값")
-
-
 def test_measured_value_is_used_when_sane():
     w, src = cup_pour.start_weight(170.0, 50)             # 50 g 쏟으려면 컵 포함 78 g 이상
     assert w == 170.0 and "로봇" in src
 
 
-def test_default_when_not_measured_or_insane():
-    default = cup_pour.CUP_STD + cup_pour.CUP_G
-    assert cup_pour.start_weight(None, 50)[0] == default
-    assert cup_pour.start_weight(60.0, 50)[0] == default          # 쏟을 양보다 모자라게 잰 값
-    assert cup_pour.start_weight(900.0, 50)[0] == default         # 너무 무겁게 잰 값
-    assert "기본값" in cup_pour.start_weight(None, 50)[1]
+def test_no_default_when_not_measured_or_insane():
+    assert cup_pour.start_weight(None, 50)[0] is None
+    assert cup_pour.start_weight(60.0, 50)[0] is None          # 쏟을 양보다 모자라게 잰 값
+    assert cup_pour.start_weight(900.0, 50)[0] is None         # 너무 무겁게 잰 값
+    assert "못 잼" in cup_pour.start_weight(None, 50)[1]
+
+
+def run_cups(monkeypatch, weights):
+    """run_full 을 로봇 없이: 든 무게(weights)만 흉내. -> (부은 컵 [(자리, 자갈 g)], 오류 글)"""
+    from types import SimpleNamespace
+    poured, log = [], SimpleNamespace(cur={}, robot_fixed={})
+
+    def fake_run(node, auto, log, bottles, tilt_probe, **kw):
+        for b in bottles:
+            log.cur["bottle"] = b
+            if weights.get(b) is not None:
+                log.robot_fixed[b] = weights[b]
+            tilt_probe()
+
+    def fake_probe(node, log, goal, st, *a, **kw):
+        def go(**kw):
+            poured.append((st["site"], st["cup"]))
+            st["est"] = goal
+        return go
+    monkeypatch.setattr(cup_pour.pour_move, "run", fake_run)
+    monkeypatch.setattr(cup_pour, "make_probe", fake_probe)
+    try:
+        cup_pour.run_full(None, True, log, {"A": 50.0, "C": 50.0})
+        return poured, ""
+    except RuntimeError as e:
+        return poured, str(e)
+
+
+def test_unknown_weight_stops_instead_of_guessing(monkeypatch):
+    assert run_cups(monkeypatch, {"A": 190.0, "C": 207.0}) == ([("A", 172.0), ("C", 189.0)], "")
+    poured, err = run_cups(monkeypatch, {"A": 190.0, "C": 29.0})
+    assert poured == [("A", 172.0)] and "C: 컵 무게를 모름" in err
+    poured, err = run_cups(monkeypatch, {"C": 207.0})              # 앞 컵을 못 재면 뒤 컵도 안 부음
+    assert poured == [] and "A: 컵 무게를 모름" in err and "C: 안 부음" in err
+
+
+def test_c_cup_is_gripped_higher():
+    """C 컵 바닥은 A·B 보다 7 mm 높다: 그만큼 올려 잡고, 자리 값은 쓰고 나면 되돌린다."""
+    m = cup_pour.pour_move
+    before = list(m.C_X)
+    with cup_pour.full_coords():
+        assert abs(m.C_X[2] - (m.A_X[2] - m.A_DOWN + 7.0)) < 1e-9
+        assert abs(m.B_X[2] - (m.A_X[2] - m.A_DOWN)) < 0.01
+        assert m.C_X[:2] == before[:2] and m.C_X[3:] == before[3:]
+        assert m.PUT_X == {}                               # 놓는 자리 = 잡은 자리
+    assert m.C_X == before and m.PUT_X == {}
+
+
+def test_hold_stops_at_the_pour_position_without_pouring(monkeypatch):
+    from types import SimpleNamespace
+    asked, poured = [], []
+    dr = SimpleNamespace(DR_BASE=0, get_current_posx=lambda b: ([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 2))
+
+    def fake_run(node, auto, log, bottles, tilt_probe, **kw):
+        for b in bottles:
+            log.cur["bottle"] = b
+            tilt_probe(dr=dr, pos=[1.0, 2.0, 3.0])
+    monkeypatch.setattr(cup_pour.pour_move, "run", fake_run)
+    monkeypatch.setattr(cup_pour, "make_probe", lambda *a, **k: poured.append)
+    monkeypatch.setattr(cup_pour.collision, "wait_answer", lambda what, ask: asked.append(what))
+    cup_pour.run_full(None, True, SimpleNamespace(cur={}), {"A": 50.0, "C": 50.0}, hold=True)
+    assert len(asked) == 2 and not poured
+
+
+def test_height_above_each_cup_is_accepted_for_the_next_move():
+    """통 확인: 컵 위에서 통 위로 바로 갈 때 높이 차이를 shake_move 가 받아들여야 한다 (C 가 7 mm 높아 12-16 에 멈췄음)."""
+    import re
+    from pathlib import Path
+    from labper import shake_move
+    m = cup_pour.pour_move
+    limit = float(re.search(r"abs\(here_x\[2\] - up\[2\]\) > ([\d.]+)", Path(shake_move.__file__).read_text(encoding="utf-8")).group(1))
+    up = shake_move.BODY_X[2] + shake_move.LIFT
+    with cup_pour.full_coords():
+        tops = [m.A_X[2] - m.A_DOWN + m.LIFT, m.B_X[2] + m.LIFT, m.C_X[2] + m.LIFT]
+    assert all(abs(z - up) < limit - 2 for z in tops), (tops, up)

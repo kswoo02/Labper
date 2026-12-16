@@ -227,3 +227,19 @@ def test_full_process_only_keeps_full_runs_including_no_container():
     assert [r["result"] for r in got if "통 없음" in r["key"]] == ["통 없음"]
 
 
+def test_fetch_many_gets_all_and_remembers(monkeypatch):
+    calls = []
+
+    def fake(self, *args, timeout=30):
+        calls.append(args[-1])
+        return '{"t": 1, "joints": [0, 0, 0, 0, 0, 0]}'
+    monkeypatch.setattr(rs.RunStore, "_call", fake)
+    monkeypatch.setattr(rs, "_texts", {})
+    s = rs.RunStore(cfg={"endpoint": "http://x", "bucket": "b", "access": "a", "secret": "s"})
+    runs = [{"key": f"runs/{i}.jsonl", "size": 1, "modified": "m"} for i in range(9)]
+    assert list(s.fetch_many(runs)) == [r["key"] for r in runs] and len(calls) == 9
+    s.fetch_many(runs)
+    assert len(calls) == 9                                  # 다시 받지 않는다
+    s.fetch_many([dict(runs[0], size=2)])
+    assert len(calls) == 10                                 # 파일이 바뀌면 다시 받는다
+    assert s.fetch_many([]) == {}

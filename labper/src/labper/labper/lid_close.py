@@ -77,10 +77,13 @@ OPEN_WIDTH = 110.0
 VIA_BACK, VIA_UP = 150.0, 50.0   # 뚜껑 위로 가기 전에 거치는 곳: 로봇 쪽으로 이만큼, 위로 이만큼 (mm)
 VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
 FAST, SLOW = 60, 20    # 직선 이동 (mm/s)
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+FREE_J, FREE_LINE = VEL_J, FAST
 SPEED_MAX, SLOW_MAX = 3.0, 1.5
 J3_MAX = 133.0
 J3_MIN = 15.0  # 팔꿈치가 다 펴지면(J3 0도) 특이점 구역이라 제어기가 직선 이동을 중간에 멈춤 -> 이만큼은 굽힌 채로
 MAX_GAP = 5.0          # 딴 좌표와 관절값 계산의 허용 차이 (mm). 실제 로봇은 보정값 때문에 2~3 mm 다름
+J5_MIN = 14.0          # 누운 그리퍼로 똑바로 올라갈 때 손목(J5)이 이보다 펴지면 특이점 근처라 직선 이동이 목표 앞에서 멈춤 (12-16 14:56 C 자리 위 Z 500: 계산 10°)
 SAFE_Z = 500.0         # 그리퍼가 누워 있을 때, 시작좌표로 가기 전에 똑바로 올라가는 높이 (mm)
 UPRIGHT = 150.0        # 자세 B 의 크기가 이보다 작으면 그리퍼가 누운 것으로 봄
 NEAR = 200.0           # 시작할 때 뚜껑에서 이 거리(mm) 안이면 먼저 위로 빠짐
@@ -239,7 +242,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
                     log.cur["retry"] += 1
 
     def joint(target, vel=VEL_J, k=speed):
-        left = resend(lambda: dr.amovej(posj(target), vel=vel * k, acc=ACC_J * k),
+        left = resend(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(ACC_J, 2 * FREE_J) if vel == FREE_J > VEL_J else ACC_J) * k),
                       lambda: [float(v) for v in dr.get_current_posj()], target, 0.5 if real else 1.0, "관절 이동")
         if log.cur:
             log.cur["jerr"] = left
@@ -262,6 +265,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
         except RuntimeError:
             return False
         if abs(q[2]) < J3_MIN:
+            return False
+        if abs(q[4]) < J5_MIN and abs(q[4]) < abs(now[4]):      # 손목이 다 펴지는 쪽으로는 안 감 -> rise_to 가 10 mm 씩 낮춰 봄
             return False
         back = dr.fkin(posj(q), dr.DR_BASE)
         return max(abs(back[i] - x[i]) for i in range(3)) < 1.0
@@ -633,8 +638,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
     else:
         steps += [
             ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-            ("뚜껑", "잡기", "놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j)),
-            ("뚜껑", "잡기", f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FAST)),
+            ("뚜껑", "잡기", "놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j, FREE_J)),
+            ("뚜껑", "잡기", f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FREE_LINE)),
             ("뚜껑", "잡기", f"{PLACE_UP:g} mm 내려가기", lambda: line(PLACE_X, SLOW)),
             ("뚜껑", "잡기", "뚜껑 잡기", grip),
             ("뚜껑", "옮기기", f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, SLOW)),

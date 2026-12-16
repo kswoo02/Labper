@@ -243,7 +243,7 @@ def import_cups(logs):
         with open(path, encoding="utf-8-sig", newline="") as fp:
             return list(csv.DictReader(fp))
 
-    sites = {r["실행ID"]: r["병"] for r in rows("cup_steps.csv") if r["병"] in ("A", "B")}
+    sites = {r["실행ID"]: r["병"] for r in rows("cup_steps.csv") if r["병"] in ("A", "B", "C")}
     live = set()                                # 실행하면서 바로 저장된 실행은 건드리지 않음 (자리·시각이 이미 정확함)
     if os.path.exists(db_path()):
         db = sqlite3.connect(db_path(), timeout=5)

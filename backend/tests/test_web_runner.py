@@ -170,18 +170,17 @@ def test_resume_ignored_when_not_waiting(tmp_path, monkeypatch):
     assert wait_idle(r)["result"] == "완료"
 
 
-def test_cup_weights_are_passed_and_checked(tmp_path):
+def test_cup_weight_is_never_passed(tmp_path):
+    """컵 무게는 로봇이 잰다. 옛 화면이 보내도 넘기지 않는다."""
     r = make(tmp_path)
-    start(r, parts=("pour", "wipe"), a=50, b=50, cup_a=120, cup_b=150.5)
-    assert "part=pour,wipe a=50 cup_a=120 b=50 cup_b=150.5" in wait_idle(r)["message"]
-    for bad in ({"a": 120, "cup_a": 140}, {"a": 50, "cup_a": 400}, {"a": 50, "cup_a": "198"}, {"a": 50, "cup_a": float("nan")}):
-        start(r, rid="c", **bad)
-        assert r.status()["state"] == "idle" and r.status()["result"] == "거부" and "컵 무게" in r.status()["message"]
+    start(r, parts=("pour", "wipe"), a=50, b=50, cup_a=198, cup_b=198)
+    m = wait_idle(r)["message"]
+    assert "part=pour,wipe a=50 b=50" in m and "cup_" not in m
 
 
 def test_c_site_and_at_most_two_cups(tmp_path):
     r = make(tmp_path)
-    start(r, parts=("pour",), a=None, b=40, c=50, cup_c=150)
-    assert "part=pour b=40 c=50 cup_c=150" in wait_idle(r)["message"]
+    start(r, parts=("pour",), a=None, b=40, c=50)
+    assert "part=pour b=40 c=50" in wait_idle(r)["message"]
     start(r, rid="c3", a=50, b=50, c=50)
     assert r.status()["result"] == "거부" and "두 개" in r.status()["message"]

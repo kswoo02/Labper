@@ -90,3 +90,16 @@ def test_commands_hold_the_buttons_until_the_controller_answers():
     w._call("control", object(), what="서보 켜기")
     w._check_pending(w._pending[0][0] + 4.0)                # 답이 영원히 없어도 3초 뒤에는 풀어 줌
     assert seen[-1] is False
+
+
+def test_controller_info_is_not_called_an_error():
+    import ros_worker
+    w = ros_worker.RosWorker.__new__(ros_worker.RosWorker)
+    logs = []
+    w._log = lambda level, text, kind="event": logs.append((level, text))
+    w._note = lambda key: None
+    msg = lambda level, code: type("M", (), {"level": level, "group": 2, "code": code, "msg1": "x", "msg2": "", "msg3": ""})()
+    w._on_error(msg(1, 3205))
+    w._on_error(msg(3, 7060))
+    assert logs[0][0] == "INFO" and "안내" in logs[0][1] and "특이점" in logs[0][1] and "오류" not in logs[0][1]
+    assert logs[1] == ("ERROR", "컨트롤러 오류 (그룹 2, 코드 7060): x")

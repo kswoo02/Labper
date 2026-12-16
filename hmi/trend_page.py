@@ -76,7 +76,7 @@ class TrendPage(QFrame):
         self.status.setText("불러오는 중..." if need else "")
 
         def work():
-            return {r["key"]: self.store.fetch(r) for r in need}
+            return self.store.fetch_many(need)
         self._start(work, self._loaded, self._failed)
 
     def _block(self, key):

@@ -31,7 +31,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import pour_db, pour_move, run_signal
+from labper import collision, pour_db, pour_move, run_signal
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROBOT_ID, ROT_TOL, RunLog, append_csv, pos_gap, r2, rot_gap, rot_zyz, stop_robot
 
@@ -53,7 +53,7 @@ PRE, MID = 60.0, 90.0          # 세운 자세에서 바로 가는 각도, 중�
 PRE_UP = 21.6                  # PRE 에서는 입구를 이만큼 더 위로 (MID 까지 고르게 줄임). TEACH 자세에서 입구 Z 238.5 가 되는 값
 FIRST, FIRST_MAX, STEP_MAX, MAX = 90.0, 120.0, 10.0, 135.0   # 첫 추천 각도 (12-16: 09:13 110° 에서 안 나오고 09:22 112° 쯤에서 쏟아짐, 09:27 은 110° 에서 182 g 이 다 나옴, 09:34 는 100° 에서도 다 나옴 -> 90 부터 2° 씩), 처음에 넣을 수 있는 가장 큰 각도, 그 뒤 한 번에 더 갈 수 있는 각도, 가장 깊은 각도
 TILT_V, MOVE_V, LIN_V, LIN_MOVE = 5.0, 30.0, 20.0, 40.0   # 붓는 회전·옮기는 회전 (deg/s), 붓는·옮기는 손끝 속도 (mm/s)
-GRAB_C_J = [-10.8, 45.4, 118.1, -9.2, -72.9, 93.1]      # C 자리 (모형으로 계산한 값, 12-16)
+GRAB_C_J = [-10.8, 44.4, 118.2, -9.2, -72.0, 93.3]      # C 자리 (모형으로 계산한 값, 12-16)
 GRAB_J = [10.8, 45.55, 117.74, 13.5, -72.97, 86.4]   # B 자리에서 컵을 잡을 때 관절값 (실제 로봇 기록)
 GUARD, GUARD_T = 120.0, 0.5    # 기울이는 중 Fz 가 GUARD_T 초 사이에 이만큼(g) 갑자기 늘면 멈추고 돌아옴 (닿음·한꺼번에 나옴)
 GUARD_ALL = 400.0              # 서서히 늘어도 이만큼(g) 넘으면 멈춤. 자세가 바뀌면 Fz 가 저절로 밀림: 12-15 21:36 자갈 든 컵이 70° 에서 두 번 잘못 멈춤
@@ -76,6 +76,11 @@ CALM, CALM_MAX = 3.0, 2.5      # 안정 판단: 최근 0.5 초 평균이 그 앞
 SCALE = (0.31, 0.16, 5.0)      # 기록이 적을 때 쓰는 관절 -> 저울 환산: J4 배율, J5 배율 (g/mNm), 상수 (g)
 J45 = (224.19, 216.25, 90.0)   # J4, J5 변화 (mNm), 저울로 잰 자갈 (g): 10:23 실행. 파일에는 저울 값이 없어서 여기 둠
 G = 9.80665
+
+
+# C 자리 컵은 바닥이 책상에서 20 mm, A·B 는 13 mm (12-16 사용자) -> 그만큼 올려 잡으면 컵의 같은 곳을 잡아 붓는 좌표가 A·B 와 똑같음
+C_PUT_DX = 0.0                 # C 컵을 부은 뒤 잡는 자리에서 X 로 이만큼 옮겨 놓음 (mm). 0 = 잡은 자리에 그대로 (12-16 사용자: -10 으로 했다가 되돌림)
+C_HIGHER = 7.0                 # C 컵 바닥이 A·B 보다 높은 만큼 (mm) -> 잡는 손끝 Z 64.7 -> 71.7
 
 
 def trim_mean(xs, cut=0.2):
@@ -295,13 +300,15 @@ def new_state(**kw):
 def cup_coords(lift=None):
     """pour_move 의 잡는 좌표·붓는 좌표·힘을 이 안에서만 컵 값으로 바꿈 (cup_pour 와 통합 실행이 같이 씀). 끝나면 되돌림
     lift: 드는 높이도 바꿀 때 (통합 실행)"""
-    names = ("B_X", "C_X", "A_DOWN", "POUR_X", "POUR_ABOVE", "GRIP_FORCE", "LIFT")
+    names = ("B_X", "C_X", "PUT_X", "NEAR_UP", "A_DOWN", "POUR_X", "POUR_ABOVE", "GRIP_FORCE", "LIFT")
     keep = {n: getattr(pour_move, n) for n in names}
     pour = stand(YAW, GRIP_TO_LIP)
     try:
         pour_move.B_X = pour_move.at(keep["B_X"], 0, 0, -GRIP_DOWN)
-        pour_move.C_X = pour_move.at(keep["C_X"], 0, 0, -GRIP_DOWN)
+        pour_move.C_X = keep["C_X"][:2] + [pour_move.A_X[2] - GRIP_DOWN + C_HIGHER] + keep["C_X"][3:]
+        pour_move.PUT_X = {"C": pour_move.at(pour_move.C_X, C_PUT_DX)} if C_PUT_DX else {}
         pour_move.A_DOWN = GRIP_DOWN
+        pour_move.NEAR_UP = 80.0            # 컵 입구는 잡는 곳보다 45 mm 위
         pour_move.POUR_X, pour_move.POUR_ABOVE = list(pour), list(pour)   # 위에 들르지 않고 든 자리에서 붓는 위치로 바로 감 (12-15 사용자)
         pour_move.GRIP_FORCE = GRIP_N
         if lift is not None:
@@ -321,41 +328,56 @@ def full_coords():
 CUP_TOP = 300.0 + CUP_G          # 컵+자갈로 받아들이는 가장 큰 무게 (g, 컵 포함)
 
 
-def start_weight(measured, goal, given=None):
-    """컵+자갈 무게 (컵 포함 g) 를 정함. 사람이 준 값(given)이 있으면 그것, 없으면 든 직후 로봇이 잰 값(measured),
-    그 값이 없거나 말이 안 되면(쏟을 양보다 10 g 넘게 안 들었거나 너무 무거움) 기본값. -> (무게, 어디서 왔나 글)"""
-    if given is not None:
-        return given, "입력값"
+def start_weight(measured, goal):
+    """컵+자갈 무게 (컵 포함 g) 를 정함. 든 직후 로봇이 잰 값(measured)만 씀 (12-16 사용자: 입력값·기본값 없앰).
+    그 값이 없거나 말이 안 되면(쏟을 양보다 10 g 넘게 안 들었거나 너무 무거움) 무게는 None: 기본값으로 대신하지 않고 붓지 않음 (12-16 사용자).
+    -> (무게 또는 None, 어디서 왔나 또는 왜 못 쓰나 글)"""
     low = max(40.0, goal + 10.0) + CUP_G
     if measured is not None and low <= measured <= CUP_TOP:
         return measured, "로봇이 든 직후 잰 값"
     why = "못 잼" if measured is None else f"잰 값 {measured:.0f} g 이 {low:.0f}~{CUP_TOP:.0f} g 밖"
-    return CUP_STD + CUP_G, f"기본값 ({why})"
+    return None, f"컵 무게를 모름 ({why}, 컵 포함)"
 
 
-def run_full(node, auto, log, goals, cups=None, **move_kw):
-    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}, cups = {"A": 컵 무게 g (컵 포함), ...} 는 줄 때만 (안 주면 든 직후 로봇이 잰 값). 묻지 않고 관절 값으로만 판단.
-    한 컵이라도 목표만큼 못 부으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감"""
+def run_full(node, auto, log, goals, hold=False, **move_kw):
+    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}. 컵 무게는 든 직후 로봇이 잰 값. 묻지 않고 관절 값으로만 판단.
+    한 컵이라도 목표만큼 못 부으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감
+    hold: 붓는 위치에 세운 채 멈춰 기다리고, Enter 를 누르면 붓지 않고 제자리에 놓음 (12-16 사용자: 위치 확인용)"""
     log.cups = {}
-    cups = cups or {}
 
     def probe(**kw):
         name = log.cur["bottle"]
+        if hold:
+            x = [float(v) for v in kw["dr"].get_current_posx(kw["dr"].DR_BASE)[0]]
+            print(f"\n   {name} 컵: 붓는 위치에서 멈춤. 지금 손끝 X {x[0]:.1f}, Y {x[1]:.1f}, Z {x[2]:.1f} | 자세 {x[3]:.1f}, {x[4]:.1f}, {x[5]:.1f} "
+                  f"(목표 {', '.join(f'{v:.1f}' for v in kw['pos'][:3])})", flush=True)
+            collision.wait_answer(f"{name} 컵을 붓는 위치에 세우고 멈춤", "   Enter: 붓지 않고 컵을 제자리에 놓음  (Ctrl+C: 컵을 든 채 여기서 끝냄) ")
+            return
         done = {k: v for k, v in log.cups.items() if k != name}
         if any(not v["ok"] for v in done.values()):
             print("   앞 컵을 다 못 부어서 이 컵은 붓지 않고 제자리로", flush=True)
             return
         if name not in log.cups:
-            w, src = start_weight(getattr(log, "robot_fixed", {}).get(name), goals[name], cups.get(name))
+            w, src = start_weight(getattr(log, "robot_fixed", {}).get(name), goals[name])
+            before = sum(v["est"] for v in done.values())
+            if w is None:
+                print(f"   !! {name} {src}. 붓지 않고 제자리로. 컵에 담은 양을 확인할 것", flush=True)
+                log.cups[name] = new_state(site=name, ok=False, before=before, why=src)
+                return
             print(f"   {name} 컵 무게(컵 포함) {w:.0f} g: {src}", flush=True)
-            log.cups[name] = new_state(cup=w - CUP_G, site=name, ok=False, before=sum(v["est"] for v in done.values()))
+            log.cups[name] = new_state(cup=w - CUP_G, site=name, ok=False, before=before)
         st = log.cups[name]
+        if "cup" not in st:                                      # 무게를 못 재서 안 붓기로 한 컵 (충돌 복구로 다시 불려도 같음)
+            return
         print(f"   {name} 컵: 자갈 {goals[name]:g} g 쏟기 (받는 병 {EMPTY_G + st['before']:.0f} -> {EMPTY_G + st['before'] + goals[name]:.0f} g, 병 포함)", flush=True)
         make_probe(node, log, goals[name], st, GRIP_TO_LIP, alone=True)(**kw)
         st["ok"] = not st["why"] and st["est"] >= goals[name] - TOL
 
     with full_coords():
         pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=True, **move_kw)
+    if hold:
+        print("   위치 확인 끝: 붓지 않았음", flush=True)
+        return
     total = EMPTY_G + sum(v["est"] for v in log.cups.values())
     print("   컵 붓기 끝: " + ", ".join(f"{k} {v['est']:.0f}/{goals[k]:g} g ({v['n']} 번)" for k, v in log.cups.items())
           + f" | 관절로 잰 받는 병 약 {total:.0f} g (병 포함)", flush=True)
@@ -705,9 +727,9 @@ def main():
           f"입구 높이 병 때보다 {up:+g} mm, 가운데보다 {back:g} mm 뒤", flush=True)
     try:
         while not check:
-            s = input(f"자갈을 담은 컵 무게 (컵까지, 빈 컵 {CUP_G:g} g) 넣고 Enter. 그냥 Enter = {CUP_STD + CUP_G:g}: ").strip()
+            s = input(f"자갈을 담은 컵 무게 (컵까지, 빈 컵 {CUP_G:g} g) 넣고 Enter: ").strip()
             try:
-                cup = float(s) - CUP_G if s else CUP_STD
+                cup = float(s) - CUP_G
             except ValueError:
                 print("   숫자로", flush=True)
                 continue

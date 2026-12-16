@@ -340,3 +340,15 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 .subs li.now { background: #ffd23f; color: #0a1736; font-weight: 800; }
 .subs li.fail { background: #d63a3f; color: #fff; font-weight: 800; }
 @media (max-width: 1000px) { .subs { grid-column: 2; justify-items: start; } .subs li { padding-left: 0; } .subs li.now, .subs li.fail { padding-left: 8px; } }
+
+/* 컵·통이 없을 때 알림 창: 3D 화면 위에 뜨고, 오른쪽 조작 칸(비상정지)은 가리지 않음 */
+.missing { position: fixed; z-index: 50; left: 38%; top: 42%; transform: translate(-50%, -50%); width: min(460px, 70vw); padding: 26px 28px; background: #fff; color: #1b1b1b; border: 3px solid #e5484d; border-radius: 18px; box-shadow: 0 18px 60px rgba(10, 20, 50, .38); }
+.missing[hidden], .missing [hidden] { display: none; }
+.missing h2 { margin: 0 0 10px; padding: 0; background: none; color: #a31621; font-size: 26px; }
+.missing p { margin: 0 0 10px; font-size: 16px; line-height: 1.5; }
+.missing .missing-what { font-size: 20px; font-weight: 700; }
+.missing div { display: flex; gap: 10px; margin-top: 18px; }
+.missing button { flex: 1; width: auto; }
+/* 화면이 낮아 조작 칸이 스크롤돼도 시작·이어서·비상정지 버튼은 늘 보이게 */
+.controls .actions { position: sticky; bottom: 0; background: #fff; z-index: 2; }
+.actions [hidden] { display: none; }
