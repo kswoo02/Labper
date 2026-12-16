@@ -12,13 +12,16 @@
 #                     (출발 전에 그 관절 이동을 충돌 모형으로 보고, 걸리면 예전처럼 시작좌표 위·시작좌표를 거침). 끝은 시작좌표
 #   걸레질 (12-15 사용자): 맨 끝. 시작 전에 Enter 를 기다림 (나중에 웹 닦기 신호로 바꿀 자리, auto 여도 기다림)
 #     (1,3) 병 여유는 wipe_move 기본 50 mm. 옵션: wipe_move 와 같은 이름 (press= vel= pitch= m13= 등)
+#   붓는 통 (12-16 사용자): A·B 자리에 병 대신 컵. 잡는 자리·붓는 자리·붓는 방법은 cup_pour 와 같음 (cup_pour.run_full), 관절 값으로만 판단.
+#     드는 높이만 40 mm 늘려서 자리 위 높이(Z 344.7)와 앞뒤 길은 병 때와 같음. 병으로 하려면 full_process
 #   남긴 것: 병에서 똑바로 올라가기 (그대로 옆으로 가면 손가락이 병을 침), 시작좌표 위 Z 450 (통 위에서 뚜껑 위로 바로 가면 병과 7 mm),
 #            놓을 자리 앞 (뚜껑 위에서 바로 가면 든 뚜껑이 통에 부딪힘)  <- 12-15 가상 로봇 계산
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
 # [실행] full_process 와 같은 옵션
-#   ros2 run labper full_test a=120 b=120              동작마다 Enter (처음에는 이걸로)
-#   ros2 run labper full_test a=120 b=120 auto         처음에 Enter 한 번
+#   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
+#   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
+#   cup_a=198 cup_b=198                                 자갈 담은 컵 무게 (컵 18 g 포함). 안 주면 물어봄 (nonstop 은 198 로 봄)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
@@ -35,7 +38,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import lid_close, pour_move, pour_target, run_signal, shake_move, wipe_move
+from labper import cup_pour, lid_close, pour_move, run_signal, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
@@ -44,6 +47,14 @@ from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 # shake_move.MIX_XYZ = [525.0, -200.0, 520.0]      # 섞는 곳
 # shake_move.START_UP_Z = 450.0                    # 시작좌표 위 높이
 # pour_move.POUR_X = [605.13, -130.49, 271.59, 155.59, -88.06, -93.56]   # 붓기 위치 (실제 도착은 Z +10)
+
+# --- (0,2) 병 좌표 (12-15 사용자가 key_move 로 땀). 값만 넣어 둠, 아직 쓰는 동작 없음 ---
+# 나중에 PC 에서 (0,0)=A, (0,1)=B, (0,2) 중 두 개를 골라 지금과 같은 붓기 위치에서 부을 때 씀
+# DOWN 까지 내려온 뒤 똑바로 STOP 까지 올라와 멈춤 (X, Y, 자세 같고 Z 만 155.3 mm 차이)
+BOTTLE_02_DOWN_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]
+BOTTLE_02_DOWN_J = [-10.73, 39.50, 119.06, -9.26, -67.94, 93.65]
+BOTTLE_02_STOP_X = [717.50, -77.01, 259.05, 178.04, -90.82, -89.53]
+BOTTLE_02_STOP_J = [-10.72, 18.94, 115.66, -12.22, -44.40, 99.03]
 
 
 def open_lid(node, auto, log, short=False):
@@ -71,7 +82,7 @@ def write_wipe(log, res, err):
 
 PARTS = {
     "open": ("뚜껑 열고 내려놓기 (빈 통)", "open_", open_lid, lambda log, res, err: None),
-    "pour": ("붓기 (A, B -> 빈 통, 목표량)", "", None, lambda log, res, err: log.finish(res, err, "통합 실행")),   # run 은 main 에서 (목표량)
+    "pour": ("컵 붓기 (A, B -> 빈 통, 목표량)", "", None, lambda log, res, err: log.finish(res, err, "통합 실행")),   # run 은 main 에서 (목표량)
     "lid": ("뚜껑 닫기", "lid_", lid_close.run, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
     "shake": ("통 잡고 기울여 섞기", "shake_", shake_move.run,
               lambda log, res, err: shake_move.write_run(log, res, err, "통합 실행")),
@@ -94,8 +105,9 @@ def check_bottles(node, auto, chosen, goals):
         return
     found = {}
     if need & {"A", "B"}:
-        pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in "AB" if b in need), check=found,
-                      to_home="통" not in need)
+        with cup_pour.full_coords():                     # 컵 높이에서 잡아 봄 (12-16)
+            pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in "AB" if b in need), check=found,
+                          to_home="통" not in need)
     if "통" in need:
         shake_move.run(node, auto, RunLog(auto, prefix="check_"), check=found,
                        short={"above": bool(need & {"A", "B"}), "stay": "open" in chosen})
@@ -153,20 +165,43 @@ def main():
             sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_test ... (걸레질 옵션)") + f"  ({e})")
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
-    goals, P = {}, None
+    goals, cups = {}, {}
     if "pour" in chosen:
-        usage = ("쓰는 법: full_test a=120 b=120 [auto|nonstop] [part=...] [hi_start=자동] [tol=5]  "
-                 "(a·b = 병마다 부을 자갈 g, 하나만 주면 그 병만)")
+        usage = ("쓰는 법: full_test a=50 b=50 [cup_a=198] [cup_b=198] [auto|nonstop] [part=...]  "
+                 "(a·b = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. cup_a·cup_b = 자갈 담은 컵 무게 g, 컵 포함)")
         try:
             for k in ("a", "b"):
                 if k in opts:
                     goals[k.upper()] = float(opts.pop(k))
-            P = pour_target.parse_params(opts)
+                if f"cup_{k}" in opts:
+                    cups[k.upper()] = float(opts.pop(f"cup_{k}"))
         except ValueError as e:
             sys.exit(usage + f"  ({e})")
-        if not goals or opts or not all(10 <= g <= 320 for g in goals.values()):
-            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b 는 10~320 g)"))
-        print("붓기 목표: " + ", ".join(f"{k} {g:g} g" for k, g in goals.items()), flush=True)
+        if not goals or opts or set(cups) - set(goals) or not all(10 <= g <= 150 for g in goals.values()):
+            sys.exit(usage + (f"  (모르는 옵션: {', '.join(opts)})" if opts else "  (a·b 는 10~150 g, cup_a·cup_b 는 붓는 컵만)"))
+        normal = cup_pour.CUP_STD + cup_pour.CUP_G
+        for k, g in goals.items():
+            low = max(40.0, g + 10.0) + cup_pour.CUP_G
+            top, asked = 300.0 + cup_pour.CUP_G, k not in cups
+            while True:
+                if asked:
+                    try:
+                        t = "" if nonstop else input(f"{k} 자리 컵 무게 (컵 포함) 넣고 Enter. 그냥 Enter = {normal:g}: ").strip()
+                        cups[k] = float(t) if t else normal
+                    except ValueError:
+                        print("   숫자로", flush=True)
+                        continue
+                    except (KeyboardInterrupt, EOFError):
+                        print("\n취소 (로봇은 안 움직임)", flush=True)
+                        sys.exit(1)
+                if low <= cups[k] <= top:
+                    break
+                msg = f"{k} 컵 {cups[k]:g} g: 컵 포함 {low:.0f}~{top:.0f} g 이어야 {g:g} g 을 쏟을 수 있음"
+                if not asked or nonstop:
+                    sys.exit(msg)
+                print("   " + msg, flush=True)
+        print("붓기 목표: " + ", ".join(f"{k} 컵 {cups[k]:g} g (컵 포함) 에서 {g:g} g" for k, g in goals.items())
+              + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:
         sys.exit(f"모르는 옵션: {', '.join(opts)}")
 
@@ -196,13 +231,15 @@ def main():
         skip_step_asks()
     sig = run_signal.RunSignal("full_process").start()    # 통합 실행 전체를 한 번에 녹화. 관제 PC·HMI 가 통합 실행으로 알아보게 이름은 full_process (full_fast 와 같음)
     try:
+        if "pour" in chosen:
+            cup_pour.check_start(node)                   # 그리퍼가 잠겼거나 자리에 내려가 있으면 시작하지 않음
         if "nocheck" not in args:
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
             check_bottles(node, auto, chosen, goals)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
-                run = lambda node, auto, log, **kw: pour_target.run_full(node, auto, log, goals, P, sig.run_id, **kw)
+                run = lambda node, auto, log, **kw: cup_pour.run_full(node, auto, log, goals, cups, **kw)
             if name == "wipe":
                 run = lambda node, auto, log, **kw: wipe_move.run_full(node, auto, log, wopt, **kw)
             # 부분 사이에 시작좌표 들르지 않기 (12-14 저녁 사용자: 쓸데없는 궤적 빼기, 백업 backup_20261214_1740)

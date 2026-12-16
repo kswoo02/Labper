@@ -14,6 +14,12 @@
 #     -> 많이 남으면 깊게, 조금 남으면 얕게. 병이 가벼워질수록(자갈이 줄수록) 같은 양에 더 깊게
 #   혼자 실행: target 은 받는 병 저울 총 무게 (빈 병 80 g 포함). target_is=gravel 이면 자갈 무게
 #     ask: 매번 잰 뒤 저울 값(병 포함)을 넣으면 그 값으로 맞춤 / Enter = 다음 / q = 끝
+#     manual (12-15 사용자): 한 번 붓고 -> 저울 값(병 포함) 입력 -> 다음 각도 입력 (Enter = 추천 각도 그대로). 처음 각도도 물음.
+#       각도마다 실제로 나온 g 을 logs/pour_target_manual.csv 에 남김 -> 나중에 g 마다 맞는 각도를 찾는 데 씀
+#     deep=140 (12-15 사용자: 300 g 병도 붓게, manual 과 같이만): hi(125.8°) 까지는 지금처럼 J6 로 기울이고, 그 뒤는 병 입구 아래 끝이
+#       제자리에 있게 손끝을 같이 옮기며 더 세움 (deep_pose). 지금까지 간 가장 깊은 각도보다 DEEP_STEP(2°) 씩만 더 깊게.
+#       start=135 를 같이 주면 첫 회만 그 각도까지 바로 감 (12-15 사용자), 그다음부터 다시 2° 씩.
+#       잴 때마다 20 mm 올라갔다 내려와 관절이 들어오는 방향을 맞춤 (J5 이력). 깔때기·옆 병과 부딪힘은 계산 안 함
 #   full_process 에서: run_full() 로 A·B 를 차례로, 병마다 자갈 목표(g). 묻는 것 없음 (12-14 사용자)
 #   지운 것: 예전 방식(step·shake·bump·rock·wave·live 등) -> ../backup_20261214/pour_target.py,
 #            12-14 저녁 lead·cycles·j5_off·lift_zero 옵션 (늘 기본값이라)
@@ -22,6 +28,7 @@
 # [실행]
 #   ros2 run labper pour_target target=200 auto ask            A 병, 저울 총 200 g
 #   ros2 run labper pour_target target=200 auto bottle=B       B 병
+#   ros2 run labper pour_target target=200 auto manual         저울 값과 다음 각도를 매번 직접 입력
 # [기록] logs/pour_target.csv (읽은 값마다), pour_target_torque.csv (관절 토크), pour_target_steps2.csv (단계마다),
 #        pour_target_lift.csv (들 때), pour_target_runs.csv (병마다)
 #        pour.db: pour_runs (병마다, J5 값 포함), pour_target_steps (단계마다)
@@ -29,6 +36,7 @@
 # ============================================================
 import datetime
 import json
+import math
 import os
 import sys
 import time
@@ -139,6 +147,106 @@ def parse_params(opts):
     return P
 
 
+def ask_angle(n, rec, lo_ok, hi_ok, rem, w_now, last):
+    """manual: 이번에 기울일 각도를 물음 -> (각도, 직접 넣었는지). q 면 (None, False). last = (지난 각도, 나온 g) 또는 None"""
+    print(f"   [{n}번째 붓기] 남은 {rem:.0f} g" + ("" if w_now is None else f" | 병 약 {w_now:.0f} g")
+          + (f" | 지난번 {last[0]:.1f}° 에서 {last[1]:+.0f} g" if last else "") + f" | 추천 {rec:g}°", flush=True)
+    while True:
+        try:
+            s = input(f"      받는 병을 제자리에 놓고 손을 뺀 뒤, 각도({lo_ok:g}~{hi_ok:g}) 넣고 Enter / 그냥 Enter = 추천 {rec:g}° / q = 끝: ")
+        except EOFError:
+            return None, False
+        s = s.strip().lower().replace("°", "")
+        if s == "q":
+            return None, False
+        if s == "":
+            return rec, False
+        try:
+            d = float(s)
+        except ValueError:
+            print("   숫자, Enter, q 중 하나로", flush=True)
+            continue
+        if lo_ok <= d <= hi_ok:        # nan 도 여기서 걸러짐
+            return round(d, 2), True
+        print(f"   {s}° 는 범위 밖. {lo_ok:g}~{hi_ok:g}° 로 다시 넣어 주세요", flush=True)
+
+
+DEEP_STEP = 2.0         # deep: 지금까지 간 가장 깊은 각도보다 한 번에 이만큼(°)만 더
+DEEP_CHUNK = 100.0      # deep: 안전장치 (g). 12-15 20:23 실제: 30~50 g 이면 움직일 때 Fz 흔들림에 2~7 회 모두 걸림 (6 회는 0 g 인데 멈춤)
+DEEP_LIN = 15.0         # deep: 더 세울 때 손끝 속도 (mm/s)
+DEEP_BACK = 40.0        # deep: 돌아올 때 손끝 속도 (mm/s)
+DEEP_UP = 20.0          # deep: 재기 전에 올라갔다 내려오는 높이 (mm)
+MOUTH_L, MOUTH_R = 126.25, 25.0   # 잡은 점 ~ 병 입구 거리, 입구 반지름 (mm)
+
+
+def _lip(pos, c):
+    """pos(세운 자세, posx) 에서 C 를 c° 돌렸을 때 잡은 점에서 본 병 입구의 가장 낮은 점 (베이스 기준 mm)"""
+    a, b, g = (math.radians(v) for v in pos[3:6])
+
+    def rot(g):
+        ca, sa, cb, sb, cg, sg = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(g), math.sin(g)
+        return [[ca * cb * cg - sa * sg, -ca * cb * sg - sa * cg, ca * sb],
+                [sa * cb * cg + ca * sg, -sa * cb * sg + ca * cg, sa * sb],
+                [-sb * cg, sb * sg, cb]]
+    up = rot(g)[2]                                        # 세운 자세에서 병 축(위)을 툴 기준으로
+    ax = [sum(m * u for m, u in zip(row, up)) for row in rot(g + math.radians(c))]
+    d = [ax[2] * ax[0], ax[2] * ax[1], ax[2] * ax[2] - 1.0]   # 입구 면 안에서 가장 아래쪽
+    n = math.sqrt(sum(v * v for v in d)) or 1.0
+    return [MOUTH_L * u + MOUTH_R * v / n for u, v in zip(ax, d)]
+
+
+def deep_pose(pos, c, hi0):
+    """c° 기울인 자세. hi0 까지는 C 만 돌리고, 넘으면 입구 아래 끝이 hi0 때 자리에 있게 손끝을 옮김 (최대 3 mm 더 띄움)"""
+    x = list(pos[:5]) + [pos[5] + c]
+    if c > hi0:
+        x[:3] = [v + p - q for v, p, q in zip(x[:3], _lip(pos, hi0), _lip(pos, c))]
+        x[2] += min(3.0, 0.5 * (c - hi0))
+    return x
+
+
+def deep_next(n, pick, stop, cut, gain, rem, first):
+    """더 세우기에서 n 번째(2~) 추천 각도와 까닭. pick: 지난번 고른 각도, stop: 실제 멈춘 각도, cut: 안전장치로 멈춤,
+    gain: 지난번 나온 g, rem: 남은 g, first: start 각도(없으면 None)
+    (12-15 20:23 실제, 300 g 병 저울: 135° 70 g -> 133° 15 g -> 134° 12, 1 g -> 136.5° 10 g. 자갈이 줄수록 더 세워야 나옴)"""
+    if cut and stop < pick - 1.0:
+        return pick, "지난번 도중에 멈춰 같은 각도로 다시"
+    if n > 2 and gain > rem + 10.0:
+        return pick - 0.5, f"지난번 {gain:.0f} g 이 남은 양보다 많아 -0.5°"
+    if first and n == 2:
+        return pick + 0.5, "2 회 +0.5°"
+    if first and n == 3:
+        return pick + 1.0, "3 회 +1°"
+    if gain >= 10.0:
+        return pick, f"지난번 {gain:.0f} g -> 그대로"
+    up = 1.0 if first else DEEP_STEP
+    return pick + up, f"지난번 {gain:.0f} g (10 g 미만) -> +{up:g}°"
+
+
+def check_deep(dr, pos, hi0, deep):
+    """hi0 ~ deep° 를 컨트롤러의 ikin/fkin 으로 검사 (움직이지 않음). 갈 수 있으면 None, 아니면 까닭"""
+    from DR_common2 import posj, posx
+    q_prev = [float(v) for v in dr.get_current_posj()]
+    sol, first = int(dr.get_solution_space(posj(q_prev))), True
+    cs = [hi0 + (deep - hi0) * i / 5 for i in range(6)]
+    for c in cs:
+        x = deep_pose(pos, c, hi0)
+        q = [float(v) for v in dr.ikin(posx(x), sol, dr.DR_BASE)]
+        q = [v + 360.0 * round((p - v) / 360.0) for v, p in zip(q, q_prev[:5] + [q_prev[5] + (c if first else 0.0)])]
+        back = dr.fkin(posj(q), dr.DR_BASE)
+        if pos_gap(back, x) > POS_TOL or rot_gap(back, x) > ROT_TOL:
+            return f"{c:.1f}° 에 도달할 수 없음"
+        for j, (v, lim) in enumerate(zip(q, pour_move.JOINT_LIMIT), 1):
+            if abs(v) > lim:
+                return f"{c:.1f}° 에서 J{j} {v:.1f}° 가 한계 ±{lim:g}° 를 넘음"
+        if abs(q[4]) < pour_move.WRIST_MIN:
+            return f"{c:.1f}° 가 손목 특이점 근처 (J5 {q[4]:.1f}°)"
+        ref = q_prev[:5] + [q_prev[5] + c] if first else q_prev
+        if max(abs(v - p) for v, p in zip(q, ref)) > pour_move.STEP_JUMP:
+            return f"{c:.1f}° 에서 팔 모양이 바뀜"
+        q_prev, first = q, False
+    return None
+
+
 def move_stop(node, mode=2):
     """dsr_controller2 의 motion/move_stop (2 = 부드럽게 멈춤). 움직이는 중 바로 세울 때. 성공 True"""
     from dsr_msgs2.srv import MoveStop
@@ -153,9 +261,11 @@ def move_stop(node, mode=2):
         node.destroy_client(cli)
 
 
-def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig_id="", scale=True, **move_kw):
+def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig_id="", scale=True, manual=False, deep=None, start=None, **move_kw):
     """bottles 를 차례로 잡아 goals[병] g (자갈) 만큼 붓고 제자리에 놓음. 병마다 결과 dict 를 돌려줌.
     scale: 받는 쪽이 80 g 병이고 저울이 있음 (혼자 실행). False 면 저울 어림을 안 띄우고 ask 도 안 함
+    manual: 매번 저울 값과 다음 각도를 물음 (혼자 실행에서만)
+    deep: 각도를 주면 hi 보다 더 깊이(이 각도까지) 입구를 제자리에 두고 세움. manual 일 때만. start: 첫 회 추천 각도
     오류가 나도 그때까지 결과는 log.target_res 에 남음. move_kw 는 pour_move.run 으로 (from_here, to_home)"""
     res = log.target_res = {}
     pub = None
@@ -224,11 +334,11 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                     pass
             return fz, ang
 
-        def go(c_deg, phase, vel=POUR_SLOW):
+        def go(c_deg, phase, vel=POUR_SLOW, lin=POUR_SLOW, up=0.0):
             """붓기 위치에서 C 를 c_deg 만큼 기울인 자세까지 한 번에 움직이며 읽음. 도착은 위치를 직접 읽어 확인"""
-            target_x = pos[:5] + [pos[5] + c_deg]
+            target_x = list(pos[:2]) + [pos[2] + up] + list(pos[3:5]) + [pos[5] + c_deg]
             acc = vel if vel <= POUR_SLOW else vel * 3                       # 빠르게 오갈 때(fast_vel·back_vel)는 가속을 크게
-            if dr.amovel(posx(target_x), vel=[POUR_SLOW, vel], acc=[POUR_SLOW, acc], ref=dr.DR_BASE) != 0:
+            if dr.amovel(posx(target_x), vel=[lin, vel], acc=[lin if lin <= POUR_SLOW else lin * 3, acc], ref=dr.DR_BASE) != 0:
                 raise RuntimeError(f"{phase} 이동 명령 실패")
             ts = time.monotonic()
             while dr.check_motion() == 0 and time.monotonic() - ts < 2.0:
@@ -272,11 +382,37 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
             state["tq_mean"] = [trim_mean([t[i] for t in tqs]) for i in range(6)] if tqs else None
             return trim_mean(vals)
 
+        def same_way(phase):
+            """deep: 똑바로 올라갔다 내려옴. 기준 잴 때와 붓고 잴 때 J1~J5 가 같은 방향에서 들어오게 (12-15 J5 이력)"""
+            if deep_to:
+                go(0.0, f"올리기 {phase}", lin=20.0, up=DEEP_UP)
+                go(0.0, f"내리기 {phase}", lin=20.0)
+
         lo, hi = out["lo"], P["hi"]
+        hi0, deep_to = hi, None                                # hi0: J6 만으로 기울이는 끝. deep_to: 더 세울 끝 (None = 안 함)
+        if deep:
+            if resume and rot_gap(dr.get_current_posx(dr.DR_BASE)[0], pos) > hi0:
+                go(hi0, "이어서 입구 자리로", P["back_vel"], lin=DEEP_BACK)   # 더 세운 채 멈췄으면 왔던 길로
+            if resume:
+                go(0.0, "이어서 세우기", P["back_vel"])
+            bad = check_deep(dr, pos, hi0, deep)
+            if bad:
+                say(f"   !! 더 세우기를 끔: {bad} -> {hi0:g}° 까지만")
+            else:
+                deep_to = deep
+                say(f"   더 세우기 켬: {deep:g}° 까지 관절 검사 통과 (깔때기·옆 병과 부딪힘은 검사 안 함, 비상정지에 손)")
+        first_deg = start if deep_to else None                 # 더 세우기가 꺼졌으면 start 도 안 씀
+        deepest = prev.get("deepest", hi0) if resume else max(hi0, (first_deg or 0.0) - DEEP_STEP)   # 지금까지 실제로 간 가장 깊은 각도
+        man_rows = []                                          # manual: 이번 병에서 (각도, 저울로 잰 나온 양, 안전장치 걸림)
+        sc_prev = None if resume else EMPTY_G                  # manual: 바로 앞 회차의 저울 값. 모르면 None (그 회차 나온 양은 비워 둠)
         last_sc = None                                         # 지난번 넣은 저울 값 (잘못 친 값 막기)
         if resume:
             tq_ref, lo_ref, adj, n = prev["tq_ref"], prev["lo_ref"], prev["adj"], prev["steps"]
             go(0.0, "이어서 0", P["back_vel"])                # 기울어진 채 멈췄을 수 있음 -> 0° 로 돌아와 다시 잼
+            if deep_to:
+                same_way("이어서")
+                go(P["rest_deg"] or 10.0, "이어서 고르기")
+                go(0.0, "이어서 고르기 0", P["back_vel"])
             est_fz = mean_fz("이어서 0°") - lo_ref
             tq = state.get("tq_mean")
             est = (P["j5_g"] * 1000 * (tq[4] - tq_ref[4]) if (tq and tq_ref) else est_fz) + adj
@@ -284,6 +420,7 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
             out["est"] = est
         else:
             est, adj, n = 0.0, 0.0, 0                          # adj: 저울 값을 넣으면 로봇 추정을 저울에 맞춘 차이 (12-14 15:23)
+            same_way("기준")
             go(P["rest_deg"] or 10.0, "기준 10")
             go(0.0, "기준 0", P["back_vel"])
             lo_ref = mean_fz("0° 기준")                      # 재는 기준: 10° 에서 돌아와 0° 에 멈춤 (매번 돌아오는 방향과 같음)
@@ -297,6 +434,9 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
         while est < goal - tol:
             n += 1
             out["steps"] = n
+            last_pick = hi_n                                  # 지난번 고른 각도 (deep_next 가 씀)
+            if deep_to:
+                hi = round(min(deep_to, deepest + DEEP_STEP), 2)
             near = n > 1 and goal - est <= P["near_g"]
             notes = []                                        # 이번 깊이를 정한 까닭 (회차 끝 한 줄에 같이 찍음)
             # 깊이 = 오늘 데이터로 맞춘 식 (12-14 21 시 사용자: "많이 필요하면 많이, 적게 필요하면 적게", 이전 데이터 분석해서)
@@ -327,20 +467,39 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                     d_new = min(hi_n + P["step_max"], max(hi_n - P["step_max"], d_new))   # 한 번에 너무 크게 안 바꿈
                 hi_n = round(min(hi, max(lo + 4.0, d_new)), 2)
                 notes.append(f"바라는 {want:.0f} g (병 {w_now:.0f} g, 보정 {bias:+.0f} g)")
+            if n == 1 and first_deg and not resume:
+                hi_n, notes = min(hi, first_deg), [f"첫 각도 start={first_deg:g}°"]
+            if deep_to and n > 1 and not keep_depth and last_pick > hi0:
+                d_new, why_deep = deep_next(n, last_pick, prev_d, prev_cut, est - est_prev, rem, first_deg)
+                hi_n, notes = round(min(hi, max(hi0, d_new)), 2), [why_deep]
+            rec, typed = hi_n, False                          # 추천 각도, 직접 넣었는지
+            if manual:
+                hi_n, typed = ask_angle(n, rec, round(lo + 4.0, 2), hi, rem, w0 - est, (prev_d, est - est_prev) if n > 1 and not keep_depth else None)
+                if hi_n is None:
+                    n -= 1
+                    out["steps"], out["why"] = n, f"사용자가 {n} 번째 뒤 끝냄"
+                    break
+                if typed:
+                    notes = [f"직접 넣음 (추천 {rec:g}°)"]
             est_prev, keep_depth = est, False
             out["hi_n"], out["bias"] = hi_n, bias
             v_down = min(P["swing_vel"], P["near_vel"]) if near else P["swing_vel"]
             go(lo, f"기울이기 {n} 0->{lo:g}", P["fast_vel"])
             d_n = hi_n
-            if dr.amovel(posx(pos[:5] + [pos[5] + d_n]), vel=[POUR_SLOW, v_down],
+            is_deep = bool(deep_to) and d_n > hi0              # 이번에 hi0 보다 더 세움
+            part1 = hi0 if is_deep else d_n                    # J6 로만 가는 곳까지
+            if dr.amovel(posx(pos[:5] + [pos[5] + part1]), vel=[POUR_SLOW, v_down],
                          acc=[POUR_SLOW, v_down * 3], ref=dr.DR_BASE) != 0:
                 raise RuntimeError("내려가기 명령 실패")
-            ts, trig, k_loop = time.monotonic(), None, 0
+            ts, trig, k_loop, part2 = time.monotonic(), None, 0, False
+            deep_vals, deep_base = [], None                    # 더 세우는 동안의 Fz 기준
             chunk = max(P["chunk"], P["chunk_k"] * (goal - est)) if P["chunk"] and goal - est > P["safe_from"] else 0.0   # 이번 회차 안전장치 (g)
             # 근처(near_g 이하 남음)에선 도중 멈춤 안 씀 (12-14 21:15 실제: 남은 양 8~15 g 기준이 움직일 때 Fz 흔들림 안에 있어
             #  4~6 회가 121~123° 에서 잘못 멈춰 0~1 g). 근처는 깊이를 조금씩 바꾸고 매번 0° 에서 잼
             # (쏟아짐 규칙 '0.3 초에 flow_g 넘게 늘면 멈춤' 은 12-14 저녁 사용자 요청으로 없앰. 21:02 실제: 깊은 각도에선
             #  진짜로 흐르기 시작하자마자 걸려 2 회 126.5° 목표가 123.7° 에서 멈춤 +5 g. 이제 안전장치만 봄)
+            if is_deep:
+                chunk = DEEP_CHUNK                             # 더 세울 때는 남은 양과 상관없이 늘 이 값으로 켬
             base_c, base_vals = None, []
             while True:
                 k_loop += 1
@@ -355,15 +514,36 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                             base_vals.append(fz)
                         else:
                             base_c = sum(base_vals) / len(base_vals) if base_vals else fz
-                    if base_c is not None:
-                        d = fz - base_c
+                    if part2:
+                        # 여러 관절이 같이 움직이면 자갈이 안 나와도 Fz 가 약 -230 g 밀림 (12-15 20:03 실제, 127.8° 저울 4 g)
+                        # -> 출발 0.4~0.7 초 평균을 새 기준으로, 그때부터 늘어난 양만 봄
+                        if 0.4 <= now < 0.7:
+                            deep_vals.append(fz)
+                        elif now >= 0.7 and deep_base is None:
+                            deep_base = sum(deep_vals) / len(deep_vals) if deep_vals else fz
+                    ref_fz = deep_base if part2 else base_c
+                    if ref_fz is not None:
+                        d = fz - ref_fz
                         # 움직이는 중 Fz 로는 목표 판단 안 함 (12-14 14:40: 119.7° 에서 "260 g >= 목표" 로 잘못 멈춤)
                         if chunk and d >= chunk:              # 도중 멈춤은 안전장치 하나만
                             trig = f"이번에 +{d:.0f} g >= {chunk:.0f} g"
-                    if trig or a_now >= d_n - 0.05:
+                    if trig or (not is_deep and a_now >= d_n - 0.05):
                         break
                 if k_loop % 5 == 0 and dr.check_motion() == 0:
-                    break
+                    if not is_deep or part2:
+                        break
+                    if dr.get_robot_state() != 1:
+                        raise RuntimeError("기울이는 중 로봇이 멈춤: 펜던트 알람 확인")
+                    now_x = dr.get_current_posx(dr.DR_BASE)[0]
+                    if pos_gap(now_x, pos) > POS_TOL or abs(rot_gap(now_x, pos) - hi0) > ROT_TOL:
+                        if now > 60.0:
+                            raise RuntimeError(f"{hi0:g}° 에 도착하지 못함")
+                        continue                               # 아직 출발 전이거나 가는 중
+                    part2 = True                               # hi0 도착 -> 입구를 제자리에 두고 더 세움
+                    if dr.amovel(posx(deep_pose(pos, d_n, hi0)), vel=[DEEP_LIN, v_down],
+                                 acc=[DEEP_LIN * 2, v_down * 3], ref=dr.DR_BASE) != 0:
+                        raise RuntimeError("더 세우기 명령 실패")
+                    ts = time.monotonic()
                 time.sleep(0.02)
             if trig and not move_stop(node, 1):
                 raise RuntimeError("움직이는 중 멈추기 실패")
@@ -372,8 +552,13 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                 read(f"멈춤 {n}")
                 time.sleep(READ_DT)
             a_stop = float(dr.get_current_posj()[5]) - j6_0
+            if part2:                                          # 여러 관절이 같이 움직여 J6 만으로는 각도를 모름 -> 자세로
+                a_stop = rot_gap(dr.get_current_posx(dr.DR_BASE)[0], pos)
+                deepest = out["deepest"] = max(deepest, a_stop)
+                go(hi0, f"입구 자리로 {n}", P["back_vel"], lin=DEEP_BACK)   # 왔던 길 그대로
             prev_d, prev_cut = a_stop, bool(trig)
             go(0.0, f"돌아오기 {n}", P["back_vel"])
+            same_way(f"{n}")
             if P["rest_deg"]:
                 # 기준(0° 기준 잼)과 같은 자세 이력으로 재기: rest_deg 기울였다 0° (12-14 저녁: 깊이 기울였다 바로 세운 채 재면
                 # 자갈이 입구 쪽에 남아 판단이 저울보다 평균 13 % 많고 회차마다 ±10 g 흔들림, 흘림 없음 사용자 확인)
@@ -398,10 +583,11 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                 srow[f"J{j} 변화(mNm)"] = r2(1000 * (tq[j - 1] - tq_ref[j - 1])) if (tq and tq_ref) else ""
             srow["받는 병 저울(g)"], srow["저울 부은 양(g)"] = "", ""
             ans = ""
-            if ask and scale and est < goal - tol:              # 사용자 요청 (12-14): 한 번 붓고 잰 뒤 저울 입력 / Enter 로 다음 붓기
+            est_robot = est                                   # 저울로 맞추기 전 로봇 판단
+            if scale and (manual or (ask and est < goal - tol)):              # 사용자 요청 (12-14): 한 번 붓고 잰 뒤 저울 입력 / Enter 로 다음 붓기
                 while True:
                     try:
-                        ans = input(f"      목표 저울 {goal + EMPTY_G:.0f} g. 저울 값(병 포함) 넣고 Enter / 그냥 Enter = 다음 붓기 / q = 끝: ").strip().lower()
+                        ans = input(f"      목표 저울 {goal + EMPTY_G:.0f} g. 저울 값(병 포함) 넣고 Enter / 그냥 Enter = {'저울 없이 다음' if manual else '다음 붓기'} / q = 끝: ").strip().lower()
                     except EOFError:
                         ans = "q"
                     if ans in ("", "q"):
@@ -426,6 +612,16 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
                     ans = ""
                     break
             append_csv("pour_target_steps2.csv", srow)
+            if manual:
+                sc_now = last_sc if srow["받는 병 저울(g)"] != "" else None
+                got = None if sc_now is None or sc_prev is None else sc_now - sc_prev
+                append_csv("pour_target_manual.csv", {
+                    "실행ID": log.id, "병": name, "단계": n, "목표(g)": goal, "들 때 병(g)": r2(lift), "붓기 전 병(g)": r2(w0 - est_prev),
+                    "붓기 전 남은 양(g)": r2(goal - est_prev), "추천 각도(deg)": r2(rec), "고른 각도(deg)": r2(d_n),
+                    "직접 입력": "예" if typed else "아니오", "멈춘 각도(deg)": r2(a_stop), "안전장치": "예" if trig else "아니오",
+                    "속도(deg/s)": v_down, "로봇 나온 양(g)": r2(est_robot - est_prev), "저울 총(g)": r2(sc_now), "저울 나온 양(g)": r2(got)})
+                man_rows.append((a_stop, got, bool(trig)))
+                sc_prev = sc_now
             out["est"], out["est_j5"], out["j5_mnm"] = est, est_j5, d5
             _, db_err = pour_db.save_step(db_id, {
                 "step": n, "end_deg": srow["끝 각도(deg)"], "stop_deg": srow["멈춘 각도(deg)"], "est_g": srow["판단(g)"],
@@ -440,6 +636,10 @@ def run_target(node, auto, log, bottles, goals, P, ask=False, bottle_g=None, sig
             if ans == "q":
                 out["why"] = f"사용자가 {n} 번째 뒤 끝냄"
                 break
+        if man_rows:
+            say("   이번 병 정리 (멈춘 각도 -> 저울로 나온 양)")
+            for i, (a, g, cut) in enumerate(man_rows, 1):
+                say(f"     {i:2d}번 {a:5.1f}° -> " + ("모름 (이번이나 앞 회차 저울 값 없음)" if g is None else f"{g:+.0f} g") + (" (안전장치로 멈춤)" if cut else ""))
         out["angle"] = 0.0                                     # 매번 0° 로 돌아와 재므로 세운 각도는 0°
         if not out["why"].startswith("[swing]"):
             out["why"] = "[swing] " + (out["why"] or "목표 도달")
@@ -518,20 +718,30 @@ def run_full(node, auto, log, goals, P, sig_id="", **move_kw):
 
 def main():
     args = sys.argv[1:]
-    auto, ask = "auto" in args, "ask" in args
+    auto, ask, manual = "auto" in args, "ask" in args, "manual" in args
     opts = dict(a.split("=", 1) for a in args if "=" in a)
-    usage = ("쓰는 법: pour_target target=200 [auto] [ask] [bottle=A|B] [target_is=total|gravel] [hi_start=자동] [tol=5] "
+    usage = ("쓰는 법: pour_target target=200 [auto] [ask|manual [deep=140 [start=135]]] [bottle=A|B] [target_is=total|gravel] [hi_start=자동] [tol=5] "
              f"[그 밖에 {' '.join(k for k in DEFAULTS if k not in ('hi_start', 'tol'))}]")
     BT = opts.pop("bottle", "A").upper()    # 붓는 병 자리
     target_is = opts.pop("target_is", "total")
+    deep = opts.pop("deep", None)           # 더 세우기 끝 각도
+    start = opts.pop("start", None)         # 더 세우기 첫 회 각도
     for k in IGNORED:
         opts.pop(k, None)
     if BT not in ("A", "B") or target_is not in ("total", "gravel") or "target" not in opts \
-            or any(a not in ("auto", "ask") and "=" not in a for a in args):
+            or any(a not in ("auto", "ask", "manual") and "=" not in a for a in args):
         sys.exit(usage)
     try:
         target = float(opts.pop("target"))
         P = parse_params(opts)
+        if deep is not None:
+            deep = float(deep)
+            if not manual or not (P["hi"] < deep <= 145) or P["hi"] > 126 or P["dz"] != DEFAULTS["dz"]:
+                raise ValueError("deep 은 manual 과 같이, hi(125.8) 보다 크고 145 이하. hi 는 126 이하, dz 는 기본값")
+        if start is not None:
+            start = float(start)
+            if deep is None or not (P["hi"] < start <= deep):
+                raise ValueError("start 는 deep 과 같이, hi(125.8) 보다 크고 deep 이하")
     except ValueError as e:
         sys.exit(usage + f"  ({e})")
     if opts:
@@ -556,7 +766,7 @@ def main():
     sig = run_signal.RunSignal("pour_target").start()
     result, error, code = "오류", "", 1
     try:
-        run_target(node, auto, log, BT, {BT: goal}, P, ask=ask, bottle_g=bottle_g, sig_id=sig.run_id)
+        run_target(node, auto, log, BT, {BT: goal}, P, ask=ask, manual=manual, deep=deep, start=start, bottle_g=bottle_g, sig_id=sig.run_id)
         result, code = "완료", 0
     except (KeyboardInterrupt, EOFError):
         print("\n중단", flush=True)

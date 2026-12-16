@@ -57,6 +57,7 @@ TCP_SIM_POS = [2.22, -1.77, 205.46, 0.0, 0.0, 0.0]
 START_J = [0.00, 0.01, 90.01, 0.00, 90.00, 0.00]
 A_X = [717.55, 221.38, 104.70, 178.07, -90.82, -89.55]    # 격자 (0,0)
 A_J = [29.79, 43.12, 108.75, 35.43, -65.73, 74.41]
+A_DOWN = 0.0     # A 자리에서 이만큼 더 아래를 잡음 (mm). cup_pour site=a 만 40 으로 바꿔 씀 (A_X 는 TCP 확인에도 쓰여서 못 바꿈)
 B_X = [717.55, 71.38, 104.70, 178.07, -90.82, -89.55]     # 격자 (1,0) = A 에서 -Y 150mm
 # B 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
 EMPTY_XY = [567.55, -228.62]   # 빈 병 = 격자 (3,1): 그 병을 A 와 같은 자세로 잡을 때의 TCP X, Y
@@ -331,11 +332,12 @@ def feel(rg, real, name, found, log):
 
 
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
-        check=None, skip_open=False):
+        check=None, skip_open=False, lift_weigh=True):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. pour_unit 이 하나만 씀)
     tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
     weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
                 바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
+    lift_weigh: False 면 빈손 힘과 든 무게를 재지 않고 바로 지나감 (12-15, cup_pour 만 씀. 기본은 예전과 같음)
     lift_zero: True 면 빈손 힘을 병을 든 자세(자리 위 LIFT mm)에서 잼 (2026-12-14, pour_target). 12-14 오후부터는 그 자리에서
                똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
                놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
@@ -445,7 +447,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     print("경로 검사 중...", flush=True)
     t_check = time.monotonic()
     turn_j, up_j = {}, {}
-    for name, P_X, P_J in (("A", A_X, A_J), ("B", B_X, B_J)):
+    for name, P_X, P_J in (("A", at(A_X, 0, 0, -A_DOWN), A_J), ("B", B_X, B_J)):
         turn = at(P_X, -TURN_X, 0, TURN_Z)
         front, up = at(P_X, -BACK), at(P_X, 0, 0, LIFT)
         turn_j[name] = solve(turn, P_J, f"{name} 자리 뒤 위쪽")   # 관절 이동 목표
@@ -586,14 +588,14 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
 
     def weigh_zero(name):
         """잡기 직전 (병을 감싼 채 아직 안 잡음): 빈손 힘을 기억"""
-        if real:
+        if real and lift_weigh:
             log._zero[name] = tool_force()
             log._zero_tq = getattr(log, "_zero_tq", {})
             log._zero_tq[name] = tq_last[0]
 
     def weigh(name):
         """든 직후 멈춘 상태에서 힘을 읽어, 빈손 때와의 차이로 무게를 어림. 실패해도 동작은 계속"""
-        if not real:
+        if not real or not lift_weigh:
             return
         zero, now = log._zero.get(name), tool_force()
         if zero is None or now is None:
@@ -645,7 +647,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                  lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name))),
                 (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: line(at(P_X), SLOW)),
                 (f"{name} 잡기", grip),
-                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE)), weigh(name))),
+                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE) if lift_weigh else CARRY), weigh(name))),
                 ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
                 (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
@@ -655,6 +657,8 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                 (f"{name} 그리퍼 놓기", release),
                 (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), line(at(P_X, 0, 0, LIFT), SLOW))),
             ])]
+            if list(POUR_ABOVE) == list(POUR_POS):          # 위에 안 들르면 (cup_pour) 0 mm 내려가기·올라가기는 뺌
+                steps_p = [x for x in steps_p if "내려가 붓기 위치로" not in x[2] and "붓기 위치 위로 올라가기" not in x[2]]
             if weigh_only:                                  # 들기(무게 재기) 바로 다음 5 단계(붓기 쪽)를 뺌 -> 든 자리에서 바로 내려놓기
                 k = next(i for i, st in enumerate(steps_p) if "무게 재기" in st[2] and "들기" in st[2])
                 steps_p = steps_p[:k + 1] + steps_p[k + 6:]
@@ -696,7 +700,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     steps = (
         ([] if from_here else [("", "준비", "시작좌표로 이동", lambda: joint(START_J))])
         + ([] if from_here and skip_open else [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)])
-        + sum([per_bottle(b, {"A": A_X, "B": B_X}[b]) for b in bottles], [])
+        + sum([per_bottle(b, {"A": at(A_X, 0, 0, -A_DOWN), "B": B_X}[b]) for b in bottles], [])
         + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J))] if to_home else [])
     )
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "

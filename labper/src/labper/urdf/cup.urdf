@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- 붓는 컵 (2026-12-15): 높이 95, 밑 지름 55, 위 지름 78 mm. 원점 = 바닥 가운데, +Z = 입구 쪽
+     모양은 meshes/cup.stl (labper/cup_shape.py 가 만듦). 부딪힘은 위 지름 원통으로 넉넉히. 무게는 재기 전이라 안 넣음 -->
+<robot name="cup">
+  <link name="cup_link">
+    <visual>
+      <geometry><mesh filename="package://labper/meshes/cup.stl"/></geometry>
+      <material name="cup_blue"><color rgba="0.25 0.6 0.95 0.85"/></material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.0475"/>
+      <geometry><cylinder radius="0.039" length="0.095"/></geometry>
+    </collision>
+  </link>
+</robot>
