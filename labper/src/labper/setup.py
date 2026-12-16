@@ -43,6 +43,7 @@ setup(
             "cup_viz = labper.cup_viz:main",
             "cup_grip = labper.cup_grip:main",
             "cup_pour = labper.cup_pour:main",
+            "handover = labper.handover:main",
         ],
     },
 )
