@@ -19,7 +19,7 @@ def _table(cols):
     t = QTableWidget(0, len(cols)); t.setHorizontalHeaderLabels(cols)
     t.setEditTriggers(QAbstractItemView.NoEditTriggers); t.verticalHeader().setVisible(False)
     t.setSelectionBehavior(QAbstractItemView.SelectRows); t.setSelectionMode(QAbstractItemView.SingleSelection)
-    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents); t.horizontalHeader().setStretchLastSection(True)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)      # 칸을 같은 폭으로 펼쳐 한쪽 칸만 길어지지 않게
     return t
 
 
@@ -44,7 +44,7 @@ class _CupErrorPage(QFrame):
         t = QLabel(self.TITLE); t.setObjectName("pageTitle"); head.addWidget(t); head.addStretch()
         btn = QPushButton("새로 읽기"); btn.clicked.connect(self.refresh); head.addWidget(btn)
         root.addLayout(head)
-        self.status = QLabel(""); self.status.setStyleSheet(f"color:{MUTED}"); root.addWidget(self.status)
+        self.status = QLabel(""); self.status.setStyleSheet(f"color:{MUTED}"); self.status.setVisible(False); root.addWidget(self.status)
         self.summary = QLabel(""); self.summary.setStyleSheet(f"color:{INK};font-weight:700"); root.addWidget(self.summary)
         self.table = _table(self.COLS); self.table.setMinimumHeight(420); root.addWidget(self.table)
 
@@ -54,7 +54,7 @@ class _CupErrorPage(QFrame):
             self.refresh()
 
     def refresh(self):
-        self.status.setText("읽는 중..."); self.status.setStyleSheet(f"color:{MUTED}")
+        self.status.setText("읽는 중..."); self.status.setStyleSheet(f"color:{MUTED}"); self.status.setVisible(True)
         job = Job(self._work, self)
         job.done.connect(self._done); job.failed.connect(self._failed)
         job.finished.connect(lambda j=job: self.jobs.remove(j) if j in self.jobs else None)
@@ -67,12 +67,13 @@ class _CupErrorPage(QFrame):
         return rows, stat, src
 
     def _failed(self, msg):
-        self.status.setText(msg); self.status.setStyleSheet(f"color:{RED}")
+        self.status.setText(msg); self.status.setStyleSheet(f"color:{RED}"); self.status.setVisible(True)
 
     def _done(self, result):
         rows, stat, src = result
         self.loaded = True
         self.status.setText("" if rows else "컵 붓기 기록이 없습니다")
+        self.status.setVisible(not rows)
         self.status.setStyleSheet(f"color:{MUTED}")
         self.summary.setText(f"오차 평균 {stat['bias']:+.1f} g · RMS ±{stat['rms']:.1f} g ({stat['n']}건)" if stat else "")
         self.table.setRowCount(len(rows))
