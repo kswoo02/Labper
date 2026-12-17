@@ -74,6 +74,7 @@ class Labper:
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
             "missing": self._missing(),      # 컵·통이 없어 기다리는 중이면 {"what", "web"}, 아니면 None (웹 알림 창)
             "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
+            "gripper": self.driver.gripper() if self.driver and hasattr(self.driver, "gripper") else None,   # 실제 그리퍼 폭 [mm] (웹 3D 손가락). 모르면 None -> 화면은 단계 이름으로 추정
             "alarm": self.driver.alarm() if self.driver and hasattr(self.driver, "alarm") else None,   # 컨트롤러 경고·오류 (코드와 설명), 없으면 None
             "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
             "cup_estimate": read_cup_estimate(),   # 컵 붓기에서 로봇이 추정한 받는 병 무게 (저울 값 없이), 없으면 None

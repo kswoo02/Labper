@@ -293,7 +293,16 @@ export function createBench(host) {
     jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
     mop: item(mopMesh, 0.004 - 0.02577, 0.003),       // 걸레: 손끝이 바닥에 닿는 TCP 높이 25.77 mm (wipe_move TABLE_Z) 에서 걸레 가운데(4 mm)까지. 얇아서 손가락을 거의 닫음
   };
-  const props = createProps({ THREE, scene, tool, setFingers, items: propItems });
+  // 손가락: 로봇이 실제 그리퍼 폭(snap.gripper, mm)을 보내면 그걸 따르고, 없으면 props 가 단계 이름으로 추정한 값을 쓴다
+  let liveX = null, guessX = OPEN_X;
+  const setFingersGuess = (x) => { guessX = x; if (liveX === null) setFingers(x); };
+  const props = createProps({ THREE, scene, tool, setFingers: setFingersGuess, items: propItems });
+  function followGripper(mm) {
+    if (typeof mm === "number" && mm >= 0 && mm <= 125) {
+      const x = mm / 2000 + 0.007;                      // 손가락 면 사이 폭 -> 손가락 가운데 위치 (setFingers 의 want = fingerX - 7 mm 의 반대)
+      if (liveX === null || Math.abs(x - liveX) > 0.0003) { liveX = x; setFingers(x); }
+    } else if (liveX !== null) { liveX = null; setFingers(guessX); }
+  }
 
   function setQ(vals) { for (let i = 0; i < 6; i++) rot[i].rotation.z = vals[i]; }
   setQ(HOME_Q);                       // 관절값을 받기 전에 보이는 자세
@@ -349,6 +358,7 @@ export function createBench(host) {
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
     props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);
+    followGripper(snap.gripper);
     const cur = snap.current >= 0 ? snap.steps[snap.current] : null;
     tagAct.textContent = !cur ? "" : snap.state === "estop" ? "정지" : DOING[cur.action];
   }
