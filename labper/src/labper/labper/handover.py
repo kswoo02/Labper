@@ -41,6 +41,11 @@
 #         넛지 (12-17 사용자): 통은 손가락 사이에 넣기만 하고 안쪽으로 밀지 않음, 옆(가로)으로 밂. 안쪽 힘·위아래 힘은 안 셈
 #         받기 옵션: nudge=tap|push|key nudge_dir=side|xy|all nudge_n=6 nudge_hold=0.3 nudge_max=1.5 take_s=2 open_w=100 grip_tries=3 let_go=3
 #                    approach=10 down_v=8 stop_n=8 soft=1 seat_n=15 in_min=20 retry=1 rehand=2 shift_x=0 put=table regrip=0 floor_x=664.67 floor_y=-221.91 (뜻은 handback.py 맨 위)
+#   fetch (12-17 사용자, full_test 가 씀): 놓고 물러난 뒤 고정 자리 (696, -241.8) 의 2 cm 받침 위에 선 빈 통을 TCP Z 123, 자세 (179, -89, -88) 로 잡아
+#         (1,3) 받침에 넣음 (handback.fetch). 넣기는 receive 의 put=holder 와 같음 (힘·순응제어·못 넣으면 다시)
+#         ros2 run labper handover pick fetch fake=auto          가상
+#         ros2 run labper handover fetch                         건네기 없이 빈 통 집어 넣기만 (시작좌표에서 빈손으로 출발, 끝나면 시작좌표)
+#         옵션: pick_x=696 pick_y=-241.8 pick_z=123 stand=20 (통이 선 받침 높이 mm) in_x=562.55 in_y=-228.62 (넣는 받침 TCP xy)
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 통은 놓지 않음)
 # [기록] 화면 run_logs/, 한 번에 한 줄 logs/handover_runs.csv
 # ============================================================
@@ -223,18 +228,21 @@ def options(argv):
         raise ValueError(f"건네는 자리 ({P['x']:g}, {P['y']:g}, yaw {P['yaw']:g}) 는 손목이 로봇 중심에서 {r:.0f} mm 라 "
                          f"팔이 다 접힘 ({WRIST_R_MIN:g} mm 이상이어야 함): x 를 크게 (예 x=568)")
     handback.check_options(P)
-    unknown = flags - {"pick", "held", "receive", "take"}
+    unknown = flags - {"pick", "held", "receive", "take", "fetch"}
     if unknown:
-        raise ValueError(f"모르는 말: {', '.join(sorted(unknown))} (pick, held, receive, take 중에서)")
+        raise ValueError(f"모르는 말: {', '.join(sorted(unknown))} (pick, held, receive, take, fetch 중에서)")
+    if "fetch" in flags and flags & {"receive", "take"}:
+        raise ValueError("fetch (고정 자리의 빈 통 집기) 는 receive·take 와 같이 쓰지 않음")
     if "take" in flags and flags & {"pick", "held"}:
         raise ValueError("take (빈손으로 받기부터) 는 pick·held 와 같이 쓰지 않음")
     return P, flags
 
 
-def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False):
+def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False, fetch=False):
     """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_test 에서 이어 부를 때). 아니면 시작좌표에서 출발
     pick: 섞는 통 자리에 놓인 통을 잡는 것부터 함 (from_high 와 같이 쓰지 않음)
     receive: 놓은 뒤 그 자리에서 빈 통을 받아 책상 자리에 둠 (put=holder 면 (1,3) 받침에 끼움) (handback.receive, 12-17 사용자)
+    fetch: 놓고 물러난 뒤 고정 자리 (pick_x, pick_y, pick_z) 의 빈 통을 집어 (1,3) 받침에 넣음 (handback.fetch, 12-17 사용자: full_test 는 이것)
     to_home: 끝나고 시작좌표로. False 면 (full_test 에서 다음이 걸레질) 시작좌표에 안 들르고 높은 곳에서 끝냄:
              받기를 했으면 받침의 통 위 Z HIGH_Z (섞기가 끝나는 자리와 같음), 아니면 물러난 위 Z HIGH_Z. 걸레질이 거기서 바로 걸레 위로 감"""
     # empty: 빈손으로 건네는 자리까지 가서 받기부터 (handover take. 건네기·힘 기다리기 없음)
@@ -259,6 +267,10 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     VEL_J, ACC_J, FAST, SLOW = min(VEL_J, 30), min(ACC_J, 30), min(FAST, 120), min(SLOW, 50)
     if pick and (held or from_high):
         raise ValueError("pick 은 held·from_high 와 같이 쓰지 않음")
+    if fetch and (receive or empty):
+        raise ValueError("fetch 는 receive·take 와 같이 쓰지 않음")
+    # fetch 만 (pick·held·from_high 없이, 12-17 저녁 사용자): 건네기 없이 시작좌표에서 빈손으로 가서 빈 통 집어 받침에 넣기만 시험
+    only = fetch and not (pick or held or from_high)
     if empty:
         if pick or held or from_high:
             raise ValueError("empty 는 pick·held·from_high 와 같이 쓰지 않음")
@@ -284,7 +296,9 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     rg, held_w = Gripper(), [SIM_W]
     if real and empty and rg.status() & Gripper.GRIPPED:
         raise RuntimeError("그리퍼가 무언가를 잡고 있음: 손으로 받치고 key_move 로 그리퍼를 연 뒤 다시 실행")
-    if real and not pick and not empty:
+    if real and only and rg.status() & Gripper.GRIPPED:
+        raise RuntimeError("그리퍼가 무언가를 잡고 있음: 손으로 받치고 key_move 로 그리퍼를 연 뒤 다시 실행")
+    if real and not pick and not empty and not only:
         if not held:
             raise RuntimeError("실제 로봇은 pick (통 자리에서 잡기) 이나 held (이미 잡고 있음) 옵션이 있어야 시작함. 가상 확인부터 할 것")
         w, st = rg.width(), rg.status()
@@ -431,6 +445,30 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     else:
         back_j = path(hand, retreat, hand_j, f"놓은 뒤 뒤로 {P['back']:g} mm")
         retreat_up_j = path(retreat, retreat_up, back_j, "물러난 뒤 위로")
+    if fetch:
+        # 12-17 사용자: 건네고 물러난 뒤 (Z HIGH_Z) 고정 자리의 빈 통 위로 관절 이동 -> 똑바로 내려가 잡기 -> 들어 받침 입구 위로 -> 넣기
+        fp = handback.fetch_poses(P)
+        from_j = start_up_j if only else retreat_up_j                # fetch 만: 시작좌표 위에서 바로
+        pa_j = solve(fp["pick_above"], from_j, "빈 통 잡는 자리 위", jump_limit=180.0)
+        for k, (a, b) in enumerate(zip(from_j, pa_j), 1):
+            if abs(b - a) > 180.0:
+                raise RuntimeError(f"물러난 뒤 빈 통 자리로 가는 관절 이동에서 J{k} 가 {b - a:+.0f}° 나 돎")
+        pn_j = path(fp["pick_above"], fp["pick_near"], pa_j, "빈 통 위로 내려가기")
+        pk_j = path(fp["pick_near"], fp["pick"], pn_j, "빈 통 잡는 높이로")
+        pu_j = path(fp["pick"], fp["pick_up"], pk_j, "빈 통 들기")
+        su_j = path(fp["pick_up"], fp["seat_up"], pu_j, "빈 통 들고 받침 입구 위로", lim=seat_lim)
+        ins_j = path(fp["seat_up"], fp["start"], su_j, "넣기 시작 높이로", lim=seat_lim)
+        dn_j = path(fp["start"], fp["down"], ins_j, "넣기", lim=seat_lim)
+        if P["retry"]:                                              # 못 넣으면 입구 위에서 밀린 만큼 옮겨 다시 넣음
+            for off in [(0.0, 0.0)] + ([(x, y) for x in handback.OFF_X for y in handback.OFF_Y] if P["soft"] else []):
+                a, b = [handback.with_z(fp[k], fp[k][2], dx=P["shift_x"] + off[0], dy=off[1]) for k in ("start", "down")]
+                o_j = path(fp["start"], a, ins_j, f"옮긴 자리 {off} 위", lim=seat_lim)
+                path(a, b, o_j, f"옮긴 자리 {off} 에 넣기", lim=seat_lim)
+        leave_j = path(fp["release"], fp["leave"], dn_j, "놓고 그 통 위로", lim=seat_lim)
+        leave_up = handback.with_z(fp["leave"], up[2])
+        fetch_up_j = path(fp["leave"], leave_up, leave_j, "놓은 통 위 -> 더 위로", lim=seat_lim)
+        if not to_home:                                             # 다음 걸레질: 받침의 통 위 높은 곳에서 끝 (receive 와 같음)
+            path(fp["leave"], high, leave_j, f"놓은 통 위 -> Z {HIGH_Z:g}", lim=seat_lim)
 
     # 컵 A·B·C 와 떨어지는 거리 (섞는 통은 잡으러 가거나 들고 있는 것이라 뺌)
     cups = [("A", A_X[:2]), ("B", B_X[:2]), ("C", C_X[:2])]
@@ -524,8 +562,34 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                                  + line_poses(start_up, start_x), OPEN_WIDTH, "놓은 통 -> 위로 -> 시작좌표", seated)]
     else:
         gaps += [check_clear(line_poses(hand, retreat) + line_poses(retreat, retreat_up), w_back, "놓고 물러나기")]
-        if to_home:
+        if to_home and not fetch:
             gaps += [check_clear(joint_poses(retreat_up_j, start_up_j) + line_poses(start_up, start_x), OPEN_WIDTH, "시작좌표로 돌아가기")]
+    if only:                                                        # 건네기 길은 안 감: 검사에서 뺌
+        gaps = [check_clear(line_poses(start_x, start_up), OPEN_WIDTH, "시작좌표 -> 위로")]
+    if fetch:
+        to_pick = joint_poses(from_j, pa_j)
+        low = min(x[2] for x in to_pick)
+        if low < fp["pick_above"][2] - 20.0:
+            raise RuntimeError(f"빈 통 자리로 가는 관절 이동 중 TCP 가 Z {low:.0f} 까지 내려감 (빈 통 위 Z {fp['pick_above'][2]:.0f})")
+        gaps += [check_clear(to_pick + line_poses(fp["pick_above"], fp["pick"]), OPEN_WIDTH, "물러난 뒤 -> 빈 통 잡으러 내려가기"),
+                 check_clear(line_poses(fp["pick"], fp["pick_up"]) + line_poses(fp["pick_up"], fp["seat_up"])
+                             + line_poses(fp["seat_up"], fp["start"]) + line_poses(fp["start"], fp["down"]),
+                             2 * BOTTLE_R, "빈 통 들고 받침에 넣기", hang=fp["hang"]),
+                 check_clear(line_poses(fp["release"], fp["leave"]), w_back, "놓고 그 통 위로")]
+        seated = [("놓은 통", fp["leave"][:2], handback.SEATED_R, fp["leave"][2] - handback.LEAVE_CLEAR)]
+        leave_poses = joint_poses(leave_j, START_J) if to_home else []
+        leave_direct = to_home and min(x[2] for x in leave_poses) >= min(fp["leave"][2], start_x[2]) - 20.0
+        if leave_direct:
+            try:
+                check_clear(leave_poses, OPEN_WIDTH, "놓은 통 -> 시작좌표 (바로)", seated)
+            except RuntimeError as e:
+                print(f"   {e} -> 위로 올라 시작좌표 위를 거쳐 감", flush=True)
+                leave_direct = False
+        if not to_home:
+            gaps += [check_clear(line_poses(fp["leave"], high), OPEN_WIDTH, f"놓은 통 위 -> Z {HIGH_Z:g}", seated)]
+        elif not leave_direct:
+            gaps += [check_clear(line_poses(fp["leave"], leave_up) + joint_poses(fetch_up_j, start_up_j)
+                                 + line_poses(start_up, start_x), OPEN_WIDTH, "놓은 통 -> 위로 -> 시작좌표", seated)]
     d, who = min(gaps)
     print(f"   경로 문제없음. 전달 자세 관절 {[round(v, 1) for v in hand_j]}, 컵과 가장 가까울 때 {d:.0f} mm ({who})",
           flush=True)
@@ -624,6 +688,38 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     def carry(target, vel):
         line(target, vel)
         still_held()
+
+    def do_fetch():
+        def force3():
+            try:
+                f = dr.get_tool_force(dr.DR_BASE)
+                return [float(v) for v in f[:3]] if isinstance(f, (list, tuple)) and len(f) >= 3 else None
+            except Exception:
+                return None
+        speeds = {"carry": CARRY, "near": NEAR_V, "lift": LIFT_V, "free": FREE_LINE, "slow": SLOW}
+        io = make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
+                     {"pick": lambda: joint(pa_j, free=True)})
+        out["recv"] = {}
+        handback.fetch(io, P, dict(fp, end=None if to_home else high), HELD_W, out["recv"])
+
+    def go_home():
+        if not to_home:
+            print("   시작좌표에 안 들르고 끝냄 (다음 걸레질이 여기서 바로 걸레 위로)", flush=True)
+        elif (receive or fetch) and leave_direct:
+            step("관절 이동: 놓은 통을 피해 바로 시작좌표로", lambda: joint(START_J, free=True))
+        else:
+            if receive or fetch:
+                step(f"똑바로 Z {up[2]:.0f} 까지 올라가기", lambda: line(leave_up, FREE_LINE))
+            step(f"시작좌표 위 Z {START_UP_Z:g}", lambda: joint(start_up_j, free=True))
+            step("똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE))
+        out["result"] = "완료"
+
+    if only:
+        step("시작좌표", lambda: joint(START_J, free=True))
+        step(f"똑바로 위 Z {START_UP_Z:g}", lambda: line(start_up, FREE_LINE))
+        do_fetch()
+        go_home()
+        return out
 
     if not real and not pick and not empty:
         sim_width(SIM_W)
@@ -811,16 +907,9 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     else:
         step(f"그리퍼 뒤쪽으로 {P['back']:g} mm 물러나기", lambda: line(retreat, SLOW))
         step(f"똑바로 Z {HIGH_Z:g} 까지 올라가기", lambda: line(retreat_up, FAST))
-    if not to_home:
-        print("   시작좌표에 안 들르고 끝냄 (다음 걸레질이 여기서 바로 걸레 위로)", flush=True)
-    elif receive and leave_direct:
-        step("관절 이동: 놓은 통을 피해 바로 시작좌표로", lambda: joint(START_J, free=True))
-    else:
-        if receive:
-            step(f"똑바로 Z {up[2]:.0f} 까지 올라가기", lambda: line(leave_up, FREE_LINE))
-        step(f"시작좌표 위 Z {START_UP_Z:g}", lambda: joint(start_up_j, free=True))
-        step("똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE))
-    out["result"] = "완료"
+    if fetch:
+        do_fetch()
+    go_home()
     return out
 
 
@@ -1019,7 +1108,8 @@ def main():
                   else "빈 통 받고 꽂기만 시험. 받침 (1,3) 을 비워 둘 것" + (" (책상 자리도)" if P["regrip"] else ""), flush=True)
             if P["fake"] != "auto":
                 input("그 자리가 비었고 그리퍼가 빈손이면 Enter (바로 움직임, Ctrl+C = 멈춤): ")
-        out = run(node, log, P, held="held" in flags, pick="pick" in flags, receive="receive" in flags, empty="take" in flags)
+        out = run(node, log, P, held="held" in flags, pick="pick" in flags, receive="receive" in flags, empty="take" in flags,
+                  fetch="fetch" in flags)
         result, code = "완료", 0
     except (KeyboardInterrupt, EOFError):
         print("\n중단", flush=True)
@@ -1031,7 +1121,7 @@ def main():
         error = str(e)
         stop_robot(node)
     finally:
-        write_run(out, P, ("pick" if "pick" in flags else ("held" if "held" in flags else ("take" if "take" in flags else ""))) + (" receive" if "receive" in flags else ""), result, error)
+        write_run(out, P, ("pick" if "pick" in flags else ("held" if "held" in flags else ("take" if "take" in flags else ""))) + (" receive" if "receive" in flags else "") + (" fetch" if "fetch" in flags else ""), result, error)
         log.close(result)
         rclpy.shutdown()
     sys.exit(code)

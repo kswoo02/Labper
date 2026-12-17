@@ -2,6 +2,7 @@
 # ============================================================
 # handback: 사람에게 통을 건넨 그 자리에서 빈 통을 다시 받아, 섞는 통 자리 (1,3) 고정 받침에 끼움 (2026-12-17 사용자 요청)
 #   건네기(handover) 가 그리퍼를 놓은 뒤 물러나지 않고 이어서 부름 (handover receive). full_test 에는 안 넣음 (12-17 사용자: 따로 시험).
+#   12-17 사용자: full_test 는 사람에게서 받지 않고 고정 자리의 빈 통을 집어 받침에 넣음 (fetch, 맨 아래). receive 는 handover 단독 실행에만 남음.
 #
 # [받기] 놓은 뒤 take_s 초 기다림 (사람이 통을 가져감) -> 그리퍼를 open_w 로 벌리고 힘 기준을 잡음
 #   -> 사람이 빈 통을 손가락 사이에 넣고 (12-17 부터 테이프 없이 통 윗쪽 반을 쥠) 넛지 -> 그리퍼를 닫아 잡음 -> let_go 초 뒤 손을 뗀 것으로 보고 옮김
@@ -83,6 +84,14 @@ DEFAULTS = {
     "floor_x": 664.67,    # 다시 잡을 책상 자리: 받침 (seat_x, seat_y) 에서 +X 로 100 mm (12-17 15:06 가상 table_spot 으로 고름)
     "floor_y": -221.91,   #   관절이 책상에 안 닿는 것이 첫째, 덜 움직이는 것이 둘째. 받침 -X, +Y 쪽과 (1,2) 등 로봇 가까운 칸은 J3 > 132° 로 못 감.
                           #   (0,3) (717.55, -228.62, 예전 기본) 보다 받침에 53 mm 가까움. 통 둘레와 받침 사이 31 mm. 이 자리를 비워 둘 것
+    # 고정 자리의 빈 통을 집어 받침에 넣기 (handover fetch, 12-17 사용자: full_test 는 사람에게서 받지 않고 이것으로)
+    "pick_x": 696.0,      # 빈 통을 잡는 TCP 자리 (사용자가 준 값, 자세는 PICK_ROT)
+    "pick_y": -241.8,
+    "pick_z": 123.0,
+    "stand": 20.0,        # 빈 통이 서 있는 받침 높이 (mm): 통 바닥이 책상보다 이만큼 위 (사용자: 2 cm)
+    "in_x": 562.55,       # 집은 통을 넣는 받침 자리 TCP xy. 처음엔 섞는 통을 잡는 BODY_X xy (567.55) 였으나 12-17 18:45 실제:
+                          #   통 앞부분이 걸리고 순응제어로 X -2.4, Y +1.0 밀려 들어감 -> 사용자: -X 로 5 mm
+    "in_y": -228.62,
 }
 PRESS_MM = 2.0           # 내려갈 목표: 앉는 높이보다 이만큼 아래 (닿아서 힘으로 멈추게)
 # 12-17 사용자: 테이프 없이 통 윗쪽을 쥐든 아랫쪽을 쥐든 그냥 줌 (통 높이 200 mm).
@@ -109,6 +118,9 @@ def check_options(P):
     """handover.options 에서 부름. 잘못되면 ValueError"""
     if P["nudge"] not in ("tap", "push", "key"):
         raise ValueError("nudge=tap|push|key")
+    if not (650.0 <= P["pick_x"] <= 760.0 and -280.0 <= P["pick_y"] <= -150.0 and FLOOR_SAFE_Z <= P["pick_z"] <= 200.0
+            and 0.0 <= P["stand"] <= 50.0 and 540.0 <= P["in_x"] <= 590.0 and -250.0 <= P["in_y"] <= -200.0):
+        raise ValueError(f"pick_x 650~760, pick_y -280~-150, pick_z {FLOOR_SAFE_Z:g}~200, stand 0~50, in_x 540~590, in_y -250~-200")
     if P["put"] not in ("table", "holder"):
         raise ValueError("put=table|holder")
     if P["nudge_dir"] not in ("side", "xy", "all"):
@@ -614,3 +626,73 @@ def tool_z_of(pose):
     """posx (ZYZ deg) 의 툴 Z 방향 (바닥 좌표)"""
     a, b = math.radians(pose[3]), math.radians(pose[4])
     return [math.cos(a) * math.sin(b), math.sin(a) * math.sin(b), math.cos(b)]
+
+
+# ============================================================
+# 고정 자리의 빈 통을 집어 받침에 넣기 (handover fetch, 2026-12-17 사용자)
+#   full_test: 사람에게 섞은 통을 건넨 뒤 빈 통을 사람에게서 받지 않고, 정해진 자리 (pick_x, pick_y) 의
+#   stand mm (2 cm) 받침 위에 선 빈 통을 TCP Z pick_z, 자세 PICK_ROT 로 잡아 (1,3) 받침 (in_x, in_y) 에 넣음.
+#   잡는 높이가 늘 같아 (통 바닥에서 pick_z - stand - TABLE_TCP mm) 받침에 앉는 TCP Z 를 미리 앎: pick_z - stand + FLOOR.
+#   넣기는 put_in 그대로 (힘을 보며 내려가고 순응제어, 못 넣으면 입구 위로 올라와 밀린 만큼 옮겨 retry 번 다시).
+#   자세는 잡을 때 그대로 두고 옮김 (통이 서 있던 대로 곧게 내려감).
+#   웹은 단계 이름으로 건네기 세부 칸을 고름 (frontend/app.js): 이름에 '빈 통·넛지·손을 떼·거둬들이' 를 쓰면 "빈 통을 건네 주세요" 창이 뜸 -> 안 씀.
+#   첫 단계 이름에 '받침' 이 있어 웹은 마지막 칸에 머묾.
+# ============================================================
+PICK_ROT = [179.0, -89.0, -88.0]     # 빈 통을 잡는 자세 A, B, C (사용자). 넣을 때도 이 자세
+PICK_ABOVE = 240.0       # 잡는 곳 위 이만큼에서 내려가기 시작 (pour_move.LIFT 와 같음)
+OPEN_W = 110.0           # 잡으러 내려가기 전에 벌리는 폭 (pour_move.OPEN_WIDTH, RG2 최대)
+FETCH_UP = 30.0          # 들고 옮기는 높이: 넣기 시작 높이보다 이만큼 위 (통 바닥이 받침 윗면보다 approach + 30 mm 위)
+
+
+def fetch_poses(P):
+    """고정 자리 집기·받침에 넣기 자세 (dict). put_in 에 그대로 줄 수 있게 start·down·seat_z 이름을 같게 씀"""
+    pick = [P["pick_x"], P["pick_y"], P["pick_z"]] + PICK_ROT
+    seat_z = P["pick_z"] - P["stand"] + FLOOR                 # 같은 높이를 쥔 채 받침 구멍 바닥에 앉을 때 TCP Z
+    seat = [P["in_x"], P["in_y"], seat_z] + PICK_ROT
+    start_z, _ = insert_heights(seat_z, HOLE_DEPTH, P["approach"])
+    carry_z = start_z + FETCH_UP
+    down = with_z(seat, seat_z - PRESS_MM)
+    return {
+        "pick": pick, "pick_above": with_z(pick, pick[2] + PICK_ABOVE), "pick_near": with_z(pick, pick[2] + NEAR_UP),
+        "pick_up": with_z(pick, carry_z), "seat_up": with_z(seat, carry_z),
+        "start": with_z(seat, start_z), "down": down, "release": down,
+        "leave": with_z(seat, SEATED_TOP_Z + LEAVE_CLEAR), "seat": seat,
+        "seat_z": seat_z, "seat2_z": seat_z, "hang": P["pick_z"] - P["stand"] - TABLE_TCP,   # 통이 TCP 아래로 매달린 길이
+    }
+
+
+def fetch(io, P, fp, held_w=(40.0, 90.0), out=None):
+    """그리퍼가 비어 있는 채로 (건네고 물러난 뒤) 부름: 고정 자리 위로 관절 이동 -> 벌리고 내려가 잡기 -> 들어 받침 입구 위로
+    -> put_in -> 놓고 받침의 통 위로. fp: fetch_poses() (+ "end": 끝나고 갈 곳, 없으면 fp["leave"])"""
+    out = {} if out is None else out
+    P = dict(P, regrip=0)                                   # put_in: 못 넣으면 책상에 안 가고 입구 위에서 옮겨 다시
+    io.step(f"관절 이동: 받침에 넣을 통 위로 ({P['pick_x']:g}, {P['pick_y']:g})", lambda: io.joint_to("pick"))
+    io.step(f"그리퍼 {OPEN_W:g} mm 로 벌리기", lambda: io.open(OPEN_W))
+    io.step(f"똑바로 내려가 잡는 높이로 (TCP Z {P['pick_z']:g})",
+            lambda: (io.line(fp["pick_near"], "open_free"), io.line(fp["pick"], "open_near")))
+    res = {}
+    io.step("통 잡기", lambda: res.update(zip(("w", "ok"), io.close())))
+    out["grip_w"] = res["w"]
+    if not (res["ok"] and held_w[0] <= res["w"] <= held_w[1]):
+        io.open(OPEN_W)
+        out["insert"] = "못 잡음"
+        raise RuntimeError(f"고정 자리 ({P['pick_x']:g}, {P['pick_y']:g}) 의 통을 잡지 못함 (폭 {res['w']:.1f} mm, 정상 {held_w[0]:g}~{held_w[1]:g}): "
+                           "그리퍼를 벌림. 통이 그 자리 2 cm 받침 위에 있는지 볼 것")
+    print(f"   잡음: 폭 {res['w']:.1f} mm", flush=True)
+    io.step(f"똑바로 들기 (TCP Z {fp['pick_up'][2]:.0f})", lambda: io.line(fp["pick_up"], "lift"))
+    io.step("받침 입구 위로 옮기기", lambda: io.line(fp["seat_up"], "carry"))
+    io.step(f"구멍 입구 {P['approach']:g} mm 위까지", lambda: io.line(fp["start"], "near"))
+    put_in(io, P, fp, out)
+    io.step("그리퍼 놓기", lambda: io.open(min(110.0, out["grip_w"] + 10.0)))
+    end = fp.get("end") or fp["leave"]
+
+    def leave():
+        mid = out.get("seat_at", fp["seat_z"]) + NEAR_UP
+        if end[2] > mid:
+            io.line(with_z(fp["seat"], mid, xy=out.get("seat_xy")), "open_slow")      # 꽂은 자리에서 똑바로 위로
+            io.line(end, "open_free")
+        else:
+            io.line(end, "open_slow")
+    io.step(f"놓은 통 위로 올라가기 (TCP Z {end[2]:.0f})", leave)
+    out["receive"] = "고정 자리에서 집어 넣음"
+    return out

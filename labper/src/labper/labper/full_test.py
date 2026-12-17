@@ -4,9 +4,9 @@
 #   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (2,3) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
 #   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 없던 자리만 다시 확인함
 #   건네기 (12-16 사용자): 섞은 통을 내려놓지 않고 옆(3번 열 바깥)에 선 사람에게 팔을 뻗어 내밀고, 사람이 위로 들어 올리면 놓음 (handover). 그다음 걸레질. 웹은 아직 이 부분을 안 보냄
-#   받기 (12-17 사용자): 건넨 뒤 그 자리에서 빈 통을 넛지로 다시 받아 책상 (받침 앞 +X 100 mm) 에 둔 뒤 시작좌표로 (handover receive,
-#     handback.py). 그다음 걸레질 (책상에 둔 통은 걸레질이 피함. 다음 실행 전에는 사람이 치울 것). 받기 없이 하려면 noreceive.
-#     사람은 빈 통 윗쪽 반을 쥐어 손가락 사이에 넣고 옆으로 툭 밀어 줌
+#   빈 통 넣기 (12-17 저녁 사용자): 사람에게서 빈 통을 받지 않음. 건네고 물러난 뒤 고정 자리 (696, -241.8) 의 2 cm 받침 위에 선 빈 통을
+#     TCP Z 123, 자세 (179, -89, -88) 로 잡아 (1,3) 받침에 넣음 (handover fetch, handback.fetch). 그다음 걸레질.
+#     실행 전에 그 자리에 빈 통을 세워 둘 것. 넣기 없이 하려면 nofetch. (예전: 사람에게서 넛지로 받아 책상에 둠 -> full_test 에서 뺌)
 #   full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
 #   뺀 것:
 #     A/B 확인 끝   : 시작좌표로 복귀 -> 없앰. 마지막 병 위에서 바로 통 위로
@@ -34,8 +34,9 @@
 #   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
 #   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
 #   ros2 run labper full_test part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
-#   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 빈 통을 받아 책상에 두고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
-#   ros2 run labper full_test a=50 c=50 nonstop noreceive   건네기만 하고 빈 통은 안 받음 (예전처럼)
+#   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 고정 자리의 빈 통을 (1,3) 에 넣고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
+#   ros2 run labper full_test a=50 c=50 nonstop nofetch   건네기만 하고 빈 통은 안 넣음
+#   빈 통 자리는 handback.DEFAULTS 의 pick_x·pick_y·pick_z·stand, 넣는 받침 TCP xy 는 in_x·in_y (full_test 옵션으로는 못 바꿈)
 #   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
@@ -71,7 +72,7 @@ MAX_CUPS = 2
 shake_move.BOTTLES.append(pour_move.C_X[:2])         # 통·뚜껑을 옮기는 길 검사에 C 자리도 넣음 (병 높이로 봐서 넉넉함)
 wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)           # 걸레질은 C 받침을 피해 감 (안 고른 컵도 꽂혀 있을 수 있어 늘)
 
-wipe_move.BOTTLES[(0, 3)] = (handback.DEFAULTS["floor_x"], handback.DEFAULTS["floor_y"])   # 받아서 책상에 둔 빈 통 (12-17 사용자). 어차피 안 닦는 칸
+wipe_move.BOTTLES[(0, 3)] = (handback.DEFAULTS["pick_x"], handback.DEFAULTS["pick_y"])   # 빈 통이 서 있던 2 cm 받침 (12-17 사용자). 어차피 안 닦는 칸
 
 # --- 뚜껑 놓는 자리: 예전 자리 (0,2) 가 C 자리라 옮김 (12-16 사용자). 높이·손목 방향은 예전 자리와 같고 관절값은 계산값 ---
 # 늘 (2,3) (12-16 14:56 뒤 사용자. 그 전에는 (1,2) 였고, 거기는 C 컵을 잡을 때 그리퍼가 뚜껑 위 약 10 mm, 계산). lid=12 를 주면 (1,2)
@@ -167,13 +168,13 @@ def hand_options(goals, load=None):
     return P
 
 
-def hand_over(node, auto, log, P, holding=False, receive=True, to_home=True):
+def hand_over(node, auto, log, P, holding=False, fetch=True, to_home=True):
     """섞은 통을 옆에 선 사람에게 내밀고 있다가 사람이 받쳐 들면 놓음 (handover, 12-16 사용자: 섞기 다음, 걸레질 앞).
     holding: 섞기가 통을 든 채 끝남. 아니면 (1,3) 에 놓인 통을 잡는 것부터 (part=hand,wipe 로 이어 할 때)
-    receive: 놓은 뒤 그 자리에서 빈 통을 받아 책상에 두고 시작좌표로 (12-17 사용자). 아니면 물러나 시작좌표로"""
-    log.hand = [{}, P, ("섞기에서 이어서" if holding else "pick") + (" receive" if receive else "")]
+    fetch: 놓고 물러난 뒤 고정 자리의 빈 통을 집어 (1,3) 받침에 넣음 (12-17 저녁 사용자). 아니면 물러나 시작좌표로"""
+    log.hand = [{}, P, ("섞기에서 이어서" if holding else "pick") + (" fetch" if fetch else "")]
     log.phase = lambda name: None
-    log.hand[0] = handover.run(node, log, P, held=holding, from_high=holding, pick=not holding, receive=receive,
+    log.hand[0] = handover.run(node, log, P, held=holding, from_high=holding, pick=not holding, fetch=fetch,
                                  to_home=to_home)      # 다음이 걸레질이면 시작좌표에 안 들르고 높은 곳에서 끝 (12-17 사용자)
     log.mode = log.hand[0]["mode"]
 
@@ -201,7 +202,7 @@ PARTS = {
     "lid": ("뚜껑 닫기", "lid_", close_lid, lambda log, res, err: lid_close.write_run(log, res, err, "통합 실행")),
     "shake": ("통 잡고 기울여 섞기", "shake_", shake_move.run,
               lambda log, res, err: shake_move.write_run(log, res, err, "통합 실행")),
-    "hand": ("사람에게 통 건네기 (+ 빈 통 받아 책상에 두기)", "hand_", None, write_hand),      # run 은 main 에서 (통 무게)
+    "hand": ("사람에게 통 건네기 (+ 고정 자리의 빈 통을 (1,3) 에 넣기)", "hand_", None, write_hand),      # run 은 main 에서 (통 무게)
     "wipe": ("걸레질 (바닥 닦기)", "wipe_", None, write_wipe),            # run 은 main 에서 (옵션)
 }
 ORDER = ["open", "pour", "lid", "shake", "hand", "wipe"]
@@ -263,7 +264,7 @@ def wait_bottles(node, auto, chosen, goals):
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "noreceive", "here")   # = 없이 쓰는 옵션
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -455,7 +456,7 @@ def main():
                   "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open"},   # C 하나만이면 시작좌표를 거침
                   "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe", "keep": nxt == "hand",
                                                                   "weigh": "scale" in args},      # 통 무게 재기는 저울 시험 때만 (12-17 사용자)
-                  "hand": {"holding": prev == "shake", "receive": "noreceive" not in args, "to_home": nxt != "wipe"},
+                  "hand": {"holding": prev == "shake", "fetch": "nofetch" not in args, "to_home": nxt != "wipe"},
                   "wipe": {"from_here": len(chosen) > 1 or "here" in args}}.get(name, {})    # 다른 부분 뒤에 이어 하면 지금 자리에서 검사한 관절 이동. 닦기만 따로 하면 홈(시작좌표)으로 먼저 가서 시작 (12-17 사용자). here 를 주면 닦기만 해도 지금 자리에서
             print(f"\n========== [{k}/{len(chosen)}] {title} ==========", flush=True)
             if name == "wipe":

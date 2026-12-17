@@ -386,7 +386,7 @@ def test_table_put_goes_up_first_then_to_given_pose():
 def test_wipe_avoids_the_bottle_left_on_the_table():
     pytest.importorskip("labper.full_test")
     from labper import wipe_move
-    assert wipe_move.BOTTLES[(0, 3)] == (PT["floor_x"], PT["floor_y"])
+    assert wipe_move.BOTTLES[(0, 3)] == (PT["pick_x"], PT["pick_y"])      # 12-17 저녁: 책상에 안 두고 빈 통이 서 있던 2 cm 받침을 피함
 
 
 def test_default_never_goes_to_table():
@@ -709,3 +709,63 @@ def test_switch_pushed_on_table_backs_off_before_closing():
     with pytest.raises(RuntimeError, match="닫지 않고"):
         hb.receive(io, P0, POSES)
     assert io.closes == 1
+
+
+# ------------------------------------------------------------
+# 고정 자리의 빈 통 집어 넣기 (fetch, 12-17 저녁 사용자: full_test 는 사람에게서 안 받음)
+# ------------------------------------------------------------
+def test_fetch_poses_user_values():
+    fp = hb.fetch_poses(PT)
+    assert fp["pick"] == [696.0, -241.8, 123.0, 179.0, -89.0, -88.0]          # 사용자가 준 잡는 자리·자세
+    assert fp["seat_z"] == pytest.approx(123.0 - 20.0 + hb.FLOOR)              # 2 cm 받침 위에서 쥔 높이 그대로 구멍 바닥(13 mm)에 앉음 = 116
+    assert fp["start"][2] == pytest.approx(fp["seat_z"] + hb.HOLE_DEPTH + PT["approach"])
+    assert fp["down"][2] < fp["seat_z"] and fp["start"][:2] == [PT["in_x"], PT["in_y"]]
+    assert all(p[3:] == hb.PICK_ROT for k, p in fp.items() if isinstance(p, list))   # 자세를 안 돌리고 옮김
+    # 들고 옮길 때 통 바닥이 받침 윗면(43)보다 위
+    bottom = fp["pick_up"][2] - fp["hang"]
+    assert bottom > hb.TABLE_TCP + hb.HOLDER_H + 20.0 and fp["seat_up"][2] == fp["pick_up"][2]
+
+
+def test_fetch_order_and_insert_first_time():
+    fp = dict(hb.fetch_poses(PT), end=[567.55, -228.62, 520.0] + hb.PICK_ROT)
+    io = FakeIO(real=True)
+    out = hb.fetch(io, PT, fp)
+    assert out["insert"] == "1번에" and out["receive"] == "고정 자리에서 집어 넣음"
+    assert io.moves[:6] == [("joint", "pick"), ("open_free", fp["pick_near"]), ("open_near", fp["pick"]),
+                            ("lift", fp["pick_up"]), ("carry", fp["seat_up"]), ("near", fp["start"])]
+    assert io.downs == [fp["down"]] and io.softs[0][0] is True                  # 순응제어로 넣음
+    assert io.opened == [hb.OPEN_W, out["grip_w"] + 10.0] and io.closes == 1
+    assert io.moves[-1] == ("open_free", fp["end"])
+    # 웹: 이름에 '빈 통·넛지·손을 떼·거둬들이' 가 있으면 "빈 통을 건네 주세요" 창이 뜸 -> 없어야 함. 첫 단계에 '받침'
+    assert not any(w in name for name in io.log for w in ("빈 통", "넛지", "손가락 사이", "손을 떼", "거둬들이"))
+    assert "받침" in io.log[0]
+
+
+def test_fetch_retries_then_gives_up_holding():
+    fp = hb.fetch_poses(PT)
+    io = FakeIO(real=True, stops=[fp["start"][2]] * 10)                      # 매번 입구에서 걸림
+    with pytest.raises(RuntimeError, match="받침에 넣지 못함"):
+        hb.fetch(io, PT, fp)
+    assert len(io.downs) == PT["retry"] + 1 and len(io.opened) == 1           # 그리퍼는 벌리지 않음 (통을 쥔 채)
+
+
+def test_fetch_grip_miss_opens_and_stops():
+    io = FakeIO(real=True, grips=[(0.0, False)])
+    with pytest.raises(RuntimeError, match="잡지 못함"):
+        hb.fetch(io, PT, hb.fetch_poses(PT))
+    assert io.opened == [hb.OPEN_W, hb.OPEN_W] and not io.downs
+
+
+def test_fetch_options_checked():
+    with pytest.raises(ValueError):
+        hb.check_options(dict(PT, pick_z=50.0))                              # 관절이 책상에 닿는 높이 아래
+    handover.options(["pick_z=125", "stand=20"])
+    with pytest.raises(ValueError):
+        handover.options(["receive", "fetch"])
+
+
+def test_full_test_uses_fetch_not_receive():
+    ft = pytest.importorskip("labper.full_test")
+    import inspect
+    src = inspect.getsource(ft)
+    assert "fetch=fetch" in src and "receive=" not in src and "nofetch" in ft.WORDS
