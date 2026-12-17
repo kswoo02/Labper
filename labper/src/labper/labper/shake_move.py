@@ -90,7 +90,7 @@ RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이
 WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 
 
-def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False):
+def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False, weigh=True):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
     check["통"] = 잡혔으면 True
     short: 통 확인(check)의 짧은 길 (full_test, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
@@ -100,6 +100,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 사람에게 건네기, 12-16 사용자)
     view: 잡는 위치 보기 (grip_view, 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
           view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
+    weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_test 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
     nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 출발 전에 따로 셈)"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
@@ -445,7 +446,8 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         ]
     def settle():
         """관제 PC 수집기가 힘을 읽어 통 무게를 낼 수 있게 멈춰 있기 (단계 이름의 '빈손 힘 재기'·'무게 재기' 를 보고 냄)"""
-        time.sleep(WEIGH_PAUSE)
+        if weigh:
+            time.sleep(WEIGH_PAUSE)
 
     def try_grip():
         if view is not None:
@@ -516,10 +518,10 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     else:
         steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j, free=True)),
-        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기", lambda: (line(up, min(FAST, 120)), settle())),
+        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기" if weigh else f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세)", lambda: (line(up, min(FAST, 120)), settle())),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
         ("통", "잡기", "통 세워 잡기", grip),
-        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기", lambda: (carry(up, LIFT_V), settle())),
+        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기" if weigh else f"똑바로 {LIFT:g} mm 들기", lambda: (carry(up, LIFT_V), settle())),
         ("통", "옮기기", f"잡은 자세 그대로 비스듬히 바로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),   # 통 위 높은 곳에 안 들름 (12-16 사용자)
     ] + mixing + [
         ("통", "옮기기", "통 위 높은 곳으로 돌아가기", lambda: carry(high, FAST)),

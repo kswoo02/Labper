@@ -16,6 +16,11 @@ FIND_S = 15.0        # 로봇 연결을 찾는 시간
 SETTLE_S = 2.0       # 찾은 뒤 같은 이름이 더 있는지 보는 시간
 DOUBLE_S = 25.0      # 둘 이상이면 이만큼 기다려 보고 포기 (끈 프로그램이 목록에서 사라지는 데 걸리는 시간)
 WARN_S, LIMIT_S = 4.0, 15.0     # 답이 늦으면 알리는 시간, 포기하는 시간
+ASK_AGAIN_S = 2.0    # 읽기 물음(상태·위치·힘·계산)은 이만큼 답이 없으면 같은 것을 다시 물음. 움직임·설정 명령은 절대 다시 안 보냄
+#   12-17 16:43 실제: 한 프로그램이 답을 기다리는 동안에도 컨트롤러는 다른 곳의 물음에 초당 5 번 답함 -> 그 답 하나만 사라진 것으로 봄 (확인 안 됨)
+ASK_ONLY = ("get_robot_state", "get_robot_system", "get_robot_mode", "get_current_posj", "get_current_posx", "get_current_tcp",
+            "get_current_tool", "get_current_solution_space", "get_solution_space", "get_tool_force", "get_joint_torque",
+            "get_external_torque", "check_motion", "fkin", "ikin")
 AFTER_S = 2.0        # 한 번 끊긴 뒤(정리하는 동안)에는 이만큼만 기다림
 HELP = "sodreal 을 껐다 켠 뒤 다시 시작할 것 (웹은 초기화 -> 혼합 시작)"
 
@@ -35,20 +40,48 @@ class _Rclpy:
         if timeout_sec is not None:
             return rclpy.spin_until_future_complete(node, future, executor, timeout_sec)
         limit, t0, warned = AFTER_S if self.lost else LIMIT_S, time.monotonic(), False
+        name, again = getattr(future, "labper_ask", ("", None))
+        asked, more = t0, []
         while not future.done():
-            rclpy.spin_until_future_complete(node, future, executor, 0.5)
+            try:
+                rclpy.spin_until_future_complete(node, future, executor, 0.5)
+            except KeyboardInterrupt:
+                if time.monotonic() - t0 > 1.0:      # 답이 막힌 채 중단: 정리하는 동안의 물음도 짧게만 기다려야 정지까지 감 (12-17)
+                    self.lost = True
+                raise
             waited = time.monotonic() - t0
+            late = next((f for f in more if f.done() and f.exception() is None), None)
+            if late is not None and not future.done():
+                future.set_result(late.result())
+                print(f"   {name}: 다시 물어서 답을 받음 ({waited:.1f} 초)", flush=True)
             if future.done():
                 break
+            if again and time.monotonic() - asked >= ASK_AGAIN_S:
+                asked = time.monotonic()
+                more.append(again())
             if waited >= limit:
                 self.lost = True
-                raise LinkLost(f"로봇 컨트롤러가 {limit:g} 초 동안 답이 없음: {HELP}")
+                raise LinkLost(f"로봇 컨트롤러가 {limit:g} 초 동안 답이 없음{f' ({name})' if name else ''}: {HELP}")
             if waited >= WARN_S and not warned:
                 warned = True
-                print(f"   !! 로봇 컨트롤러 답을 기다리는 중 (최대 {limit:g} 초)", flush=True)
+                print(f"   !! 로봇 컨트롤러 답을 기다리는 중 (최대 {limit:g} 초){f' {name}' if name else ''}", flush=True)
         if warned:
             print("   답이 옴. 이어서 함", flush=True)
         self.lost = False
+
+
+def remember(cli):
+    """cli 로 보낸 물음에 이름을 붙이고, 읽기 물음이면 다시 물을 수 있게 함"""
+    if getattr(cli, "labper_call", None) is not None:
+        return
+    send = cli.labper_call = cli.call_async
+    name = cli.srv_name.rsplit("/", 1)[-1]
+
+    def call(request):
+        future = send(request)
+        future.labper_ask = (name, (lambda: send(request)) if name in ASK_ONLY else None)
+        return future
+    cli.call_async = call
 
 
 _checked = False
@@ -64,6 +97,9 @@ def guard(node, dr):
     global _checked
     if not isinstance(dr.rclpy, _Rclpy):
         dr.rclpy = _Rclpy()
+    for key, cli in list(vars(dr).items()):
+        if key.startswith("_ros2_") and hasattr(cli, "call_async") and hasattr(cli, "srv_name"):
+            remember(cli)
     cli = dr._ros2_get_robot_state
     t0 = time.monotonic()
     while not cli.wait_for_service(timeout_sec=1.0):

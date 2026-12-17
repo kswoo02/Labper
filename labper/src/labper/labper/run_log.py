@@ -196,22 +196,34 @@ class Log:
         self.last_error = " ".join(str(e).split())
         self.note(traceback.format_exc())
 
+    def _show(self, text=None):
+        """화면에 씀 (text 없으면 flush). 화면(웹 실행기·터미널)이 먼저 꺼졌으면 조용히 넘어감:
+        여기서 오류가 나면 그 뒤의 로봇 정지 명령까지 못 감 (12-17 16:17 Broken pipe)"""
+        try:
+            if text is None:
+                self.screen.flush()
+            else:
+                self.screen.write(text)
+        except (OSError, ValueError):
+            pass
+
     def write(self, text):
         self.note(text)
         if self.brief is None:
-            return self.screen.write(text)
+            self._show(text)
+            return len(text)
         self._buf += text
         while "\n" in self._buf:
             line, self._buf = self._buf.split("\n", 1)
             if self.brief.search(line):
-                self.screen.write(line + "\n")
+                self._show(line + "\n")
         return len(text)
 
     def flush(self):
         if self.brief is not None and self._buf:      # 줄바꿈 없이 끝난 글 = input() 의 질문: 그대로 보임
-            self.screen.write(self._buf)
+            self._show(self._buf)
             self._buf = ""
-        self.screen.flush()
+        self._show()
 
     def __getattr__(self, name):
         return getattr(self.screen, name)

@@ -21,10 +21,10 @@ def test_no_default_when_not_measured_or_insane():
     assert "못 잼" in cup_pour.start_weight(None, 50)[1]
 
 
-def run_cups(monkeypatch, weights):
+def run_cups(monkeypatch, weights, scale=None, grip=None):
     """run_full 을 로봇 없이: 든 무게(weights)만 흉내. -> (부은 컵 [(자리, 자갈 g)], 오류 글)"""
     from types import SimpleNamespace
-    poured, log = [], SimpleNamespace(cur={}, robot_fixed={})
+    poured, log = [], SimpleNamespace(cur={}, robot_fixed={}, grip=grip or {}, id="x")
 
     def fake_run(node, auto, log, bottles, tilt_probe, **kw):
         for b in bottles:
@@ -41,18 +41,51 @@ def run_cups(monkeypatch, weights):
     monkeypatch.setattr(cup_pour.pour_move, "run", fake_run)
     monkeypatch.setattr(cup_pour, "make_probe", fake_probe)
     try:
-        cup_pour.run_full(None, True, log, {"A": 50.0, "C": 50.0})
+        cup_pour.run_full(None, True, log, {"A": 50.0, "C": 50.0}, scale=scale)
         return poured, ""
     except RuntimeError as e:
         return poured, str(e)
 
 
 def test_unknown_weight_stops_instead_of_guessing(monkeypatch):
-    assert run_cups(monkeypatch, {"A": 190.0, "C": 207.0}) == ([("A", 172.0), ("C", 189.0)], "")
-    poured, err = run_cups(monkeypatch, {"A": 190.0, "C": 29.0})
+    """저울 시험 (scale): 들자마자 잰 값으로 시작"""
+    S = {"A": None, "C": None}
+    assert run_cups(monkeypatch, {"A": 190.0, "C": 207.0}, S) == ([("A", 172.0), ("C", 189.0)], "")
+    poured, err = run_cups(monkeypatch, {"A": 190.0, "C": 29.0}, S)
     assert poured == [("A", 172.0)] and "C: 컵 무게를 모름" in err
-    poured, err = run_cups(monkeypatch, {"C": 207.0})              # 앞 컵을 못 재면 뒤 컵도 안 부음
+    poured, err = run_cups(monkeypatch, {"C": 207.0}, S)              # 앞 컵을 못 재면 뒤 컵도 안 부음
     assert poured == [] and "A: 컵 무게를 모름" in err and "C: 안 부음" in err
+
+
+def test_normal_run_skips_the_lift_weight(monkeypatch):
+    """평소 (12-17 사용자): 들자마자 잰 값 없이 시작하고 (무게는 손목 J4 가 정함), 빈손으로 잡았으면 안 부음"""
+    monkeypatch.delenv("LABPER_VIRTUAL_DEMO", raising=False)
+    assert run_cups(monkeypatch, {}, grip={"A": 54.0, "C": 52.0}) == ([("A", None), ("C", None)], "")
+    poured, err = run_cups(monkeypatch, {}, grip={"A": 0.5, "C": 52.0})
+    assert poured == [] and "A: 컵을 못 잡은 것 같음" in err
+
+
+@pytest.mark.parametrize("scale, want", [(None, False), ({"A": None}, True)])
+def test_lift_weigh_only_with_scale(monkeypatch, scale, want):
+    from types import SimpleNamespace
+    seen = {}
+    monkeypatch.setattr(cup_pour.pour_move, "run", lambda *a, **k: seen.update(k))
+    with pytest.raises(RuntimeError):
+        cup_pour.run_full(None, True, SimpleNamespace(cur={}), {"A": 50.0}, scale=scale)
+    assert seen["lift_weigh"] is want
+
+
+def test_wrist_weigh_without_lift_value(monkeypatch, capsys):
+    monkeypatch.setattr(cup_pour, "append_csv", lambda *a: None)
+    monkeypatch.setattr(cup_pour, "wrist_fit", lambda rows=None: (0.4, -5.0, 7))
+    log = type("L", (), {"id": "x"})()
+    base = {"t_empty": [0, 0, 0, 500.0, 0, 0], "t0": [0] * 6, "q_empty": [0.0] * 6, "cup": None, "site": "A"}
+    st = dict(base)
+    cup_pour.wrist_weigh(st, (1.0, 0.5), [0.0] * 6, log)
+    assert st["cup"] == 195.0 - cup_pour.CUP_G and "들자마자" not in capsys.readouterr().out
+    st = dict(base)
+    cup_pour.wrist_weigh(st, (1.0, 0.5), [0.5] * 6, log)                # 자세가 다르면 모르는 채로 둠 -> 안 부음
+    assert st["cup"] is None
 
 
 def test_c_cup_is_gripped_higher():

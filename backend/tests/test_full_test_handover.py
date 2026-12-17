@@ -50,3 +50,8 @@ def test_hands_out_to_the_side_toward_the_person():
     for bad in ("y=-900", "x=700", "z=100"):
         with pytest.raises(ValueError):
             handover.options([bad])
+
+
+def test_full_run_leaves_the_empty_bottle_on_the_table():
+    """12-17 사용자: 전체 실행(full_test·full_fast·웹)도 빈 통을 받아 책상에 두고 끝"""
+    assert full_test.hand_options({"A": 50.0})["put"] == "table"

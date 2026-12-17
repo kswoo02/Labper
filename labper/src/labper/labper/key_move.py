@@ -165,7 +165,8 @@ class Gripper:
         return self.read(268)
 
     def width(self):
-        return self.read(275) / 10.0
+        w = self.read(275)
+        return (w - 65536 if w > 32767 else w) / 10.0       # 빈손으로 꽉 닫히면 -0.6 처럼 0 아래도 나옴 (12-17 17:27 에 6553.0 으로 잘못 읽음)
 
     def move(self, width, force):
         self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))

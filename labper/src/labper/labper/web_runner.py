@@ -29,7 +29,7 @@ PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")   # hand = 사람에게
 GOAL_MIN, GOAL_MAX = 10, 150     # full_test 가 받는 컵마다 쏟는 양 (g)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
-STOP_S = 10.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15)
+STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
 
 

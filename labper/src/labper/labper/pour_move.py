@@ -246,7 +246,8 @@ class Gripper:
         return struct.unpack(">H", self.ask(struct.pack(">BHH", 3, address, 1))[1:3])[0]
 
     def width(self):
-        return self.read(275) / 10.0
+        w = self.read(275)
+        return (w - 65536 if w > 32767 else w) / 10.0       # 빈손으로 꽉 닫히면 -0.6 처럼 0 아래도 나옴 (12-17 17:27 에 6553.0 으로 잘못 읽음)
 
     def status(self):
         st = self.read(268)
@@ -707,11 +708,11 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             put = list(PUT_X.get(name, P_X))                     # 놓는 자리 (보통 잡은 자리)
             over = put[:2] + [P_X[2] + LIFT] + put[3:]           # 그 바로 위. 높이는 잡은 자리 위와 같음
             steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
-                (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기",
+                (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동" + (", 빈손 힘 재기" if lift_weigh else ", 빈손 기준"),
                  lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name), empty_trip(name, P_X))),
                 (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: drop(at(P_X))),
                 (f"{name} 잡기", grip),
-                (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE) if lift_weigh else CARRY), weigh(name))),
+                (f"그 자리에서 {LIFT:g} mm 들기" + (", 무게 재기" if lift_weigh else ""), lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE)), weigh(name))),
                 ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
                 (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),

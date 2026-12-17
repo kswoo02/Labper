@@ -8,7 +8,9 @@ import pytest
 hb = pytest.importorskip("labper.handback")
 handover = pytest.importorskip("labper.handover")
 
-P0 = dict(hb.DEFAULTS)
+P0 = dict(hb.DEFAULTS, put="holder", regrip=1)              # 책상에서 다시 잡는 예전 방식 시험
+PT = dict(hb.DEFAULTS)                        # 기본: 책상에 두고 끝 (12-17 17:07 사용자)
+PD = dict(hb.DEFAULTS, put="holder")          # 책상에 안 놓고 바로 받침에 넣음 (12-17 16:57 사용자)
 SEAT = [567.55, -228.62, 120.0, 90.0, 90.0, 90.0]
 
 
@@ -138,7 +140,7 @@ class FakeIO:
         self.switch = list(switch or [False])      # 닫기 전 스위치 눌림 (차례대로)
         self.plan = list(nudge_plan if nudge_plan is not None else [(nudge_at, "tap")])
         self.t_force = None
-        self.vs = []
+        self.vs, self.softs = [], []
 
     def step(self, name, fn):
         self.log.append(name)
@@ -156,8 +158,9 @@ class FakeIO:
         if name == "up":
             self.z = POSES["up"][2]
 
-    def descend(self, pose, stop_n, v=None):
+    def descend(self, pose, stop_n, v=None, soft=False):
         self.downs.append(list(pose))
+        self.softs.append((soft, stop_n))
         self.vs.append(v)
         self.moves.append(("down", list(pose)))
         z = self.stops.pop(0) if self.stops else pose[2]
@@ -276,7 +279,7 @@ def test_receive_no_regrip_goes_over_seat():
     io = FakeIO()
     out = hb.receive(io, dict(P0, regrip=0), POSES)
     pp = hb.place_poses(SEAT, P0)
-    assert out["insert"] == "1번에" and io.moves[1:3] == [("joint", "up"), ("near", pp["start"])] and io.closes == 1
+    assert out["insert"] == "1번에" and io.moves[1:4] == [("joint", "up"), ("near", pp["high"]), ("down", pp["start"])] and io.closes == 1
 
 
 def test_table_descend_uses_table_v():
@@ -331,7 +334,7 @@ def test_receive_gives_up_holding_bottle():
     io = FakeIO(stops=[TABLE, RIM, TABLE, RIM])
     out = {}
     with pytest.raises(RuntimeError, match="넣지 못함 \\(2 번\\)"):
-        hb.receive(io, P0, POSES, out=out)
+        hb.receive(io, dict(P0, retry=1), POSES, out=out)
     assert out["insert"] == "못 넣음" and len(io.downs) == 4 and io.closes == 3
     assert io.opened[-1] == pytest.approx(63.3 + 10.0)            # 마지막에 연 것은 책상에서 놓을 때 (그 뒤 다시 잡고 안 놓음)
     assert io.moves[-1] == ("slow", hb.place_poses(SEAT, P0)["start2"])   # 입구 위에서 멈춤
@@ -351,13 +354,78 @@ def test_receive_no_retry():
     assert len(io.downs) == 2 and io.closes == 2
 
 
-def test_receive_no_regrip():
-    io = FakeIO(stops=[RIM, TABLE, RIM])
+LOW = SEAT[:2] + [104.7] + SEAT[3:]           # 실제 받침 높이
+PLOW = dict(POSES, seat=LOW)
+
+
+def grip_at(h):
+    """그리퍼가 통 바닥에서 h mm 를 쥐었을 때 (앉아서 멈추는 Z, 받침 윗면에 걸려 멈추는 Z)"""
+    return hb.TABLE_TCP + hb.FLOOR + h, hb.TABLE_TCP + hb.HOLDER_H + h
+
+
+@pytest.mark.parametrize("stop, word", [(180.0, "책상에 둠"), (hb.FLOOR_SAFE_Z, "책상에 둠 (안 닿은 채 놓음)")])
+def test_table_put_ends_there(stop, word):
+    """기본: 책상 자리에 내려놓고 (안 닿아도 끝 높이에서) 벌린 뒤 똑바로 위로. 다시 잡거나 받침에 안 감"""
+    assert PT["put"] == "table"
+    pp = hb.place_poses(LOW, PT)
+    io = FakeIO(real=True, stops=[stop])
+    out = hb.receive(io, PT, PLOW)
+    assert out["insert"] == word and out["receive"] == "완료" and out["rehand"] == 0
+    assert io.moves == [("hand_slow", POSES["back"]), ("joint", "table"), ("down", pp["floor_down"]), ("open_slow", pp["leave"])]
+    assert io.closes == 1 and len(io.opened) == 2 and io.softs[0][0] is False
+    assert pp["leave"][:2] == pp["floor_down"][:2] and pp["leave"][2] >= hb.TABLE_TCP + hb.BOTTLE_H + 50.0
+
+
+def test_table_put_goes_up_first_then_to_given_pose():
+    high = LOW[:2] + [520.0] + LOW[3:]
+    io = FakeIO()
+    hb.receive(io, PT, dict(PLOW, leave=high))
+    assert io.moves[-2:] == [("open_slow", hb.place_poses(LOW, PT)["leave"]), ("open_free", high)]
+
+
+def test_wipe_avoids_the_bottle_left_on_the_table():
+    pytest.importorskip("labper.full_test")
+    from labper import wipe_move
+    assert wipe_move.BOTTLES[(0, 3)] == (PT["floor_x"], PT["floor_y"])
+
+
+def test_default_never_goes_to_table():
+    """기본: 사람 쪽 -> 통 위 -> 받침 위 -> 넣기. 못 넣어도 책상에 안 가고 그리퍼도 안 엶"""
+    assert PD["regrip"] == 0
+    pp = hb.place_poses(LOW, PD)
+    io = FakeIO(real=True, stops=[pp["start"][2], grip_at(74)[1], grip_at(74)[0]])
+    out = hb.receive(io, PD, PLOW)
+    assert out["insert"] == "2번째" and io.closes == 1 and len(io.opened) == 2      # 받기 전, 넣은 뒤
+    assert io.downs == [pp["start"], pp["down"], pp["down"]] and [x[0] for x in io.softs] == [False, True, True]
+    assert all(p[:2] != [PD["floor_x"], PD["floor_y"]] for k, p in io.moves if k != "joint")
+    assert not any("책상" in n for n in io.log)
+
+
+@pytest.mark.parametrize("h", [56, 65, 74, 83])
+def test_default_tells_seated_from_rim(h):
+    pp = hb.place_poses(LOW, PD)
+    seated, rim = grip_at(h)
+    assert hb.depth_in(max(seated, pp["down"][2]), pp["seat_z"]) >= PD["in_min"]
+    assert hb.depth_in(rim, pp["seat_z"]) < PD["in_min"] and rim < pp["start"][2]
+
+
+def test_default_gives_up_holding():
+    pp = hb.place_poses(LOW, PD)
+    io = FakeIO(real=True, stops=[pp["start"][2]] + [grip_at(74)[1]] * 3)
     out = {}
     with pytest.raises(RuntimeError, match="넣지 못함"):
-        hb.receive(io, dict(P0, regrip=0), POSES, out=out)
-    pp = hb.place_poses(SEAT, P0)
-    assert io.downs == [pp["down"], pp["floor_down"], pp["down2"]] and io.closes == 2   # 처음엔 받은 그대로 넣고, 못 넣으면 책상에서
+        hb.receive(io, dict(PD, retry=2), PLOW, out=out)
+    assert io.opened == [PD["open_w"]] and io.moves[-1] == ("slow", pp["start"])        # 잡은 채 입구 위
+
+
+def test_default_gripped_too_high_hands_back():
+    pp = hb.place_poses(LOW, PD)
+    assert pp["high"][2] >= grip_at(hb.BOTTLE_H)[1]                                     # 맨 위를 쥐어도 받침보다 위에서 시작
+    io = FakeIO(real=True, stops=[pp["start"][2] + 60.0, pp["start"][2], grip_at(70)[0]], nudge_plan=[(3.0 + 40.0 * k, "tap") for k in range(8)])
+    out = hb.receive(io, PD, PLOW)
+    assert out["rehand"] == 1 and out["insert"] == "1번에" and out["receive"] == "완료"
+    i = io.moves.index(("joint", "back"))
+    assert io.moves[i - 1] == ("lift", POSES["up"])
 
 
 def test_receive_regrip_fails_opens():
@@ -432,13 +500,13 @@ def test_receive_switch_pushed_does_not_close():
 # ------------------------------------------------------------
 def test_handover_options_receive():
     P, flags = handover.options(["pick", "receive", "nudge=push", "nudge_n=8", "shift_x=-4", "grip_tries=2", "nudge_dir=xy",
-                                 "regrip=0", "speed=50", "retry=2"])
+                                 "regrip=1", "speed=50", "retry=2"])
     assert flags == {"pick", "receive"} and P["nudge"] == "push" and P["nudge_n"] == 8.0 and P["nudge_dir"] == "xy"
-    assert P["shift_x"] == -4.0 and P["grip_tries"] == 2 and isinstance(P["grip_tries"], int) and P["regrip"] == 0
+    assert P["shift_x"] == -4.0 and P["grip_tries"] == 2 and isinstance(P["grip_tries"], int) and P["regrip"] == 1
     assert P["speed"] == 50.0 and P["retry"] == 2 and isinstance(P["retry"], int)
     P, _ = handover.options([])
-    assert P["nudge"] == "tap" and P["approach"] == 10.0 and P["nudge_dir"] == "side" and P["shift_x"] == 0.0 and P["retry"] == 1
-    assert (P["seat_x"], P["seat_y"]) == (564.67, -221.91)       # 12-17 사용자 펜던트 받침 자리
+    assert P["nudge"] == "tap" and P["approach"] == 10.0 and P["nudge_dir"] == "side" and P["shift_x"] == 0.0 and P["retry"] == 3 and P["regrip"] == 0
+    assert (P["seat_x"], P["seat_y"]) == (561.0, -226.0)        # 펜던트 값에서 Y 만 순응제어로 밀린 만큼 옮김 (12-17 16:51)
     assert P["hold"] == 0.4 and P["open_wait"] == 1.0             # 판단은 원래대로, 판단 뒤 1 초 더 쥐고 있다가 벌림
     assert P["grip_n"] == 30.0
     assert P["y"] - handover.DESK_REACH >= handover.DESK_Y        # 건네는 자리가 책상 안
@@ -457,7 +525,7 @@ def test_wrist_r():
 
 
 @pytest.mark.parametrize("bad", [["x=268"], ["twist=1"], ["nudge=hand"], ["open_w=60"], ["stop_n=50"], ["recieve"], ["foo=1"],
-                                 ["nudge_dir=z"], ["y=-300"], ["y=-550"], ["speed=150"], ["regrip=2"], ["in_min=40"], ["grip_n=50"], ["open_wait=9"], ["table_v=40"], ["retry=4"], ["seat_x=600"], ["seat_y=-180"]])
+                                 ["nudge_dir=z"], ["y=-300"], ["y=-550"], ["speed=150"], ["regrip=2"], ["put=floor"], ["in_min=40"], ["grip_n=50"], ["open_wait=9"], ["table_v=40"], ["retry=4"], ["take", "pick"], ["take", "held"], ["soft=2"], ["seat_n=40"], ["seat_x=600"], ["seat_y=-180"]])
 def test_handover_options_reject(bad):
     with pytest.raises(ValueError):
         handover.options(bad)
@@ -474,15 +542,14 @@ def test_low_seat_regrips_above_arm_limit():
     assert pp["floor_hi"][2] - pp["floor_grip"][2] == pytest.approx(hb.HOLDER_H + P0["approach"])
     for k in ("floor_start", "floor_down", "floor_grip", "floor_hi"):                 # 책상 자리에서는 FLOOR_SAFE_Z 아래로 안 감
         assert pp[k][2] >= hb.FLOOR_SAFE_Z
-    pp0 = hb.place_poses(seat, dict(P0, regrip=0))                   # 다시 잡지 않으면 첫 번째는 받은 그대로의 높이
-    assert pp0["seat_z"] == pytest.approx(104.7) and pp0["seat2_z"] == pytest.approx(hb.FLOOR_SAFE_Z + hb.FLOOR)
-    assert pp0["down2"][2] == pytest.approx(pp0["seat2_z"] - hb.PRESS_MM)
+    pp0 = hb.place_poses(seat, dict(P0, regrip=0))                   # 다시 잡지 않으면 조금 더 아래까지 내려감 (아래를 쥐었어도 닿게)
+    assert pp0["seat_z"] == pp["seat_z"] and pp0["down"][2] == pytest.approx(104.7 - hb.PRESS_MM)
 
 
 def test_floor_spot_default_near_seat():
     """책상 자리 기본: 받침에서 +X 100 mm (가상 table_spot 으로 고름)"""
-    assert hb.DEFAULTS["floor_x"] - hb.DEFAULTS["seat_x"] == pytest.approx(100.0)
-    assert hb.DEFAULTS["floor_y"] == hb.DEFAULTS["seat_y"]
+    assert hb.DEFAULTS["floor_x"] - hb.DEFAULTS["seat_x"] == pytest.approx(100.0, abs=5.0)
+    assert abs(hb.DEFAULTS["floor_y"] - hb.DEFAULTS["seat_y"]) <= 5.0
 
 
 TAPS = [(3.0 + 40.0 * k, "tap") for k in range(8)]       # 넛지를 40 초마다 (받기·돌려주기·다시 받기 ...)
@@ -519,3 +586,126 @@ def test_no_rehand_after_insert_attempt():
     with pytest.raises(hb.TableMiss):
         hb.receive(io, P0, POSES, out=out)
     assert out["rehand"] == 0 and "다시 건네려고 들기" not in io.log
+
+
+def test_retry_counts_regripped_bottle_as_standing():
+    """12-17 16:31 실제: 다시 잡은 높이 = 내려가는 끝(Z 100) 이라 힘을 못 느껴 멈췄음. 다시 세울 때는 거기까지 갔으면 선 것으로 봄"""
+    seat = SEAT[:2] + [100.0] + SEAT[3:]                          # 실제처럼 FLOOR_SAFE_Z 로 올려 잡는 낮은 받침
+    pp = hb.place_poses(seat, P0)
+    assert pp["floor_grip"][2] == hb.FLOOR_SAFE_Z
+    io = FakeIO(real=True, stops=[100.4, 137.5, 100.1])           # 그날 멈춘 Z 그대로. 네 번째(다시 넣기)는 끝까지
+    out = hb.receive(io, dict(P0, rehand=0), dict(POSES, seat=seat))
+    assert out["insert"] == "다시 잡아 2번째" and io.closes == 3
+
+
+def test_only_seating_is_compliant():
+    """12-17 사용자: 받침에 넣을 때만 순응제어. 책상에 세울 때는 아님. 다시 넣을 때도 같음"""
+    io = FakeIO(stops=[TABLE, RIM, TABLE])
+    hb.receive(io, P0, POSES)
+    assert io.softs == [(False, P0["stop_n"]), (True, P0["seat_n"])] * 2
+    io = FakeIO(stops=[TABLE])
+    hb.receive(io, dict(P0, soft=0), POSES)
+    assert [s for s, _ in io.softs] == [False, False]
+
+
+class SoftRobot:
+    """make_io 의 순응제어 순서를 보는 흉내 로봇. 목표 Z 137 에 걸림"""
+    DR_BASE = 0
+
+    def __init__(self, drift=0.0, fail=False):
+        self.calls, self.p, self.n, self.drift, self.fail = [], [564.67, -221.91, 153.0, 0, 0, 0], 0, drift, fail
+
+    def get_current_posx(self, ref):
+        return list(self.p), 0
+
+    def task_compliance_ctrl(self, stx, t):
+        self.calls.append("soft")
+        self.p[0] += self.drift
+        return 0
+
+    def release_compliance_ctrl(self):
+        self.calls.append("release")
+        return 0
+
+    def amovel(self, pose, **kw):
+        self.calls.append("down")
+        self.n, self.p[2] = 12, 137.0
+        return -1 if self.fail else 0
+
+    def check_motion(self):
+        self.n = max(0, self.n - 1)
+        return 2 if self.n else 0
+
+
+def soft_io(monkeypatch, robot):
+    pytest.importorskip("DR_common2")
+    pytest.importorskip("dsr_msgs2.srv")
+    import sys
+    from types import SimpleNamespace
+    import rclpy
+    from labper.pour_move import Gripper
+    monkeypatch.setattr(handover.time, "sleep", lambda s: None)
+    monkeypatch.setattr(rclpy, "spin_until_future_complete", lambda *a, **k: None)
+    stop = SimpleNamespace(wait_for_service=lambda timeout_sec: True, srv_name="x",
+                           call_async=lambda r: robot.calls.append("halt"))
+    node = SimpleNamespace(create_client=lambda *a: stop)
+    rg = SimpleNamespace(status=lambda: Gripper.GRIPPED)
+    return handover.make_io(node, robot, True, rg, None, None, None, None, lambda: [0.0, 0.0, 0.0], P0, {}, {})
+
+
+def test_compliance_is_always_released(monkeypatch):
+    pose = [564.67, -221.91, 111.0, 90.0, 90.0, 90.0]
+    r = SoftRobot()
+    z, hit = soft_io(monkeypatch, r).descend(pose, 15.0, soft=True)
+    assert z == 137.0 and r.calls == ["soft", "down", "halt", "release"]
+    r = SoftRobot(fail=True)                                       # 내려가기 오류여도 끔
+    with pytest.raises(RuntimeError, match="내려가는"):
+        soft_io(monkeypatch, r).descend(pose, 15.0, soft=True)
+    assert r.calls[-2:] == ["halt", "release"]
+    r = SoftRobot(drift=8.0)                                       # 켜자마자 밀리면 안 내려감
+    with pytest.raises(RuntimeError, match="밀림"):
+        soft_io(monkeypatch, r).descend(pose, 15.0, soft=True)
+    assert "down" not in r.calls and r.calls[-1] == "release"
+    r = SoftRobot()
+    soft_io(monkeypatch, r).descend(pose, 8.0, 15.0)               # 책상에 세울 때는 순응제어를 안 켬
+    assert "soft" not in r.calls
+
+
+def test_take_option():
+    """12-17 사용자: 빈 통 받고 꽂는 부분만 시험"""
+    P, flags = handover.options(["take", "speed=50"])
+    assert flags == {"take"} and P["speed"] == 50
+
+
+def test_retry_moves_to_where_compliance_was_pushed():
+    """12-17 16:51 실제: 12 mm 들어가 걸리고 X -2.2, Y -2.8 mm 밀림 -> 다시 넣을 때 그만큼 옮긴 자리로"""
+    pp = hb.place_poses(SEAT, P0)
+    io = FakeIO(stops=[TABLE, RIM - 12.0, TABLE])
+    io.side = (-2.2, -2.8)
+    out = hb.receive(io, P0, POSES)
+    assert out["insert"] == "다시 잡아 2번째"
+    assert io.downs[3][:2] == pytest.approx([SEAT[0] - 2.2, SEAT[1] - 2.8]) and io.downs[3][2] == pp["down2"][2]
+    up = [p for k, p in io.moves if k == "open_slow"][-1]             # 놓고는 꽂힌 자리에서 똑바로 위로
+    assert up[:2] == pytest.approx([SEAT[0] - 4.4, SEAT[1] - 5.6])
+    io = FakeIO(stops=[TABLE, RIM, TABLE])                            # 입구에 얹혀만 있었으면 밀린 값을 안 믿음
+    io.side = (-2.2, -2.8)
+    hb.receive(io, P0, POSES)
+    assert io.downs[3] == pp["down2"]
+
+
+def test_learned_shift_is_limited():
+    assert hb.learn([-6.0, 0.0], (-5.0, 9.0)) == [hb.OFF_X[0], hb.OFF_Y[1]]
+
+
+def test_switch_pushed_on_table_backs_off_before_closing():
+    """12-17 16:51 실제: 스위치가 눌린 채 닫으려다 멈춤 -> 뒤로 빼고 잡고, 꽂는 자리도 그만큼 옮김"""
+    pp = hb.place_poses(SEAT, P0)
+    io = FakeIO(stops=[TABLE], switch=[False, True, False])           # 받을 때 괜찮고, 책상에서 눌림, 빼면 떨어짐
+    hb.receive(io, P0, POSES)
+    g = pp["floor_grip"]
+    assert ("open_slow", hb.with_z(g, g[2], dx=-hb.BACK_OFF)) in io.moves
+    assert io.downs[1][0] == pytest.approx(pp["down"][0] - hb.BACK_OFF)
+    io = FakeIO(stops=[TABLE], switch=[False, True, True])            # 빼도 눌려 있으면 닫지 않음
+    with pytest.raises(RuntimeError, match="닫지 않고"):
+        hb.receive(io, P0, POSES)
+    assert io.closes == 1

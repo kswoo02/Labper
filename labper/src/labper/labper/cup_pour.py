@@ -447,7 +447,7 @@ def weigh_table(site, lift, wrist, scale, use, twice):
         d = "" if scale is None or v is None else f"{v - scale:+.0f}"
         return f"   │ {pad(name, 18)} │ {'' if v is None else f'{v:.0f}':>4} │ {'' if scale is None else f'{scale:.0f}':>4} │ {d:>4} │"
     lines = [f"   │ {pad((site or '') + ' 컵 무게(컵 포함)', 18)} │ 로봇 │ 저울 │ 차이 │", "   │" + "-" * 20 + "│------│------│------│",
-             row("들자마자 잰 값", lift), row("손목 J4" + (" <- 각도" if use else " (안 씀)"), wrist)]
+             *([] if lift is None else [row("들자마자 잰 값", lift)]), row("손목 J4" + (" <- 각도" if use else " (안 씀)"), wrist)]
     if twice:
         lines.append("   │ 기준 두 번 잰 차이: " + ", ".join(f"{k} {v:+.1f} g" for k, v in twice.items()))
     return "\n".join(lines)
@@ -465,12 +465,12 @@ def wrist_weigh(st, coef, q0, log):
     w45 = (te[3] - t0[3]) * coef[0] + (te[4] - t0[4]) * coef[1]
     qe = st.get("q_empty")
     dq = None if not qe or not q0 else max(abs(x - y) for x, y in zip(qe, q0))
-    sc, robot = st.get("scale_cup"), st.get("cup", 0.0) + CUP_G
+    sc, robot = st.get("scale_cup"), None if st.get("cup", 0.0) is None else st.get("cup", 0.0) + CUP_G      # robot: 들자마자 잰 값 (scale 때만)
     use = dq is None or dq <= WRIST_DQ
     if use:
         st["cup"], st["cup_src"] = w4 - CUP_G, "J4"
     print(f"   손목으로 잰 컵 무게 (J4): {w4:.0f} g" + (" <- 이 값으로 각도를 정함" if use else " (자세가 달라 안 씀)")
-          + f" | 들자마자 잰 값 {robot:.0f} g" + ("" if sc is None else f" | 저울 {sc:.0f} g")
+          + ("" if robot is None else f" | 들자마자 잰 값 {robot:.0f} g") + ("" if sc is None else f" | 저울 {sc:.0f} g")
           + ("" if dq is None else f" | 관절 차이 {dq:.2f}°") + f" | 식 저울 {n} 번", flush=True)
     print(weigh_table(st.get("site"), robot, w4, sc, use, st.get("twice", {})), flush=True)
     if sc is not None and no_cup(st.get("site"), log):              # 컵을 못 잡은 실행은 저울 비교를 남기지 않음 (12-17)
@@ -635,7 +635,7 @@ def start_weight(measured, goal):
 
 
 def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
-    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}. 컵 무게는 든 직후 로봇이 잰 값. 묻지 않고 관절 값으로만 판단.
+    """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}. 컵 무게는 손목 J4 로 잰 값 (scale 이면 들자마자 잰 값도 비교). 묻지 않고 관절 값으로만 판단.
     한 컵이라도 목표만큼 못 부으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감
     hold: 붓는 위치에 세운 채 멈춰 기다리고, Enter 를 누르면 붓지 않고 제자리에 놓음 (12-16 사용자: 위치 확인용)
     scale: 저울 확인 (12-16 사용자: 더 정확한 측정). {"A": 시작 전 저울로 잰 컵 무게(컵 포함) 또는 None}. 붓는 동작은 같고,
@@ -655,8 +655,18 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
             print("   앞 컵을 다 못 부어서 이 컵은 붓지 않고 제자리로", flush=True)
             return
         if name not in log.cups:
-            w, src = start_weight(lift_weight(name, log), goals[name])
             before = sum(v["est"] for v in done.values())
+            if scale is None and os.environ.get("LABPER_VIRTUAL_DEMO") != "1":
+                # 평소 (12-17 사용자): 들자마자 안 잼. 컵이 있는지는 잡은 폭으로, 컵 무게는 손목 J4 로만 (make_probe 가 기준을 잰 뒤 정함)
+                miss = no_cup(name, log)
+                if miss:
+                    print(f"   !! {name} 컵을 못 잡은 것 같음 ({miss}). 붓지 않고 제자리로", flush=True)
+                    log.cups[name] = new_state(site=name, ok=False, before=before, why=f"컵을 못 잡은 것 같음 ({miss})")
+                    return
+                log.cups[name] = new_state(cup=None, site=name, ok=False, before=before, scale_cup=None,
+                                           **getattr(log, "empty_ref", {}).get(name, {}))
+        if name not in log.cups:
+            w, src = start_weight(lift_weight(name, log), goals[name])
             if w is None:
                 print(f"   !! {name} {src}. 붓지 않고 제자리로. 컵에 담은 양을 확인할 것", flush=True)
                 log.cups[name] = new_state(site=name, ok=False, before=before, why=src)
@@ -687,12 +697,12 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
     def empty(name, **kw):
         """빈손 기준 (손목 J4 컵 무게): 잡기 전에 붓기 자세에서 잼 -> log.empty_ref[name]"""
         ref = {}
-        make_probe(node, log, goals[name], ref, GRIP_TO_LIP, alone=False)(empty=True, **kw)
+        make_probe(node, log, goals[name], ref, GRIP_TO_LIP, alone=scale is None)(empty=True, **kw)
         log.empty_ref = getattr(log, "empty_ref", {})
         log.empty_ref[name] = {k: ref[k] for k in ("t_empty", "q_empty", "twice") if k in ref}
 
     with full_coords():
-        pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=True,
+        pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=scale is not None,   # 들자마자 재기는 저울 시험(scale) 때만 (12-17 사용자)
                       empty_probe=None if hold else empty, **move_kw)
     if hold:
         print("   위치 확인 끝: 붓지 않았음", flush=True)
@@ -820,7 +830,7 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
         def twice(what):
             """기준은 두 번 재서 평균 (실행마다 공통으로 틀리는 부분이 기준 한 번에서 옴, 12-17 분석: 실행 평균 sd 3.0 g / 실행 안 2.3 g)"""
             a = torque()
-            b = torque() if TWICE else None
+            b = torque() if TWICE and not (empty and alone) else None      # 빈손 기준은 평소 한 번만 (컵 무게에만 씀, 두 번의 차이 sd 1.4 g. 12-17 사용자)
             if a is None or b is None:
                 return a or b
             d = (b[3] - a[3]) * coef[0] + (b[4] - a[4]) * coef[1]
@@ -892,11 +902,17 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             move(pos, MOVE_V, LIN_MOVE, "세우기")
             st["t0"] = twice("기준")
             wrist_weigh(st, coef, joints(), log)
-            low = cup_low(st["cup"] + CUP_G, goal)       # 손목 J4 를 못 썼으면 들자마자 잰 값으로 (예전처럼)
+            if st.get("cup") is not None and st["cup"] + CUP_G > CUP_TOP:
+                st["cup"] = None
+            low = None if st.get("cup") is None else cup_low(st["cup"] + CUP_G, goal)       # 손목 J4 를 못 썼으면 들자마자 잰 값으로 (예전처럼)
             if low:
                 print(f"   !! {low}. 붓지 않고 제자리로", flush=True)
                 st["why"] = low
                 return
+        if "cup" in st and st["cup"] is None:             # 평소에는 들자마자 잰 값이 없음 -> 손목 값을 못 쓰면 짐작하지 않고 안 부음
+            print("   !! 손목으로 컵 무게를 재지 못함. 붓지 않고 제자리로", flush=True)
+            st["why"] = "컵 무게를 모름 (손목 J4 로 못 잼)"
+            return
         model, cup = learn(rows), st.get("cup", CUP_STD)
         table = pour_table(rows)
         print(f"   각도 식: 첫 붓기 기록 {model['n1']} 개, 그다음 붓기 기록 {model['n2']} 개로 고침 | 컵 {cup + CUP_G:.0f} g (컵 포함)", flush=True)
