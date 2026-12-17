@@ -1,6 +1,6 @@
 # PostgreSQL 접속 방법
 
-붓기·컵·단계 기록이 PostgreSQL 에 모인다. 표는 `pour_runs`, `pour_target_steps`, `csv_rows`.
+붓기·컵·단계 기록이 PostgreSQL 에 모인다. 표는 `pour_runs`, `pour_target_steps`, `cup_pours`, `csv_rows`. `cup_pours` 는 `pg_import` 를 돌릴 때만 올라가며, `method` 칸에 무게 재는 방법이 있다.
 저장소가 공개라 **비밀번호는 이 문서에 적지 않는다.** 서버를 가진 팀원에게 직접 받는다.
 
 ## 1. 서버 PC (데이터를 가진 PC)

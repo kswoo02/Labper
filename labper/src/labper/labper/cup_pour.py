@@ -1059,10 +1059,18 @@ def check_start(node):
         raise RuntimeError("로봇이 A, B, C 자리에 내려가 있음 (이대로 시작하면 부딪힘). 그리퍼를 벌리고 펜던트로 똑바로 위로 240 mm 올린 뒤 다시 실행")
 
 
+def method_name():
+    """무게 재는 방법 이름 -> cup_pours.method. 재는 방법을 바꾸면 여기 이름도 새로 정할 것 (12-17 사용자: 방법별로 비교)
+    예전 기록: "dip 없음" (~12-16 19:18), "dip" (~12-17 10:57), "dip+기준2번" (12-17 11:06~)"""
+    dip = "dip 없음" if DIP <= 0 else "dip" if DIP == 10.0 else f"dip{DIP:g}"
+    return dip + ("+기준2번" if TWICE else "")
+
+
 def save_db(row, st, **more):
     """붓기 한 줄을 pour.db 의 cup_pours 에도 남김. 실패하면 알리기만 하고 계속 (CSV 에는 남아 있음)"""
     if st.get("t0"):                                            # 붓기 전 기준 토크 (DB 에만)
         more.update({f"base_j{k + 1}_mnm": r2(st["t0"][k]) for k in range(6)})
+    more["method"] = method_name()
     _, err = pour_db.save_cup(row, st.get("site", SITE), at=time.strftime("%Y-%m-%d %H:%M:%S"), **more)
     if err:
         print(f"   !! DB 저장 실패 (CSV 에는 남음): {err}", flush=True)

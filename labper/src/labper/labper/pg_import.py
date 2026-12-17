@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """이미 쌓인 기록을 PostgreSQL 에 올림 (pg_sink 가 못 보낸 것, 처음 옮길 때). 같은 줄은 두 번 올려도 중복되지 않음.
    ros2 run labper pg_import --check        올릴 개수만 세어 봄 (접속 안 함)
-   ros2 run labper pg_import                pour.db 의 pour_runs·pour_target_steps 와 labper/logs/*.csv 를 올림
+   ros2 run labper pg_import                pour.db 의 pour_runs·pour_target_steps·cup_pours 와 labper/logs/*.csv 를 올림
    ros2 run labper pg_import --pc 이름      기록을 만든 PC 이름 (기본: 이 PC. 다른 PC 에서 받은 CSV 면 그 PC 이름을 적음)
 접속 주소는 RD2_PG_URL (환경변수 또는 backend/.env). 로봇은 안 움직임.
 """
@@ -76,9 +76,9 @@ def main():
     ap.add_argument("--check", action="store_true", help="올릴 개수만 세고 접속하지 않음")
     ap.add_argument("--pc", default=pg_sink.PC, help="기록을 만든 PC 이름 (기본: 이 PC)")
     a = ap.parse_args(sys.argv[1:] if len(sys.argv) > 1 else [])
-    runs, steps = _sqlite_rows("pour_runs"), _sqlite_rows("pour_target_steps")
+    runs, steps, cups = _sqlite_rows("pour_runs"), _sqlite_rows("pour_target_steps"), _sqlite_rows("cup_pours")
     files = [(os.path.basename(f), _csv_rows(f)) for f in _csv_files()]
-    print(f"올릴 것: pour_runs {len(runs)}줄, pour_target_steps {len(steps)}줄, CSV {len(files)}개 ({sum(len(r) for _, r in files)}줄) | PC 이름 {a.pc}")
+    print(f"올릴 것: pour_runs {len(runs)}줄, pour_target_steps {len(steps)}줄, cup_pours {len(cups)}줄, CSV {len(files)}개 ({sum(len(r) for _, r in files)}줄) | PC 이름 {a.pc}")
     if a.check:
         return
     if not pg_sink.enabled():
@@ -90,13 +90,13 @@ def main():
         for s in pg_sink.schema_sql():
             cur.execute(s)
         con.commit()
-        for table, rows in (("pour_runs", runs), ("pour_target_steps", steps)):
+        for table, rows in (("pour_runs", runs), ("pour_target_steps", steps), ("cup_pours", cups)):
             n += _send_many(con, cur, [pg_sink.table_row_args(table, r) for r in rows])
             print(f"  {table}: {len(rows)} 줄 보냄", flush=True)
         for name, rows in files:
             n += _send_many(con, cur, [pg_sink.csv_row_args(name, r, a.pc) for r in rows])
             print(f"  {name}: {len(rows)} 줄 보냄", flush=True)
-        for t in ("pour_runs", "pour_target_steps", "csv_rows"):
+        for t in ("pour_runs", "pour_target_steps", "cup_pours", "csv_rows"):
             cur.execute(f"SELECT count(*) FROM {t}")
             print(f"  {t}: {cur.fetchone()[0]} 줄")
     con.close()

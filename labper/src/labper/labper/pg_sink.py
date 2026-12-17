@@ -6,7 +6,7 @@
          psycopg2 도 접속 주소도 필요 없고, 수집기 PC 에만 있으면 됨.
 켜는 법: 수집기 PC 에서 접속 주소 RD2_PG_URL (예: postgresql://사용자:비밀번호@호스트:5432/DB이름) 을 환경변수나 <저장소>/.env 에 적음.
          .env 는 git 에 안 올라감. 없으면 아무 일도 안 함 (CSV·SQLite 는 그대로 남음).
-보내는 것: pour_runs·pour_target_steps (SQLite pour.db 와 같은 칸 + pc), 그 밖의 CSV 줄은 csv_rows 표에 jsonb 로.
+보내는 것: pour_runs·pour_target_steps (SQLite pour.db 와 같은 칸 + pc), cup_pours (pg_import 로만), 그 밖의 CSV 줄은 csv_rows 표에 jsonb 로.
 안전:  로봇 동작에 영향이 없게 별도 스레드에서 보내고, 연결이 안 되거나 드라이버(psycopg2 / psycopg)가 없으면 조용히 건너뜀
        (건너뛴 것은 나중에 `ros2 run labper pg_import` 로 한꺼번에 올림. 같은 줄을 두 번 올려도 중복되지 않음).
 """
@@ -101,7 +101,8 @@ def schema_sql():
     from labper import pour_db
     out = []
     for table, block, pk in (("pour_runs", pour_db.COLUMNS, "pc, run_id"),
-                             ("pour_target_steps", pour_db.STEP_COLUMNS, "pc, run_id, step")):
+                             ("pour_target_steps", pour_db.STEP_COLUMNS, "pc, run_id, step"),
+                             ("cup_pours", pour_db.CUP_COLUMNS, "pc, run_id, site, step")):
         cols = ",\n  ".join(f'"{n}" {_PGTYPE[t]}' for n, t in _sqlite_cols(block))
         out.append(f'CREATE TABLE IF NOT EXISTS {table} (\n  pc text NOT NULL,\n  {cols},\n  PRIMARY KEY ({pk})\n)')
     out.append("CREATE TABLE IF NOT EXISTS csv_rows (\n  pc text NOT NULL, file text NOT NULL, row_hash text NOT NULL, run_id text,\n"
@@ -131,7 +132,8 @@ def _upsert_sql(table, cols, pk):
 def table_row_args(table, row, pc=None):
     """(SQL, 값 목록): SQLite 와 같은 칸 이름의 dict -> pg upsert"""
     from labper import pour_db
-    block, pk = (pour_db.COLUMNS, ["run_id"]) if table == "pour_runs" else (pour_db.STEP_COLUMNS, ["run_id", "step"])
+    block, pk = {"pour_runs": (pour_db.COLUMNS, ["run_id"]), "cup_pours": (pour_db.CUP_COLUMNS, ["run_id", "site", "step"])}.get(
+        table, (pour_db.STEP_COLUMNS, ["run_id", "step"]))
     cols = _sqlite_cols(block)
     use = [(n, _PGTYPE[t]) for n, t in cols if n in row]
     sql = _upsert_sql(table, [n for n, _ in use], pk)
