@@ -38,7 +38,7 @@
 #   ros2 run labper full_test a=50 c=50 nonstop noreceive   건네기만 하고 빈 통은 안 받음 (예전처럼)
 #   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
-#   ros2 run labper full_test part=wipe                걸레질만 (지금 자리에서 걸레 위로, 막히면 시작좌표 위·시작좌표를 거침)
+#   ros2 run labper full_test part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] full_process 와 같은 곳 (full_runs.csv 등) + 화면 내용 run_logs/
@@ -260,7 +260,7 @@ def wait_bottles(node, auto, chosen, goals):
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "noreceive")   # = 없이 쓰는 옵션
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "noreceive", "here")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -452,7 +452,7 @@ def main():
                   "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open"},   # C 하나만이면 시작좌표를 거침
                   "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe", "keep": nxt == "hand"},
                   "hand": {"holding": prev == "shake", "receive": "noreceive" not in args, "to_home": nxt != "wipe"},
-                  "wipe": {"from_here": True}}.get(name, {})    # 어디서든 지금 자리에서 검사한 관절 이동 (part=wipe 로 다시 할 때도)
+                  "wipe": {"from_here": len(chosen) > 1 or "here" in args}}.get(name, {})    # 다른 부분 뒤에 이어 하면 지금 자리에서 검사한 관절 이동. 닦기만 따로 하면 홈(시작좌표)으로 먼저 가서 시작 (12-17 사용자). here 를 주면 닦기만 해도 지금 자리에서
             print(f"\n========== [{k}/{len(chosen)}] {title} ==========", flush=True)
             if name == "wipe":
                 if prev == "hand" and auto:                  # 방금 사람이 통을 가져간 자리도 닦음: 손을 뺄 시간 (받기를 했어도: 사람이 책상 옆에 있음)
