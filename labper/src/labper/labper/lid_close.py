@@ -50,13 +50,22 @@ CLOSE_UP_X = [574.18, -218.87, 244.83, 123.78, -177.26, -50.32]
 CLOSE_UP_J = [-20.68, 38.04, 33.45, -1.86, 106.28, -195.14]
 CLOSE_X = [573.88, -218.76, 214.69, 124.22, -177.23, -49.86]
 CLOSE_J = [-20.70, 36.12, 41.58, -1.81, 100.04, -194.93]
+# 윗부분을 누른 뒤 다시 잡을 때는 CLOSE_X 보다 이만큼 아래에서 잡음 (mm). 12-17: 손가락이 자꾸 미끄러짐. 열 때 뚜껑은 7 mm 올라오는데
+# 닫기는 닫힌 높이 +11 mm 에서 물어서, 열 때보다 뚜껑 위쪽 4 mm 를 얕게 잡고 있었음. 그래도 열 때 잡는 높이(LID_X)보다는 6 mm 위라 통에 안 닿음
+GRAB_LOW = 4.0
 CLOSE_TURN = 390.0     # 오른쪽으로 돌리는 최대 각도 (deg). 그 전에 다 잠기면 멈춤
 CLOSED_Z = 3.0         # 열기 전에 잡았던 높이보다 이만큼(mm) 안으로 내려와야 닫힌 것으로 봄
+TIGHT_GAP = 5.0        # 뻑뻑해져(TIGHT_NM) 멈췄으면 이만큼(mm) 떠 있어도 잠긴 것 (12-17 16:04: 1.7 Nm, +4.4 mm 에서 멈춘 뚜껑이 잘 닫혀 있었음, 사용자 확인)
+SLIP_Z = 5.0           # 닫힌 높이보다 이만큼(mm) 넘게 내려가면 미끄러진 것으로 봄 (12-17, 전 3: 뚜껑이 3 mm 높게 얹히면 그만큼 깊게 물어, 잘 닫혀도 -2.7 까지 내려감)
 STALL_TURN, STALL_MM = 60.0, 0.3   # 이 각도를 도는 동안 이만큼(mm)도 안 내려가면 더 잠기지 않는 것으로 봄
 TAP_WIDTH = 10.0       # 윗부분을 누를 때 손가락 폭 (mm). 0 으로 오므리면 손가락끼리 부딪혀 충돌 알람이 남
 TAP_N, TAP_LOW = 15.0, 5.0   # 누르는 힘 (N) / 잡는 높이보다 이만큼 위(mm)까지 내려가도 안 닿으면 뚜껑이 없는 것
 TAP_VEL, TAP_UP = 10.0, 8.0  # 누르러 내려가는 속도 (mm/s) / 누르고 다시 올라오는 높이 (mm)
 TAP_R, TAP_POINTS = 10.0, 9  # 가운데를 누른 뒤, 이 반지름(mm)의 작은 원을 따라 이만큼 나눠 누름. 가운데 1 + 둘레 9 = 10번 (12-15 사용자, 이전 둘레 6 = 7번)
+# 다 앉았으면 남은 곳은 안 누르고 올라감 (12-17 사용자): 잇달아 TAP_SAME 곳의 윗면 높이 차이가 TAP_FLAT 안이고, 잡는 높이보다 TAP_SEAT 위까지 내려와 있으면.
+# 값은 지난 닫기 12번 기록으로 정함: 앉은 뚜껑 윗면은 Z 238~240, 덜 앉았을 때는 241~245 거나 곳마다 0.4 넘게 다름
+# 12-17 15:25: 윗면이 241.2~241.5 로 고르면 (나사산 위에 반듯이 얹힘) 잘 닫혔음 -> TAP_SEAT 36 -> 38
+TAP_SAME, TAP_FLAT, TAP_SEAT = 3, 0.3, 38.0
 CLOSE_GRIP = 40.0      # 닫을 뚜껑을 잡는 힘 (N, RG2 최대 40)
 TIGHT_NM = 1.5         # 돌리는 힘이 이만큼(Nm) 늘면 다 잠긴 것으로 보고 멈춤
 PRESS_N = 10.0         # 돌리는 동안 아래로 누르는 힘 (N)
@@ -89,6 +98,18 @@ J5_MIN = 14.0          # 누운 그리퍼로 똑바로 올라갈 때 손목(J5)�
 SAFE_Z = 500.0         # 그리퍼가 누워 있을 때, 시작좌표로 가기 전에 똑바로 올라가는 높이 (mm)
 UPRIGHT = 150.0        # 자세 B 의 크기가 이보다 작으면 그리퍼가 누운 것으로 봄
 NEAR = 200.0           # 시작할 때 뚜껑에서 이 거리(mm) 안이면 먼저 위로 빠짐
+
+
+def seated(tops, grip_z):
+    """윗부분을 누른 높이들(tops, 누른 순서)로 뚜껑이 통에 다 앉았는지 봄"""
+    last = tops[-TAP_SAME:]
+    return len(last) == TAP_SAME and round(max(last) - min(last), 2) <= TAP_FLAT and max(last) <= grip_z + TAP_SEAT
+
+
+def upright(x):
+    """좌표 x 에서 위치(X Y Z)와 손목 방향은 그대로 두고 그리퍼만 똑바로 아래로 세움 (B = ±180).
+    12-17 사용자: 잡는 좌표는 맞는데 그리퍼가 기울어 뚜껑이 삐뚤어짐 (key_move 로 딴 닫는 자리가 2.8도, 집는 자리가 0.9도 기울어 있었음)"""
+    return list(x[:4]) + [math.copysign(180.0, x[4]), x[5]]
 
 
 def same_pose(j):
@@ -179,15 +200,22 @@ def run(node, auto, log, speed=1.0, from_here=False):
     via_x = [above_x[0] * (1 - VIA_BACK / r), above_x[1] * (1 - VIA_BACK / r), above_x[2] + VIA_UP] + above_x[3:]
     solve(via_x, above_j, 60, "거치는 곳")
 
-    r = math.hypot(PLACE_X[0], PLACE_X[1])
-    place_up = PLACE_X[:2] + [PLACE_X[2] + PLACE_UP] + PLACE_X[3:]
-    place_via = [PLACE_X[0] * (1 - PLACE_BACK / r), PLACE_X[1] * (1 - PLACE_BACK / r),
-                 PLACE_X[2] + PLACE_HIGH] + PLACE_X[3:]
+    # 집는 자리와 닫는 자리는 그리퍼를 똑바로 세워서 씀. 관절값은 로봇에게 물어 다시 구하고, 딴 값과 15도 넘게 다르면 움직이기 전에 멈춤
+    place_x, close_up_x, close_x = upright(PLACE_X), upright(CLOSE_UP_X), upright(CLOSE_X)
+    solve(place_x, PLACE_J, 15, "집는 자리 (세운 자세)")
+    close_up_j = solve(close_up_x, CLOSE_UP_J, 15, "통 위 (세운 자세)")
+    solve(close_x, CLOSE_J, 15, "닫는 자리 (세운 자세)")
+    print(f"그리퍼 세움: 집을 때 {180 - abs(PLACE_X[4]):.1f}도, 닫을 때 {180 - abs(CLOSE_X[4]):.1f}도 기울어 있던 것을 0도로", flush=True)
+
+    r = math.hypot(place_x[0], place_x[1])
+    place_up = place_x[:2] + [place_x[2] + PLACE_UP] + place_x[3:]
+    place_via = [place_x[0] * (1 - PLACE_BACK / r), place_x[1] * (1 - PLACE_BACK / r),
+                 place_x[2] + PLACE_HIGH] + place_x[3:]
     place_up_j = solve(place_up, PLACE_J, 30, "놓을 자리 위")
     place_via_j = solve(place_via, PLACE_J, 60, "놓을 자리 앞")
 
-    close_via_x = via_x[:3] + CLOSE_UP_X[3:]
-    close_via_j = solve(close_via_x, CLOSE_UP_J, 60, "닫는 곳 앞")
+    close_via_x = via_x[:3] + close_up_x[3:]
+    close_via_j = solve(close_via_x, close_up_j, 60, "닫는 곳 앞")
 
     def moving():
         """움직이는 중인지. 연달아 4번 0 이어야 멈춘 것으로 봄"""
@@ -530,13 +558,16 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 tops.append(top)
                 print(f"   누르기 {n}/{len(spots)} (X {dx:+.0f}, Y {dy:+.0f}): 윗면 {top:.1f} mm", flush=True)
                 go_to(dx, dy, tops[0] + TAP_UP, False)
+                if seated(tops, grip_x[2]) and n < len(spots):
+                    print(f"   뚜껑이 다 앉음 ({TAP_SAME}곳 높이가 같음): {n}번만 누르고 올라감", flush=True)
+                    break
             go_to(0.0, 0.0, above_x[2], False)
 
     def grab_again():
         """톡톡 친 뒤, 닫는 자리로 다시 내려가 뚜껑을 잡음"""
         open_first()
-        joint(CLOSE_UP_J)
-        line(CLOSE_X, SLOW)
+        joint(close_up_j)
+        line(close_x[:2] + [close_x[2] - GRAB_LOW] + close_x[3:], SLOW)
         if not real:
             print("   (가상 로봇: 잡기 건너뜀)")
             return
@@ -552,6 +583,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
         why, gap = tighten_once()
         if why != "손가락이 뚜껑에서 미끄러짐" and gap <= CLOSED_Z:
             print(f"   닫힌 높이까지 내려옴 ({gap:+.1f} mm)", flush=True)
+        elif why == "뻑뻑해짐" and gap <= TIGHT_GAP:
+            print(f"   꽉 잠겨서 멈춤 (닫힌 높이보다 {gap:+.1f} mm)", flush=True)
         else:
             print(f"   !! 덜 닫혔을 수 있음 ({why}, 닫힌 높이보다 {gap:+.1f} mm): 뚜껑을 눈으로 확인 !!", flush=True)
         log.lid_gap, log.lid_why = gap, why
@@ -592,7 +625,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 if count[0] % 4 == 0:
                     a, z = j6() - start, check_z()
                     path.append((a, z))
-                    if z < closed_z - CLOSED_Z or (count[0] % 8 == 0 and slipped()):
+                    if z < closed_z - SLIP_Z or (count[0] % 8 == 0 and slipped()):
                         why[0] = "손가락이 뚜껑에서 미끄러짐"
                         return True
                     old = [v for b, v in path if b <= a - STALL_TURN]
@@ -642,16 +675,16 @@ def run(node, auto, log, speed=1.0, from_here=False):
             ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
             ("뚜껑", "잡기", "놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j, FREE_J)),
             ("뚜껑", "잡기", f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FREE_LINE)),
-            ("뚜껑", "잡기", f"{PLACE_UP:g} mm 내려가기", lambda: line(PLACE_X, SLOW)),
+            ("뚜껑", "잡기", f"{PLACE_UP:g} mm 내려가기", lambda: line(place_x, SLOW)),
             ("뚜껑", "잡기", "뚜껑 잡기", grip),
             ("뚜껑", "옮기기", f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, SLOW)),
             ("뚜껑", "옮기기", "뚜껑을 든 채 로봇 쪽 위로 물러나기", lambda: carry(line, place_via, FAST)),
         ]
     steps += [
         ("뚜껑", "옮기기", "뚜껑을 들고 통 쪽으로 이동", lambda: carry(joint, close_via_j)),
-        ("뚜껑", "옮기기", "통 위로 이동", lambda: carry(line, CLOSE_UP_X, FAST)),
-        ("뚜껑", "닫기", f"{CLOSE_UP_X[2] - CLOSE_X[2]:.0f} mm 내려가기 (닿으면 멈춤)", lambda: down(CLOSE_X)),
-        ("뚜껑", "닫기", f"뚜껑을 통 위에 놓고 올라가, 손가락을 오므려 윗부분을 가운데와 둘레 {TAP_POINTS}곳 누르기", tap),
+        ("뚜껑", "옮기기", "통 위로 이동", lambda: carry(line, close_up_x, FAST)),
+        ("뚜껑", "닫기", f"{CLOSE_UP_X[2] - CLOSE_X[2]:.0f} mm 내려가기 (닿으면 멈춤)", lambda: down(close_x)),
+        ("뚜껑", "닫기", f"뚜껑을 통 위에 놓고 올라가, 손가락을 오므려 윗부분 누르기 (다 앉으면 그만, 최대 {TAP_POINTS + 1}번)", tap),
         ("뚜껑", "닫기", "다시 내려가 뚜껑 잡기", grab_again),
         ("뚜껑", "닫기", f"{PRESS_N:g} N 으로 누르며 오른쪽으로 최대 {CLOSE_TURN:g}도 돌려 잠그기", tighten),
         ("뚜껑", "놓기", "그리퍼 열기", let_go),

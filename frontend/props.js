@@ -3,7 +3,7 @@
 // three 를 import 하지 않고 받아 쓴다 (node 에서 실행 기록을 재생해 시험할 수 있게).
 
 export const OPEN_X = 0.065;                // 벌린 손가락 위치. 통(반지름 50 mm)과 뚜껑보다 넓어야 겹치지 않는다
-export const LID_PLACE = { x: 0.418, y: -0.229, z: 0.006 };   // 연 뚜껑을 내려놓는 곳 (full_test.py LID_PLACES 의 (2,3))
+export const LID_PLACE = { x: 0.424, y: -0.218, z: 0.006 };   // 연 뚜껑을 내려놓는 곳 (full_test.py LID_PLACES 의 (2,3))
 const LID_ON_JAR_Z = 0.206;
 
 /**
