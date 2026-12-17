@@ -104,3 +104,29 @@ def test_commands_are_never_sent_again(monkeypatch, name):
     with pytest.raises(link.LinkLost, match=name):
         r.spin_until_future_complete(None, f)
     assert len(sent) == 1
+
+
+def test_start_checks_also_limit_how_long_they_wait():
+    """12-17 18:42 실제: 통합 실행의 첫 검사가 guard 앞이라 160 초 멈춤"""
+    import inspect
+
+    from labper import cup_pour, full_test
+    for f, first in ((cup_pour.check_start, "dr.get_robot_system()"), (full_test.refuse_if_holding, "dr.get_robot_system()")):
+        src = inspect.getsource(f)
+        assert src.index("link.guard(node, dr)") < src.index(first)
+
+
+@pytest.mark.parametrize("state, name, domain, found", [
+    ("T", "ros2_control_node", "60", True), ("S", "ros2_control_node", "60", False),
+    ("T", "ros2_control_node", "99", False), ("T", "vim", "60", False)])
+def test_frozen_driver_is_found(state, name, domain, found, monkeypatch, tmp_path):
+    from labper import link
+    monkeypatch.setenv("ROS_DOMAIN_ID", "60")
+    d = tmp_path / "501"
+    d.mkdir()
+    (tmp_path / "self").mkdir()
+    (tmp_path / "502").mkdir()                        # 그 사이 꺼진 것
+    (d / "cmdline").write_bytes(f"/opt/x/{name}\0--ros-args\0".encode())
+    (d / "stat").write_text(f"501 (ros2 (x) node) {state} 500 1 1")
+    (d / "environ").write_bytes(f"A=1\0ROS_DOMAIN_ID={domain}\0".encode())
+    assert link.frozen(str(tmp_path)) == ([501, 500] if found else [])

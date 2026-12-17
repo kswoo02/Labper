@@ -39,6 +39,7 @@
 #   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
+#   ros2 run labper full_test a=50 c=50 check          시작 전에 컵(A·B·C)도 있는지 잡아 봄. 평소에는 받는 통만 봄 (12-17 사용자)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] full_process 와 같은 곳 (full_runs.csv 등) + 화면 내용 run_logs/
@@ -55,7 +56,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, cup_pour, handback, handover, lid_close, pour_move, run_log, run_signal, shake_move, wipe_move
+from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
@@ -178,9 +179,10 @@ def hand_over(node, auto, log, P, holding=False, receive=True, to_home=True):
     log.mode = log.hand[0]["mode"]
 
 
-def refuse_if_holding():
+def refuse_if_holding(node):
     """건네기부터 다시 시작할 때: 그리퍼가 통을 문 채면 시작하지 않음 (첫 동작이 그리퍼 벌리기라 들고 있던 통이 떨어짐)"""
     import DSR_ROBOT2 as dr
+    link.guard(node, dr)
     while not dr._ros2_get_robot_system.wait_for_service(timeout_sec=2.0):
         print(f"기다리는 중: {dr._ros2_get_robot_system.srv_name}", flush=True)
     if dr.get_robot_system() != 0:
@@ -244,10 +246,11 @@ def check_bottles(node, auto, chosen, goals, only=None):
     return "통" in need
 
 
-def wait_bottles(node, auto, chosen, goals):
+def wait_bottles(node, auto, chosen, goals, cups=False):
     """통 확인. 없으면 끝내지 않고 기다렸다가, 답(터미널 Enter, 웹은 '다시 확인' 버튼)을 받으면 없던 자리만 다시 확인함 (12-16 사용자).
-    모두 있으면 돌아와서 작업을 끝까지 이어 감. 반환은 check_bottles 와 같음. 그만두려면 Ctrl+C (웹은 비상정지)"""
-    only = None
+    모두 있으면 돌아와서 작업을 끝까지 이어 감. 반환은 check_bottles 와 같음. 그만두려면 Ctrl+C (웹은 비상정지)
+    cups: 컵(A·B·C)도 봄. 평소에는 받는 통만 (12-17 사용자: 컵 있는지 확인 빼기). 컵이 없으면 붓기에서 잡은 폭으로 알고 안 부음"""
+    only = None if cups else {"통"}
     while True:
         try:
             return check_bottles(node, auto, chosen, goals, only)
@@ -263,7 +266,7 @@ def wait_bottles(node, auto, chosen, goals):
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "noreceive", "here")   # = 없이 쓰는 옵션
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "noreceive", "here", "check")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -435,11 +438,12 @@ def main():
         if "pour" in chosen:
             cup_pour.check_start(node)                   # 그리퍼가 잠겼거나 자리에 내려가 있으면 시작하지 않음
         if chosen[0] == "hand":
-            refuse_if_holding()
+            refuse_if_holding(node)
         above = False
-        if "nocheck" not in args:
+        cups = "check" in args                           # 컵 확인은 check 를 줄 때만 (12-17 사용자)
+        if "nocheck" not in args and (cups or any(n in chosen for n in ("open", "lid", "shake", "hand"))):
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
-            above = wait_bottles(node, auto, chosen, goals)
+            above = wait_bottles(node, auto, chosen, goals, cups)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":

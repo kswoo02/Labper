@@ -32,7 +32,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, pour_db, pour_move, run_signal
+from labper import collision, link, pour_db, pour_move, run_signal
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROBOT_ID, ROT_TOL, RunLog, append_csv, pos_gap, r2, rot_gap, rot_zyz, stop_robot
 
@@ -1050,6 +1050,7 @@ def check_start(node):
     """움직이기 전 검사. 12-15 21:40: 놓기 전에 그리퍼가 잠겨 컵을 문 채 B 자리에 남은 로봇이
     다음 실행 첫 동작(시작좌표로 관절 이동)에서 충돌(알람 7060) -> 그런 상태면 움직이지 않고 멈춤"""
     import DSR_ROBOT2 as dr
+    link.guard(node, dr)                     # 답이 안 오면 끝없이 기다리지 않게 (12-17 18:42 실제: 여기서 160 초 멈춤)
     for c in (dr._ros2_get_current_posj, dr._ros2_get_robot_system):
         while not c.wait_for_service(timeout_sec=2.0):
             print(f"기다리는 중: {c.srv_name} (로봇 브링업이 켜져 있는지 확인)", flush=True)
