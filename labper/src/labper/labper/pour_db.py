@@ -258,7 +258,7 @@ def import_cups(logs):
             run, step = r["실행ID"], int(r["단계"])
             if run in live:
                 continue
-            site = sites.get(run)
+            site = r.get("자리") or sites.get(run)          # 12-17 부터 csv 에 자리 칸이 있음
             if site is None:
                 cur = full.setdefault(run, ["A", 0])
                 if step <= cur[1]:

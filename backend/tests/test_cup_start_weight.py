@@ -15,7 +15,8 @@ def test_measured_value_is_used_when_sane():
 
 def test_no_default_when_not_measured_or_insane():
     assert cup_pour.start_weight(None, 50)[0] is None
-    assert cup_pour.start_weight(60.0, 50)[0] is None          # 쏟을 양보다 모자라게 잰 값
+    assert cup_pour.start_weight(60.0, 50)[0] == 60.0          # 12-17: 모자란지는 손목 J4 로 (cup_low), 여기선 컵이 있는지만
+    assert cup_pour.start_weight(30.0, 50)[0] is None          # 컵(18 g)뿐 거의 빈 컵
     assert cup_pour.start_weight(900.0, 50)[0] is None         # 너무 무겁게 잰 값
     assert "못 잼" in cup_pour.start_weight(None, 50)[1]
 
@@ -93,3 +94,8 @@ def test_height_above_each_cup_is_accepted_for_the_next_move():
     with cup_pour.full_coords():
         tops = [m.A_X[2] - m.A_DOWN + m.LIFT, m.B_X[2] + m.LIFT, m.C_X[2] + m.LIFT]
     assert all(abs(z - up) < limit - 2 for z in tops), (tops, up)
+
+
+def test_cup_low_uses_goal_plus_margin():
+    assert cup_pour.cup_low(cup_pour.CUP_G + 70.0, 50) is None
+    assert "모자람" in cup_pour.cup_low(cup_pour.CUP_G + 55.0, 50)

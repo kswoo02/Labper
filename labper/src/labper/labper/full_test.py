@@ -252,7 +252,7 @@ def wait_bottles(node, auto, chosen, goals):
 
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
-SCALE_SHOW = re.compile(r"│|비교 \(컵|손목으로 잰|붓기 끝|붓기 목표|컵 무게\(컵|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
+SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
 WORDS = ("auto", "nonstop", "nocheck", "hold", "scale")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
@@ -294,12 +294,14 @@ def ask_cup_scale(goals):
             try:
                 v = float(s)
             except ValueError:
-                print("   숫자로", flush=True)
+                print("   !! 숫자로", flush=True)
                 continue
-            if cup_pour.CUP_G + goals[k] + 10 <= v <= cup_pour.CUP_TOP:
+            if cup_pour.CUP_G <= v <= cup_pour.CUP_TOP:      # 12-17: 적은 값도 받음 (전엔 말없이 다시 물었음: 안내 줄이 scale 화면에서 숨겨짐)
                 out[k] = v
+                if v < cup_pour.CUP_G + goals[k] + 10:
+                    print(f"   !! {k} 컵 {v:.0f} g: 자갈이 모자람 ({cup_pour.CUP_G + goals[k] + 10:.0f} g 이상 필요). 로봇이 재서 붓지 않을 것", flush=True)
                 break
-            print(f"   {cup_pour.CUP_G + goals[k] + 10:.0f}~{cup_pour.CUP_TOP:.0f} g 사이여야 함 (컵 포함, 쏟을 양 + 10 g 이상)", flush=True)
+            print(f"   !! {cup_pour.CUP_G:.0f}~{cup_pour.CUP_TOP:.0f} g 사이로 (컵 포함)", flush=True)
     return out
 
 

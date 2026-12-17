@@ -75,6 +75,7 @@ AGAIN = 20.0                   # 세웠다가 같은 각도로 다시 기울이�
 STAGES = ((40.0, 0.8, 3.0), (20.0, 0.8, 1.5), (10.0, 0.8, 0.8), (-1e9, 0.8, 0.6))   # (남은 양 g 이 이보다 많으면, 그중 이만큼 나오게, 한 번에 올리는 최대 각도)
 CUP_STD = 180.0                # 위 값들을 잰 때 컵에 담긴 자갈 (g, 어림). 이보다 많이 담으면 첫 붓기에서 그만큼 더 나온다고 봄
 RECORDS = ("cup_pour5.csv", "cup_pour6.csv")   # 저울 값이 있는 붓기 기록 (6 부터 컵에 있던 양도 남김)
+TWICE, FINAL_BAND = True, 8.0     # 기준(빈손·컵 든)은 두 번 재서 평균, 멈출지 정하는 측정(목표 - TOL - 이 g 넘으면)도 한 번 더 (12-17 사용자)
 DIP, DIP_V = 10.0, 10.0         # 재기 직전: 세운 자리보다 DIP mm 위로 갔다가 DIP_V mm/s 로 똑바로 내려와 멈춘 뒤 잼 (마지막 움직임을 늘 같게 -> 관절 마찰을 맞춤). 0 = 안 함 (옵션 dip=). 12-16 붓지 않고 잰 흔들림: 안 하면 -8~+11 g (10 번), dip 10 이면 3.7 g 안 (5 번) -> 기본으로
 WAIT, MEAS = 0.5, 2.0          # 로봇으로 무게 재기: 세운 채 멈춰서 적어도 이만큼 기다림, 안정된 뒤 읽는 시간 (s). 까딱하지 않음 (12-16 사용자)
 CALM, CALM_MAX = 3.0, 2.5      # 안정 판단: 최근 0.5 초 평균이 그 앞 0.5 초와 이만큼(g) 안이면 안정. 최대 기다리는 시간 (s) (12-16 사용자: 너무 길다 -> 1 g·10 초에서 줄임)
@@ -215,15 +216,24 @@ def records():
     return out
 
 
+SCALE_SINCE = "20261216_2045"     # 붓는 동안 무게 환산은 재기 전 dip 을 넣은 뒤 기록만으로 (12-17: 예전 기록까지 쓰면 60 g 넘게 부을 때 +3~4 g 많게 읽음,
+                                  # 실행 하나씩 빼고 맞춘 오차 rms 3.84 -> 3.4 g, 90~130 g 은 평균 +3.9 -> -0.8 g)
+
+TWICE_SINCE, TWICE_W = "20261217_1106", 3   # 기준을 두 번 재기 시작한 뒤 기록은 3 배로 (12-17: 그 뒤 16 번이 평균 -2.0 g 적게 읽음.
+                                            # 실행 하나씩 빼고: 1 배 -2.0 / rms 2.7 -> 3 배 -1.3 / 2.3 g)
+
+
 def fit_scale(rows=None):
     """관절 값 -> 저울 값 환산을 지금까지 모인 짝으로 맞춤 -> ((J4 배율, J5 배율, 상수), 평균 오차 g, 짝 수). 저울 = 관절이 되게 하는 것이 목표 (12-16 사용자)
     J2 는 뺌: 11:36 에 36 g 을 80 g 때만큼 크게 읽음. 한 실행씩 빼고 맞춰 본 오차 (8 번 실행): J2 만 21 g, J2+J4 4.9 g, J4+J5 3.9 g"""
     pairs = [((J45[0], J45[1], 1.0), J45[2])]
     for d in records() if rows is None else rows:
+        if (d["run"] or "") < SCALE_SINCE:
+            continue
         if d["j4"] is not None and d["j5"] is not None and d["total"] is not None:
             v, y = (d["j4"], d["j5"], 1.0), d["total"] - EMPTY_G
             if y >= 20.0 and abs(float(np.dot(v, SCALE)) - y) <= 30.0:   # 잘못 넣은 저울 값이나 크게 틀린 측정은 뺌
-                pairs.append((v, y))
+                pairs += [(v, y)] * (TWICE_W if (d["run"] or "") >= TWICE_SINCE else 1)
     if len(pairs) >= 8:
         x, y = np.array([v for v, _ in pairs]), np.array([v for _, v in pairs])
         k = np.linalg.lstsq(x, y, rcond=None)[0]
@@ -311,7 +321,8 @@ def pour_table(rows=None):
                 if n == 1 and d["cup0"] is not None:
                     first.append((d["cup0"], d["deg"], out))
                 elif n > 1 and deep is not None:
-                    over.append((d["deg"] - deep, out))
+                    left = None if run[1]["cup0"] is None else run[1]["cup0"] - (d["total"] - out - EMPTY_G)
+                    over.append((d["deg"] - deep, out, left))       # left: 이번 붓기 전 컵의 자갈 (g)
             if n != 1 and deep is None:
                 break                                           # 첫 붓기 기록이 없는 실행은 순서를 모름
             deep = d["deg"] if deep is None else max(deep, d["deg"])
@@ -339,7 +350,7 @@ def wrist_fit(rows=None):
             pass
     if len(pts) < WRIST_MIN or np.ptp([x for x, _ in pts]) < 50:
         return WRIST_A, WRIST_B, len(pts)
-    b, a = np.polyfit([x for x, _ in pts], [y for _, y in pts], 1)
+    b, a, pts = robust_fit(pts)
     # 기울기는 전부로, 0 점은 최근 WRIST_RECENT 번에 맞춤 (12-17 아침: 같은 180 g 에 J4 가 어제 473~479, 오늘 495~498 -> 하루 사이 +7 g 틀어짐)
     recent = pts[-WRIST_RECENT:]
     a += float(np.mean([y - (b * x + a) for x, y in recent]))
@@ -347,6 +358,25 @@ def wrist_fit(rows=None):
 
 
 LIFT_A, LIFT_B = -0.1462, 24.5    # A 컵 들자마자 무게(컵 포함, g) = A x J2 변화(mNm) + B. 12-17 저울 20 번: J2+J3/13.39 는 rms 12.9 g (오늘 -11~-24), J2 만 6 g
+
+
+def robust_fit(pts):
+    """직선 맞추고, 그 직선에서 OUTLIER_G 넘게 벗어난 점을 빼고 다시 맞춤 -> (기울기, 절편, 쓴 점들)"""
+    pts = list(pts)
+    while True:                                  # 가장 크게 벗어난 점을 하나씩 뺌 (엉뚱한 점 하나가 직선을 끌고 가서 한 번에 못 찾음)
+        x, y = np.array([p[0] for p in pts]), np.array([p[1] for p in pts])
+        b, a = np.polyfit(x, y, 1)
+        if len(pts) <= WRIST_MIN:
+            return float(b), float(a), pts
+        res = []                                 # 그 점을 빼고 맞춘 직선에서 얼마나 벗어났나
+        for i in range(len(pts)):
+            m = np.arange(len(pts)) != i
+            bb, aa = np.polyfit(x[m], y[m], 1)
+            res.append(abs(bb * x[i] + aa - y[i]))
+        i = int(np.argmax(res))
+        if res[i] <= OUTLIER_G:
+            return float(b), float(a), pts
+        pts.pop(i)
 
 
 def lift_fit(rows=None):
@@ -366,20 +396,61 @@ def lift_fit(rows=None):
             pass
     if len(pts) < WRIST_MIN or np.ptp([x for x, _ in pts]) < 200:
         return LIFT_A, LIFT_B, len(pts)
-    b, a = np.polyfit([x for x, _ in pts], [y for _, y in pts], 1)
-    return float(b), float(a), len(pts)
+    b, a, pts = robust_fit(pts)
+    return b, a, len(pts)
+
+
+OUTLIER_G = 40.0                   # 저울과 이보다 크게 다른 비교 줄은 식 맞출 때 뺌
 
 
 def lift_weight(name, log):
     """처음(들자마자) 잰 컵 무게: A 는 J2 직선, 관절 토크가 없거나 B·C 면 pour_move 가 잰 값 그대로"""
     old = getattr(log, "robot_fixed", {}).get(name)
     dtq = getattr(log, "robot_dtq", {}).get(name)
+    if name in ("B", "C"):
+        return old              # 12-17 사용자: 힘 센서 Z 는 -19~+12 g 로 튀어 고침값(lift_offset)이 오히려 +25 g 을 만듦 -> 고치지 않음, 컵이 있는지만 봄
     if name != "A" or not dtq:
         return old
     a, b, n = lift_fit()
     w = a * dtq[1] + b
-    print(f"   들자마자 잰 A 컵 무게 (J2): {w:.0f} g (예전 J2+J3 식 {old if old is None else round(old)} g, 식 저울 {n} 번)", flush=True)
+    print(f"   들자마자 잰 A 컵 무게 (J2): {w:.0f} g (식 저울 {n} 번)", flush=True)
     return round(w, 1)
+
+
+def rt_compare(st, log, svc, n_svc, t_from, t_to):
+    """같은 재는 구간의 RT 토픽 평균을 서비스 값과 나란히 rt_cmp.csv 에 남김 (12-17 사용자: 비교만, 판단에는 안 씀)"""
+    try:
+        from labper import rt_torque
+        rt = rt_torque.get()
+        w = rt.window(t_from, t_to) if rt else None
+        if not w or not svc:
+            return
+        mean, n, sd = w
+        k = st.setdefault("rt_k", 0) + 1
+        st["rt_k"] = k
+        append_csv("rt_cmp.csv", {"실행ID": log.id, "자리": st.get("site"), "몇 번째 잼": k, "서비스 수": n_svc, "RT 수": n,
+                                  **{f"서비스 J{i + 1}(mNm)": r2(svc[i]) for i in range(6)}, **{f"RT J{i + 1}(mNm)": r2(mean[i]) for i in range(6)},
+                                  "RT J4 흔들림(mNm)": r2(sd), "시각": time.strftime("%Y-%m-%d %H:%M:%S")})
+    except Exception:
+        pass
+
+
+def weigh_table(site, lift, wrist, scale, use, twice):
+    """컵 무게 표 (12-17 사용자: 표로). 화면에는 이 표만 (scale 일 때)"""
+    import unicodedata
+
+    def pad(t, n):                          # 한글은 화면에서 두 칸
+        w = sum(2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in t)
+        return t + " " * max(0, n - w)
+
+    def row(name, v):
+        d = "" if scale is None or v is None else f"{v - scale:+.0f}"
+        return f"   │ {pad(name, 18)} │ {'' if v is None else f'{v:.0f}':>4} │ {'' if scale is None else f'{scale:.0f}':>4} │ {d:>4} │"
+    lines = [f"   │ {pad((site or '') + ' 컵 무게(컵 포함)', 18)} │ 로봇 │ 저울 │ 차이 │", "   │" + "-" * 20 + "│------│------│------│",
+             row("들자마자 잰 값", lift), row("손목 J4" + (" <- 각도" if use else " (안 씀)"), wrist)]
+    if twice:
+        lines.append("   │ 기준 두 번 잰 차이: " + ", ".join(f"{k} {v:+.1f} g" for k, v in twice.items()))
+    return "\n".join(lines)
 
 
 def wrist_weigh(st, coef, q0, log):
@@ -397,19 +468,22 @@ def wrist_weigh(st, coef, q0, log):
     sc, robot = st.get("scale_cup"), st.get("cup", 0.0) + CUP_G
     use = dq is None or dq <= WRIST_DQ
     if use:
-        st["cup"] = w4 - CUP_G
+        st["cup"], st["cup_src"] = w4 - CUP_G, "J4"
     print(f"   손목으로 잰 컵 무게 (J4): {w4:.0f} g" + (" <- 이 값으로 각도를 정함" if use else " (자세가 달라 안 씀)")
           + f" | 들자마자 잰 값 {robot:.0f} g" + ("" if sc is None else f" | 저울 {sc:.0f} g")
           + ("" if dq is None else f" | 관절 차이 {dq:.2f}°") + f" | 식 저울 {n} 번", flush=True)
+    print(weigh_table(st.get("site"), robot, w4, sc, use, st.get("twice", {})), flush=True)
+    if sc is not None and no_cup(st.get("site"), log):              # 컵을 못 잡은 실행은 저울 비교를 남기지 않음 (12-17)
+        return
     append_csv("cup_weigh3.csv", {"실행ID": log.id, "자리": st.get("site"), "저울(g)": r2(sc), "지금 값(g)": r2(robot), "손목(g)": r2(w45),
                                   "J4 차이(mNm)": r2(d4), "J5 차이(mNm)": r2(te[4] - t0[4]), "관절 차이 최대(deg)": r2(dq),
                                   "손목 J4(g)": r2(w4), "썼음": "J4" if use else "지금 값", "시각": time.strftime("%Y-%m-%d %H:%M:%S")})
 
 
-def table_first(cup, want, goal, table):
+def table_first(cup, want, goal, table, near=NEAR_CUP):
     """첫 붓기 각도를 표로: 비슷한 컵(±NEAR_CUP)의 첫 붓기들에 직선을 맞춰 want g 이 나올 각도.
     다만 비슷한 컵에서 목표보다 많이 쏟아졌던 각도보다는 0.5° 낮게. 기록이 모자라거나 이상하면 None"""
-    pts = [(deg, out) for c, deg, out in table["first"] if abs(c - cup) <= NEAR_CUP]
+    pts = [(deg, out) for c, deg, out in table["first"] if abs(c - cup) <= near]
     if len(pts) < TABLE_MIN:
         return None
     x, y = np.array([p[0] for p in pts]), np.array([p[1] for p in pts])
@@ -428,17 +502,30 @@ def table_first(cup, want, goal, table):
 SMALL_REM = 12.0                  # 남은 양이 이 이하면 가장 많이 기울인 각도 그대로 다시 기울임 (기록: 중앙 4 g, 많아야 15 g). 12-16 21:01 남은 10 g 에 +0.3° 했더니 16 g 나와 56/50
 
 
+HEAVY_LEFT = 170.0                # 컵에 남은 자갈이 이 이상(컵 포함 약 190 g)일 때만 한 번 최대를 늘림 (가벼운 컵은 +2° 에 24~42 g 쏟아짐)
+NEAR_CAP = 1.6                    # 비슷한 컵 기록으로 정했을 때 남은 양별 한 번 최대(STAGES)를 이만큼 늘림
+NEAR_LEFT, NEAR_MIN = 40.0, 8     # 두 번째부터: 컵에 남은 자갈이 ±40 g 안인 기록이 8 개 넘으면 그것만으로 표
+BIG_GOT, BIG_BACK = 30.0, 0.5     # 12-17: 같은 각도로 다시 기울일 때 바로 앞이 30 g 넘었으면 10, 12, 16, 17 g (B 10:45 +10, 11:06 +8 넘침), 30 g 아래면 중앙 6 g -> 0.5° 덜
 SMALL_GOT = 4.0                   # 같은 각도로 다시 기울였는데 이보다 적게 나왔으면 다음엔 +STEP_MIN (12-16 21:44 같은 각도 3, 1, 2 g 으로 세 번 헛붓기)
 
 
-def table_next(deep, want, table, rem=None, last=None):
+def table_next(deep, want, table, rem=None, last=None, left=None, info=None):
     """두 번째부터: 가장 많이 기울인 각도(deep)보다 몇 ° 더 기울이면 want g 이 나오는지 표에서.
     남은 양이 적으면 deep 그대로, 단 바로 앞(last=(각도, 나온 g))이 deep 에서 SMALL_GOT 보다 적게 나왔으면 +STEP_MIN"""
     if rem is not None and rem <= SMALL_REM:
         if last and last[0] >= deep - 0.2 and last[1] < SMALL_GOT:
             return deep + STEP_MIN
+        if last and last[0] >= deep - 0.2 and last[1] >= BIG_GOT:
+            return deep - BIG_BACK          # 바로 앞에서 많이 쏟아졌으면 같은 각도는 10~17 g 이 또 나옴 -> 조금 덜 기울임
         return deep
-    pts = [(dx, out) for dx, out in table["over"] if 0.0 <= dx <= STEP_TOP + 1.0]
+    pts = [(p[0], p[1]) for p in table["over"] if 0.0 <= p[0] <= STEP_TOP + 1.0]
+    if left is not None:                                        # 컵에 남은 자갈이 비슷한 기록만 (12-17: 190 g 넘는 컵은 +1° 미만이면 중앙 5 g)
+        near = [(p[0], p[1]) for p in table["over"] if 0.0 <= p[0] <= STEP_TOP + 1.0 and len(p) > 2 and p[2] is not None
+                and abs(p[2] - left) <= NEAR_LEFT]
+        if len(near) >= NEAR_MIN:
+            pts = near
+            if info is not None:
+                info["near"] = len(near)
     if len(pts) >= TABLE_MIN:
         b, a = np.polyfit([p[0] for p in pts], [p[1] for p in pts], 1)
         if b <= 1.0:
@@ -510,11 +597,35 @@ def full_coords():
 CUP_TOP = 300.0 + CUP_G          # 컵+자갈로 받아들이는 가장 큰 무게 (g, 컵 포함)
 
 
+PRESENT_G = 20.0                  # 들자마자 잰 값이 컵 무게 + 이만큼보다 적으면 컵이 비었거나 없다고 봄 (B 처음 무게는 날마다 10~20 g 흘러감)
+
+
+def cup_low(cup_g, goal):
+    """손목 J4 로 잰 컵 무게(컵 포함)로 자갈이 모자란지: 쏟을 양 + 10 g 보다 적으면 글, 아니면 None"""
+    low = max(40.0, goal + 10.0) + CUP_G
+    return None if cup_g >= low else f"자갈이 모자람 (손목으로 잰 컵 무게 {cup_g:.0f} g < {low:.0f} g, 컵 포함)"
+
+
+HELD_MM = 40.0                    # 잡은 폭이 이보다 좁으면 컵을 못 잡았다고 봄 (컵을 잡으면 54~56 mm, 12-17 10:43 빈손 0.5 mm)
+
+
+def no_cup(name, log):
+    """컵을 못 잡은 것 같으면 그 이유 글, 아니면 None. 그런 실행은 저울 비교 줄을 남기지 않음
+    (12-17 사용자: 10:43 빈손 줄 '저울 200 / 30 g' 이 B 고침값을 +66 g 으로 끌어올림)"""
+    w = getattr(log, "grip", {}).get(name)
+    raw = getattr(log, "robot_fixed", {}).get(name)
+    if w is not None and w < HELD_MM:
+        return f"잡은 폭 {w:.1f} mm"
+    if raw is not None and raw < CUP_G + PRESENT_G:
+        return f"들자마자 잰 값 {raw:.0f} g"
+    return None
+
+
 def start_weight(measured, goal):
     """컵+자갈 무게 (컵 포함 g) 를 정함. 든 직후 로봇이 잰 값(measured)만 씀 (12-16 사용자: 입력값·기본값 없앰).
     그 값이 없거나 말이 안 되면(쏟을 양보다 10 g 넘게 안 들었거나 너무 무거움) 무게는 None: 기본값으로 대신하지 않고 붓지 않음 (12-16 사용자).
     -> (무게 또는 None, 어디서 왔나 또는 왜 못 쓰나 글)"""
-    low = max(40.0, goal + 10.0) + CUP_G
+    low = PRESENT_G + CUP_G         # 12-17 사용자: 자갈이 모자란지는 손목 J4 로 (cup_low). 여기서는 컵이 있는지만
     if measured is not None and low <= measured <= CUP_TOP:
         return measured, "로봇이 든 직후 잰 값"
     if measured is None and os.environ.get("LABPER_VIRTUAL_DEMO") == "1":     # 12-17 GIF 용: 가상 로봇은 힘을 못 읽어서 시연 값 (실제 값 아님). 환경변수 없으면 아래대로
@@ -551,7 +662,10 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
                 log.cups[name] = new_state(site=name, ok=False, before=before, why=src)
                 return
             print(f"   {name} 컵 무게(컵 포함) {w:.0f} g: {src}", flush=True)
-            if scale is not None and scale.get(name) is not None:
+            miss = no_cup(name, log)
+            if miss and scale is not None and scale.get(name) is not None:
+                print(f"   컵을 못 잡은 것 같아 ({miss}) 저울 비교를 남기지 않음", flush=True)
+            if not miss and scale is not None and scale.get(name) is not None:
                 d = w - scale[name]
                 print(f"   비교 (컵 포함): 저울 {scale[name]:.0f} g | 로봇 {w:.0f} g | 차이 {d:+.0f} g ({'목표 안' if abs(d) <= GOAL_ERR else '목표 벗어남'}, 목표 ±{GOAL_ERR:g})", flush=True)
                 append_csv("cup_weigh.csv", {"실행ID": log.id, "자리": name, "저울(g)": r2(scale[name]), "로봇(g)": r2(w), "차이(g)": r2(d),
@@ -559,7 +673,8 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
                 dtq = getattr(log, "robot_dtq", {}).get(name)       # 컵 무게 재는 방법을 고르려고: 빈손 -> 든 뒤 관절 토크 변화 (12-16 사용자)
                 if dtq:
                     append_csv("cup_weigh2.csv", {"실행ID": log.id, "자리": name, "저울(g)": r2(scale[name]), "로봇(g)": r2(w),
-                                                  **{f"J{k + 1} 변화(mNm)": r2(dtq[k]) for k in range(6)}, "시각": time.strftime("%Y-%m-%d %H:%M:%S")})
+                                                  **{f"J{k + 1} 변화(mNm)": r2(dtq[k]) for k in range(6)}, "시각": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                                  "원래(g)": r2(getattr(log, "robot_fixed", {}).get(name))})
             log.cups[name] = new_state(cup=w - CUP_G, site=name, ok=False, before=before,
                                        scale_cup=None if scale is None else scale.get(name), **getattr(log, "empty_ref", {}).get(name, {}))
         st = log.cups[name]
@@ -574,7 +689,7 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
         ref = {}
         make_probe(node, log, goals[name], ref, GRIP_TO_LIP, alone=False)(empty=True, **kw)
         log.empty_ref = getattr(log, "empty_ref", {})
-        log.empty_ref[name] = {k: ref[k] for k in ("t_empty", "q_empty") if k in ref}
+        log.empty_ref[name] = {k: ref[k] for k in ("t_empty", "q_empty", "twice") if k in ref}
 
     with full_coords():
         pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=True,
@@ -691,13 +806,28 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
                 time.sleep(0.05)
             waited = WAIT + time.monotonic() - t0
             print(f"   {'안정됨' if calm else '!! 다 안정되지 않았지만 그대로 잼'} ({waited:.1f} 초 기다림) -> {MEAS:g} 초 재는 중", flush=True)
-            vals, end = [], time.monotonic() + MEAS
+            vals, start = [], time.monotonic()
+            end = start + MEAS
             while time.monotonic() < end:
                 v = read()
                 if v:
                     vals.append(v)
                 time.sleep(0.05)
-            return [trim_mean(list(v)) for v in zip(*vals)] if vals else None
+            out = [trim_mean(list(v)) for v in zip(*vals)] if vals else None
+            rt_compare(st, log, out, len(vals), start, time.monotonic())
+            return out
+
+        def twice(what):
+            """기준은 두 번 재서 평균 (실행마다 공통으로 틀리는 부분이 기준 한 번에서 옴, 12-17 분석: 실행 평균 sd 3.0 g / 실행 안 2.3 g)"""
+            a = torque()
+            b = torque() if TWICE else None
+            if a is None or b is None:
+                return a or b
+            d = (b[3] - a[3]) * coef[0] + (b[4] - a[4]) * coef[1]
+            print(f"   {what} 두 번 잰 차이 {d:+.1f} g -> 평균", flush=True)
+            st.setdefault("twice", {})[what] = d
+            append_csv("double_meas.csv", {"실행ID": log.id, "자리": st.get("site"), "무엇": what, "차이(g)": r2(d), "시각": time.strftime("%Y-%m-%d %H:%M:%S")})
+            return [(x + y) / 2 for x, y in zip(a, b)]
 
         def slipped():
             w0 = log.grip.get(st.get("site", SITE))
@@ -713,12 +843,14 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             except Exception:
                 return None
 
+        rows = records()
+        coef, err, num = fit_scale(rows)                         # twice() 가 씀 (빈손 기준에서도)
         if empty:
             # 손목으로 컵 무게 재기 (12-16 사용자): 빈손으로 컵을 들고 잴 때와 똑같이 60° 기울였다 세우고 잼
             print("   빈손 기준 재기 (손목 J4 컵 무게용): 60° 까지 기울였다 세움", flush=True)
             move(cup_pose(pos, PRE, length), MOVE_V, LIN_MOVE, f"{PRE:g}° 들르기")
             move(pos, MOVE_V, LIN_MOVE, "세우기")
-            st["t_empty"], st["q_empty"] = torque(), joints()
+            st["t_empty"], st["q_empty"] = twice("빈손 기준"), joints()
             return
 
         back()
@@ -731,8 +863,6 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             print("   !! 부을 수 있는 각도까지 못 가서 기울이지 않고 컵을 되돌려 놓음", flush=True)
             st["why"] = f"길 검사 실패: {bad}"
             return
-        rows = records()
-        coef, err, num = fit_scale(rows)
         print(f"   관절 -> 저울 환산: 짝 {num} 개로 맞춤, 평균 오차 ±{err:.0f} g", flush=True)
         if check:
             got = []
@@ -760,8 +890,13 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             print("   기준 무게 재기: 60° 까지 한 번 기울였다 세움 (처음 한 번만)", flush=True)
             move(cup_pose(pos, PRE, length), MOVE_V, LIN_MOVE, f"{PRE:g}° 들르기")
             move(pos, MOVE_V, LIN_MOVE, "세우기")
-            st["t0"] = torque()
+            st["t0"] = twice("기준")
             wrist_weigh(st, coef, joints(), log)
+            low = cup_low(st["cup"] + CUP_G, goal)       # 손목 J4 를 못 썼으면 들자마자 잰 값으로 (예전처럼)
+            if low:
+                print(f"   !! {low}. 붓지 않고 제자리로", flush=True)
+                st["why"] = low
+                return
         model, cup = learn(rows), st.get("cup", CUP_STD)
         table = pour_table(rows)
         print(f"   각도 식: 첫 붓기 기록 {model['n1']} 개, 그다음 붓기 기록 {model['n2']} 개로 고침 | 컵 {cup + CUP_G:.0f} g (컵 포함)", flush=True)
@@ -773,13 +908,20 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             hi = min(top, max(FIRST_MAX, st["deep"] + STEP_MAX))
             rem = goal - st["est"]
             if n == 1:
-                t = table_first(cup, rem - max(SHORT_MIN, SHORT * rem), goal, table)
-                rec = recommend(n, st["pick"], st["gain"], rem, cup, model) if t is None else t
-                how = "예전 식" if t is None else f"표 (비슷한 컵 첫 붓기 {sum(abs(x[0] - cup) <= NEAR_CUP for x in table['first'])} 번)"
+                want = rem - max(SHORT_MIN, SHORT * rem)
+                t = table_first(cup, want, goal, table)
+                how = f"표 (비슷한 컵 첫 붓기 {sum(abs(x[0] - cup) <= NEAR_CUP for x in table['first'])} 번)"
+                if t is None:               # 12-17 사용자: 예전 식은 잘 안 됨 -> 비슷한 컵 기록이 모자라면 모든 컵 첫 붓기 기록으로
+                    t = table_first(cup, want, goal, table, near=1e9)
+                    how = f"표 (모든 컵 첫 붓기 {len(table['first'])} 번)"
+                rec = recommend(n, st["pick"], st["gain"], rem, cup, model) if t is None else t   # 기록이 거의 없을 때만 (예전 식)
+                how = "예전 식" if t is None else how
             else:
                 part, cap = next((p, c) for lo, p, c in STAGES if rem > lo)
-                rec = min(table_next(st["deep"], part * rem, table, rem, (st["pick"], st["gain"])), st["deep"] + max(STEP_MIN, cap))   # 남은 양에 따른 한 번 최대 (12-16 21:10 남은 24 g 에 +2.2° 해서 40 g 쏟아짐)
-                how = f"표 (가장 많이 기울인 {st['deep']:.1f}° 보다 +{rec - st['deep']:.1f}°" + (", 남은 양이 적어 같은 각도" if rec == st["deep"] else ", 앞에서 거의 안 나와 조금 더" if rem <= SMALL_REM else "") + ")"
+                info = {}
+                rec = table_next(st["deep"], part * rem, table, rem, (st["pick"], st["gain"]), cup - st["est"], info)
+                rec = min(rec, st["deep"] + max(STEP_MIN, cap * (NEAR_CAP if info.get("near") and cup - st["est"] >= HEAVY_LEFT else 1.0)))   # 남은 양에 따른 한 번 최대 (12-16 21:10 남은 24 g 에 +2.2° 해서 40 g 쏟아짐). 비슷한 컵 기록이면 넉넉히   # 남은 양에 따른 한 번 최대 (12-16 21:10 남은 24 g 에 +2.2° 해서 40 g 쏟아짐)
+                how = (f"비슷한 컵 기록 {info['near']} 번, " if info.get("near") else "") + f"표 (가장 많이 기울인 {st['deep']:.1f}° 보다 +{rec - st['deep']:.1f}°" + (", 남은 양이 적어 같은 각도" if rec == st["deep"] else ", 앞에서 거의 안 나와 조금 더" if rem <= SMALL_REM else "") + ")"
             rec = max(PRE + 1, min(hi, rec))
             c = round(rec, 1)                                   # 각도는 묻지 않고 알아서 (12-16 사용자)
             guess = predict(n, c, st["pick"], st["gain"], max(0.0, cup - st["est"]), cup, model)
@@ -800,6 +942,14 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             back()
             t = torque()
             robot = None if t is None or st["t0"] is None else (t[3] - st["t0"][3]) * coef[0] + (t[4] - st["t0"][4]) * coef[1] + coef[2]
+            st["once"] = None
+            if robot is not None and robot >= goal - TOL - FINAL_BAND:   # 멈출지 정하는 측정은 한 번 더 재서 평균 (12-17 사용자)
+                t2 = torque()
+                if t2 is not None:
+                    st["once"] = robot
+                    t = [(x + y) / 2 for x, y in zip(t, t2)]
+                    robot = (t[3] - st["t0"][3]) * coef[0] + (t[4] - st["t0"][4]) * coef[1] + coef[2]
+                    print(f"   목표 근처라 한 번 더 잼: {st['once'] + tare:.0f} -> 평균 {robot + tare:.0f} g (병 포함)", flush=True)
             print(f"   {n}번 {a:.1f}° | 로봇이 잰 받는 병 무게 (병 포함): " + ("못 읽음" if robot is None else f"약 {robot + tare:.0f} g (±{err:.0f})"), flush=True)
             sc, s = None, "r"
             if alone and not real:
@@ -840,7 +990,7 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
                 break
             now = sc - tare if sc is not None else None if robot is None else max(st["est"], robot)   # 지금까지 나온 양: 저울 값이 있으면 저울, 없으면 로봇
             gain = None if now is None else now - st["est"]
-            row = {"실행ID": log.id, "단계": n, "목표(g)": goal, "컵 처음(g)": r2(cup), "붓기 전 컵(g)": r2(cup - st["est"]), "추천(deg)": r2(rec), "예상 양(g)": r2(guess), "고른 각도(deg)": r2(c),
+            row = {"실행ID": log.id, "자리": st.get("site", SITE), "단계": n, "목표(g)": goal, "컵 처음(g)": r2(cup), "붓기 전 컵(g)": r2(cup - st["est"]), "추천(deg)": r2(rec), "예상 양(g)": r2(guess), "고른 각도(deg)": r2(c),
                                         "실제 각도(deg)": r2(a), "안전장치": "예" if cut else "아니오", "미끄러짐": "예" if slip else "아니오",
                                         "로봇 누적(g)": r2(robot), **{f"J{k + 1} 변화(mNm)": None if robot is None else r2(t[k] - st["t0"][k]) for k in range(6)}, "저울 총(g)": r2(None if sc is None else sc - st.get("before", 0.0)), "이번에 나온 양(g)": r2(gain), "판단": "저울" if sc is not None else "로봇", "잡는 힘(N)": GRIP_N,
                                         "up": LIP_UP, "back": LIP_BACK}

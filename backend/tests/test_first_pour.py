@@ -105,3 +105,33 @@ def test_lift_fit_needs_a_rows_over_a_wide_range():
     a, b, n = cup_pour.lift_fit(rows)
     assert n == 5 and abs(a + 0.1) < 1e-6 and abs(b - 30) < 1e-6
     assert cup_pour.lift_fit([dict(r, 자리="B") for r in rows])[:2] == (cup_pour.LIFT_A, cup_pour.LIFT_B)
+
+
+def test_table_next_uses_records_of_similar_cups():
+    light = [(1.0, 25.0, 100.0)] * 10
+    heavy = [(1.0, 5.0, 200.0)] * 10
+    t = {"first": [], "over": [(0.5, 10.0, 100.0)] * 10 + [(0.5, 2.0, 200.0)] * 10 + light + heavy}
+    info = {}
+    a = cup_pour.table_next(90.0, 15.0, t, rem=30, left=200.0, info=info)
+    b = cup_pour.table_next(90.0, 15.0, t, rem=30, left=100.0)
+    assert info["near"] == 20 and a > b
+
+
+def test_fits_ignore_a_wild_row():
+    good = [{"J4 차이(mNm)": str(x), "저울(g)": str(0.4 * x)} for x in (300, 350, 400, 450, 500, 550)]
+    a, b, n = cup_pour.wrist_fit(good + [{"J4 차이(mNm)": "20", "저울(g)": "200"}])
+    assert n == 6 and abs(a - 0.4) < 1e-6
+
+
+def test_table_next_backs_off_after_big_pour():
+    from labper import cup_pour as c
+    t = {"over": []}
+    assert c.table_next(95.5, 8, t, rem=8, last=(95.5, 42.0)) == 95.5 - c.BIG_BACK
+    assert c.table_next(95.5, 8, t, rem=8, last=(95.5, 12.0)) == 95.5
+    assert c.table_next(95.5, 8, t, rem=8, last=(95.5, 2.0)) == 95.5 + c.STEP_MIN
+
+
+def test_first_pour_falls_back_to_all_cups_before_old_formula():
+    t = {"first": [(300.0, 90.0 + i, 10.0 + 10 * i) for i in range(5)], "over": []}
+    assert cup_pour.table_first(100.0, 30.0, 100.0, t) is None              # 비슷한 컵 없음
+    assert abs(cup_pour.table_first(100.0, 30.0, 100.0, t, near=1e9) - 92.0) < 1e-6

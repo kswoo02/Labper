@@ -103,9 +103,12 @@ def test_wipe_speed_is_350_unless_given():
 
 
 def test_scale_option_asks_cup_weights(monkeypatch):
-    answers = iter(["abc", "50", "190", ""])
+    answers = iter(["abc", "5", "190", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert full_test.ask_cup_scale({"A": 50.0, "C": 50.0}) == {"A": 190.0, "C": None}
+    answers2 = iter(["50"])                   # 12-17: 모자란 값도 받고 경고만 (전엔 말없이 다시 물었음)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers2))
+    assert full_test.ask_cup_scale({"A": 100.0}) == {"A": 50.0}
 
 
 def test_scale_pours_ask_the_scale_instead_of_running_alone():
