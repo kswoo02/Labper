@@ -75,7 +75,7 @@ AGAIN = 20.0                   # 세웠다가 같은 각도로 다시 기울이�
 STAGES = ((40.0, 0.8, 3.0), (20.0, 0.8, 1.5), (10.0, 0.8, 0.8), (-1e9, 0.8, 0.6))   # (남은 양 g 이 이보다 많으면, 그중 이만큼 나오게, 한 번에 올리는 최대 각도)
 CUP_STD = 180.0                # 위 값들을 잰 때 컵에 담긴 자갈 (g, 어림). 이보다 많이 담으면 첫 붓기에서 그만큼 더 나온다고 봄
 RECORDS = ("cup_pour5.csv", "cup_pour6.csv")   # 저울 값이 있는 붓기 기록 (6 부터 컵에 있던 양도 남김)
-TWICE, FINAL_BAND = True, 8.0     # 기준(빈손·컵 든)은 두 번 재서 평균, 멈출지 정하는 측정(목표 - TOL - 이 g 넘으면)도 한 번 더 (12-17 사용자)
+TWICE, FINAL_BAND = True, 8.0     # 빈손 기준은 저울로 비교할 때만 두 번 재서 평균 (컵 든 기준은 늘 한 번), 멈출지 정하는 측정(목표 - TOL - 이 g 넘으면)도 한 번 더 (12-17 사용자)
 DIP, DIP_V = 10.0, 10.0         # 재기 직전: 세운 자리보다 DIP mm 위로 갔다가 DIP_V mm/s 로 똑바로 내려와 멈춘 뒤 잼 (마지막 움직임을 늘 같게 -> 관절 마찰을 맞춤). 0 = 안 함 (옵션 dip=). 12-16 붓지 않고 잰 흔들림: 안 하면 -8~+11 g (10 번), dip 10 이면 3.7 g 안 (5 번) -> 기본으로
 WAIT, MEAS = 0.5, 2.0          # 로봇으로 무게 재기: 세운 채 멈춰서 적어도 이만큼 기다림, 안정된 뒤 읽는 시간 (s). 까딱하지 않음 (12-16 사용자)
 CALM, CALM_MAX = 3.0, 2.5      # 안정 판단: 최근 0.5 초 평균이 그 앞 0.5 초와 이만큼(g) 안이면 안정. 최대 기다리는 시간 (s) (12-16 사용자: 너무 길다 -> 1 g·10 초에서 줄임)
@@ -828,9 +828,10 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             return out
 
         def twice(what):
-            """기준은 두 번 재서 평균 (실행마다 공통으로 틀리는 부분이 기준 한 번에서 옴, 12-17 분석: 실행 평균 sd 3.0 g / 실행 안 2.3 g)"""
+            """기준을 잼. 두 번 재면 평균 (실행마다 공통으로 틀리는 부분이 기준 한 번에서 옴, 12-17 분석: 실행 평균 sd 3.0 g / 실행 안 2.3 g)"""
             a = torque()
-            b = torque() if TWICE and not (empty and alone) else None      # 빈손 기준은 평소 한 번만 (컵 무게에만 씀, 두 번의 차이 sd 1.4 g. 12-17 사용자)
+            b = torque() if TWICE and empty and not alone else None      # 컵 든 기준은 늘 한 번만 (scale 도: 평소와 같은 방법을 저울과 비교하려고). 빈손 기준은 scale 일 때만 두 번 (12-17 사용자.
+            #   같은 붓기에서 첫 번째만 2.8 g, 두 번 평균 2.7 g 로 거의 같음: docs/2026-12-17-cup-weight-improvement.md 4 장)
             if a is None or b is None:
                 return a or b
             d = (b[3] - a[3]) * coef[0] + (b[4] - a[4]) * coef[1]
@@ -1061,9 +1062,10 @@ def check_start(node):
 
 def method_name():
     """무게 재는 방법 이름 -> cup_pours.method. 재는 방법을 바꾸면 여기 이름도 새로 정할 것 (12-17 사용자: 방법별로 비교)
+    "dip+기준1번": 컵 든 기준을 한 번만 잼 (12-17 저녁부터). 예전 "dip" 과는 목표 근처에서 한 번 더 재는 것이 다름
     예전 기록: "dip 없음" (~12-16 19:18), "dip" (~12-17 10:57), "dip+기준2번" (12-17 11:06~)"""
     dip = "dip 없음" if DIP <= 0 else "dip" if DIP == 10.0 else f"dip{DIP:g}"
-    return dip + ("+기준2번" if TWICE else "")
+    return dip + "+기준1번"
 
 
 def save_db(row, st, **more):

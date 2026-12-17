@@ -36,13 +36,11 @@ def test_old_table_gets_method_and_keeps_rows(tmp_path, monkeypatch):
 def test_names_and_save(tmp_path, monkeypatch):
     cup_pour = pytest.importorskip("labper.cup_pour")
     monkeypatch.setenv("RD2_POUR_DB", str(tmp_path / "pour.db"))
-    assert cup_pour.method_name() == "dip+기준2번"
+    assert cup_pour.method_name() == "dip+기준1번"
     cup_pour.save_db(ROW, {"site": "C"}, real=1)
-    assert read(str(tmp_path / "pour.db"))[0]["method"] == "dip+기준2번"
-    monkeypatch.setattr(cup_pour, "TWICE", False)
-    assert cup_pour.method_name() == "dip"
+    assert read(str(tmp_path / "pour.db"))[0]["method"] == "dip+기준1번"
     monkeypatch.setattr(cup_pour, "DIP", 0.0)
-    assert cup_pour.method_name() == "dip 없음"
+    assert cup_pour.method_name() == "dip 없음+기준1번"
 
 
 def test_postgres_has_cup_pours():
