@@ -67,6 +67,17 @@ def last_alarm(node):
     return f"알람 {a.index}" + (f" {ALARMS[a.index]}" if a.index in ALARMS else "") + (f" ({text})" if text else "")
 
 
+def where(dr):
+    """멈춘 자리 글 (12-17: 충돌 감지가 어디서 났는지 찾기 위해). 못 읽으면 '' (이 때문에 복구가 막히지 않게)"""
+    try:
+        p = dr.get_current_posx()[0]
+        q = dr.get_current_posj()
+        return (f"   멈춘 자리: X {p[0]:.1f}, Y {p[1]:.1f}, Z {p[2]:.1f} | 관절 "
+                + " ".join(f"{float(v):.1f}" for v in q[:6]) + "\n")
+    except Exception:
+        return ""
+
+
 def stopped(dr):
     return dr.get_robot_state() in STOPPED
 
@@ -77,6 +88,7 @@ def recover(node, dr, what):
     control = node.create_client(SetRobotControl, "dsr_controller2/system/set_robot_control")
     st = dr.get_robot_state()
     print(f"\n!! {what} 중 로봇이 멈춤: {STATES.get(st, st)}  {last_alarm(node)} !!\n"
+          f"{where(dr)}"
           f"   충돌이면 사람·물건을 로봇에서 떼어 내세요. 그리퍼는 잡은 채 그대로 둠", flush=True)
     while True:
         wait_answer(what)

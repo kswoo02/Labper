@@ -39,3 +39,13 @@ def test_screen_waits_for_the_file(name, tmp_path, monkeypatch, capsys):
     assert not t.is_alive() or t.finished.is_set()
     assert not path.exists()
     assert "[RESUME_WAIT] 관절 이동" in capsys.readouterr().out
+
+
+def test_stop_place_is_shown_and_never_blocks_recovery():
+    """멈춘 자리를 남김 (12-17). 못 읽어도 복구는 그대로 할 수 있게 빈 글"""
+    from types import SimpleNamespace
+    mod = load("labper")
+    dr = SimpleNamespace(get_current_posx=lambda: ([611.0, 221.4, 98.25, 0, 0, 0], 2), get_current_posj=lambda: [1, 2, 3, 4, 5, 6])
+    assert "Z 98.2" in mod.where(dr) and "관절 1.0 2.0" in mod.where(dr)
+    for bad in (lambda: 0, lambda: None, lambda: (_ for _ in ()).throw(RuntimeError("답 없음"))):
+        assert mod.where(SimpleNamespace(get_current_posx=bad, get_current_posj=bad)) == ""

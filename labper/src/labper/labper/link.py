@@ -8,6 +8,7 @@
 #   labper 는 움직임을 amovej·amovel(보내고 바로 답이 옴)로만 하므로 긴 동작이 이 시간에 걸리지 않음.
 #     movej·movel 처럼 끝날 때까지 답이 없는 함수를 새로 쓰면 여기 걸림
 # ============================================================
+import os
 import time
 
 import rclpy
@@ -93,8 +94,32 @@ def connections(node, srv_name):
     return max(names, node.count_services(srv_name))
 
 
+def frozen(proc="/proc"):
+    """이 PC 에서 Ctrl+Z 로 얼어 있는 로봇 연결(bringup)의 프로세스 번호 (부모 launch 까지). 같은 ROS_DOMAIN_ID 만.
+    12-17 18:40 실제: 얼어 있는 것이 로봇 연결을 잡은 채 답을 안 해, 새로 켠 것이 있어도 프로그램이 계속 기다림. 노드 목록에는 하나로 보였음"""
+    out = []
+    for pid in filter(str.isdigit, os.listdir(proc)):
+        try:
+            with open(os.path.join(proc, pid, "cmdline"), "rb") as f:
+                if not os.path.basename(f.read().split(b"\0")[0]) == b"ros2_control_node":
+                    continue
+            with open(os.path.join(proc, pid, "stat")) as f:
+                state, parent = f.read().rsplit(")", 1)[1].split()[:2]
+            with open(os.path.join(proc, pid, "environ"), "rb") as f:
+                env = dict(e.split(b"=", 1) for e in f.read().split(b"\0") if b"=" in e)
+        except (OSError, ValueError, IndexError):
+            continue                                  # 그 사이 꺼졌거나 다른 사람의 프로그램
+        if state == "T" and env.get(b"ROS_DOMAIN_ID", b"0").decode() == os.environ.get("ROS_DOMAIN_ID", "0"):
+            out += [int(pid)] + ([int(parent)] if int(parent) > 1 else [])
+    return out
+
+
 def guard(node, dr):
     global _checked
+    ice = frozen()
+    if ice:
+        raise LinkLost(f"얼어 있는 로봇 연결(bringup)이 남아 있음 (Ctrl+Z 로 멈춘 것): kill -9 {' '.join(map(str, ice))} 로 끄고, "
+                       "sodreal 을 껐다 하나만 다시 켤 것. 끌 때는 Ctrl+C")
     if not isinstance(dr.rclpy, _Rclpy):
         dr.rclpy = _Rclpy()
     for key, cli in list(vars(dr).items()):
