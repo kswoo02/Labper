@@ -49,3 +49,13 @@ def test_postgres_has_cup_pours():
     assert any("cup_pours" in s and '"method" text' in s and "pc, run_id, site, step" in s for s in pg_sink.schema_sql())
     sql, args = pg_sink.table_row_args("cup_pours", {"run_id": "r", "site": "A", "step": 1, "method": "dip"}, "pc")
     assert "INSERT INTO cup_pours" in sql and args == ["pc", "r", "A", 1, "dip"]
+
+
+def test_import_survives_wrong_header(tmp_path):
+    """12-17 handover_runs.csv: 칸이 늘었는데 머리줄이 옛것이라 pg_import 전체가 멈췄음"""
+    from labper import pg_import
+    f = tmp_path / "x.csv"
+    f.write_text("a,b\n1\n1,2\n1,2,3\n", encoding="utf-8-sig")
+    rows = pg_import._csv_rows(str(f))
+    assert rows == [{"a": "1"}, {"a": "1", "b": "2"}, {"a": "1", "b": "2"}]
+    assert all(pg_sink.row_hash(r) for r in rows)

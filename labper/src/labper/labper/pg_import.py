@@ -46,7 +46,12 @@ def _csv_files():
 
 def _csv_rows(path):
     with open(path, newline="", encoding="utf-8-sig") as fp:
-        return list(csv.DictReader(fp))
+        rows = list(csv.DictReader(fp))
+    over = sum(1 for r in rows if None in r)
+    if over:                                 # 머리줄보다 칸이 많은 줄: 넘친 값은 이름을 몰라 못 올림 (하나 때문에 전체가 멈추지 않게, 12-17)
+        print(f"  !! {os.path.basename(path)}: {over} 줄이 머리줄보다 칸이 많음 -> 넘친 칸은 빼고 올림. 머리줄을 고칠 것", flush=True)
+    # 칸이 모자란 옛 줄은 없는 칸을 뺌: 전에 올린 줄과 해시가 같아 중복되지 않음
+    return [{k: v for k, v in r.items() if k is not None and v is not None} for r in rows]
 
 
 def _send_many(con, cur, sql_args):
