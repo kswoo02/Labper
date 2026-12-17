@@ -47,14 +47,10 @@ def run_cups(monkeypatch, weights, scale=None, grip=None):
         return poured, str(e)
 
 
-def test_unknown_weight_stops_instead_of_guessing(monkeypatch):
-    """저울 시험 (scale): 들자마자 잰 값으로 시작"""
-    S = {"A": None, "C": None}
-    assert run_cups(monkeypatch, {"A": 190.0, "C": 207.0}, S) == ([("A", 172.0), ("C", 189.0)], "")
-    poured, err = run_cups(monkeypatch, {"A": 190.0, "C": 29.0}, S)
-    assert poured == [("A", 172.0)] and "C: 컵 무게를 모름" in err
-    poured, err = run_cups(monkeypatch, {"C": 207.0}, S)              # 앞 컵을 못 재면 뒤 컵도 안 부음
-    assert poured == [] and "A: 컵 무게를 모름" in err and "C: 안 부음" in err
+def test_scale_run_also_skips_the_lift_weight(monkeypatch):
+    """12-17 20:40 사용자: scale 시험에서도 들자마자 안 잼 -> 무게는 손목 J4 가 정하고, 저울 컵 무게는 비교용으로만 남김"""
+    monkeypatch.delenv("LABPER_VIRTUAL_DEMO", raising=False)
+    assert run_cups(monkeypatch, {"A": 190.0}, {"A": 200.0, "C": None}, grip={"A": 54.0, "C": 52.0}) == ([("A", None), ("C", None)], "")
 
 
 def test_normal_run_skips_the_lift_weight(monkeypatch):
@@ -65,8 +61,8 @@ def test_normal_run_skips_the_lift_weight(monkeypatch):
     assert poured == [] and "A: 컵을 못 잡은 것 같음" in err
 
 
-@pytest.mark.parametrize("scale, want", [(None, False), ({"A": None}, True)])
-def test_lift_weigh_only_with_scale(monkeypatch, scale, want):
+@pytest.mark.parametrize("scale, want", [(None, False), ({"A": None}, False)])
+def test_lift_weigh_never(monkeypatch, scale, want):
     from types import SimpleNamespace
     seen = {}
     monkeypatch.setattr(cup_pour.pour_move, "run", lambda *a, **k: seen.update(k))

@@ -135,3 +135,33 @@ def test_first_pour_falls_back_to_all_cups_before_old_formula():
     t = {"first": [(300.0, 90.0 + i, 10.0 + 10 * i) for i in range(5)], "over": []}
     assert cup_pour.table_first(100.0, 30.0, 100.0, t) is None              # 비슷한 컵 없음
     assert abs(cup_pour.table_first(100.0, 30.0, 100.0, t, near=1e9) - 92.0) < 1e-6
+
+
+def test_site_that_pours_more_first_aims_lower():
+    """12-17: C 는 첫 붓기에서 예상보다 많이 나옴 -> 그만큼 적게 겨냥. 적게 나오는 자리와 기록이 적은 자리는 그대로"""
+    def rows(site, gaps):
+        return [{"site": site, "n": 1.0, "ok": True, "guess": 60.0, "got": 60.0 + g} for g in gaps]
+    r = rows("C", [44, 24, -5, 20, 13, 9]) + rows("B", [-10, -30, -15, 4, -17]) + rows("A", [40, 40])
+    assert abs(cup_pour.site_extra(r, "C") - 105 / 10) < 1e-6
+    assert cup_pour.site_extra(r, "B") == 0.0 and cup_pour.site_extra(r, "A") == 0.0
+    assert cup_pour.site_extra(rows("C", [90] * 8), "C") == cup_pour.SITE_TOP
+    assert cup_pour.site_extra([{"site": "C", "n": 1.0, "ok": True, "guess": None, "got": None}] * 9, "C") == 0.0
+
+
+def test_step_after_a_big_pour_is_smaller():
+    """12-17 19:11 A: 앞에서 50 g 나온 뒤 남은 22 g 에 +1.5° 를 더해 35 g 나옴"""
+    big = [(0.0, 13.0, 120.0, 50.0), (0.7, 20.0, 110.0, 60.0), (1.5, 26.0, 100.0, 70.0), (3.0, 40.0, 140.0, 50.0)] * 2
+    t = {"first": [], "over": big + [(1.5, 10.0, 150.0, 10.0)] * 20}
+    assert cup_pour.after_big(17.6, t) < 0.8 < 1.3 < cup_pour.after_big(27.0, t)
+    assert cup_pour.after_big(5.0, t) == 0.0
+    assert cup_pour.after_big(17.6, {"over": big[:3]}) is None
+    assert cup_pour.after_big(17.6, {"over": [(1.0, 10.0)] * 20}) is None
+
+
+def test_last_pours_do_not_tilt_more_when_little_is_left():
+    """12-17 21:00: 남은 13~15 g 에 +0.3~0.4° 해서 19~21 g 나와 넘침 -> 남은 20 g 이하면 같은 각도, 앞이 20 g 넘었으면 1° 덜"""
+    t = {"first": [], "over": [(1.0, 20.0)] * 20}
+    assert cup_pour.table_next(95.0, 12.0, t, rem=15.0, last=(95.0, 10.0)) == 95.0
+    assert cup_pour.table_next(95.0, 8.0, t, rem=10.0, last=(95.0, 36.0)) == 94.0
+    assert cup_pour.table_next(95.0, 8.0, t, rem=10.0, last=(95.0, 2.0)) == 95.0 + cup_pour.STEP_MIN
+    assert cup_pour.table_next(95.0, 20.0, t, rem=25.0, last=(95.0, 10.0)) > 95.0       # 남은 양이 많으면 예전대로 더 기울임

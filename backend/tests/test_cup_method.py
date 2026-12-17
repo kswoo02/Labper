@@ -36,9 +36,11 @@ def test_old_table_gets_method_and_keeps_rows(tmp_path, monkeypatch):
 def test_names_and_save(tmp_path, monkeypatch):
     cup_pour = pytest.importorskip("labper.cup_pour")
     monkeypatch.setenv("RD2_POUR_DB", str(tmp_path / "pour.db"))
-    assert cup_pour.method_name() == "dip+기준1번"
+    assert cup_pour.method_name() == "dip+기준1번+끝1번"
     cup_pour.save_db(ROW, {"site": "C"}, real=1)
-    assert read(str(tmp_path / "pour.db"))[0]["method"] == "dip+기준1번"
+    assert read(str(tmp_path / "pour.db"))[0]["method"] == "dip+기준1번+끝1번"
+    monkeypatch.setattr(cup_pour, "TWICE", True)
+    assert cup_pour.method_name() == "dip+기준1번"
     monkeypatch.setattr(cup_pour, "DIP", 0.0)
     assert cup_pour.method_name() == "dip 없음+기준1번"
 
@@ -57,3 +59,12 @@ def test_import_survives_wrong_header(tmp_path):
     rows = pg_import._csv_rows(str(f))
     assert rows == [{"a": "1"}, {"a": "1", "b": "2"}, {"a": "1", "b": "2"}]
     assert all(pg_sink.row_hash(r) for r in rows)
+
+
+def test_ref_option_names(monkeypatch):
+    from labper import cup_pour
+    """12-17 20:30: 기준 재기 방법을 번갈아 비교 (ref=1 | wait | 2). 기록 이름이 방법마다 다름"""
+    monkeypatch.setattr(cup_pour, "TWICE", True)
+    for ref, name in (("1", "dip+기준1번"), ("wait", "dip+기준1번+기다림"), ("2", "dip+기준2번")):
+        monkeypatch.setattr(cup_pour, "REF", ref)
+        assert cup_pour.method_name() == name

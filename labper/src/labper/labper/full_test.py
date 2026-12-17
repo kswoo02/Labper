@@ -33,6 +33,7 @@
 #                                                       컵 무게는 넣지 않음: 늘 로봇이 손목 관절로 잰 값을 씀 (못 재면 그 컵은 붓지 않고 제자리에 놓고 멈춤, 12-16 사용자)
 #   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
 #   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
+#   ros2 run labper full_test part=pour b=100 scale ref=1   컵 든 기준 재기 방법 비교 (ref=1 한 번=기본, wait 두 번 움직이고 첫 값만, 2 두 번 평균)
 #   ros2 run labper full_test part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
 #   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 고정 자리의 빈 통을 (1,3) 에 넣고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
 #   ros2 run labper full_test a=50 c=50 nonstop nofetch   건네기만 하고 빈 통은 안 넣음
@@ -353,6 +354,12 @@ def main():
     opts = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("part="))
     if "speed" in opts:
         set_speed(opts.pop("speed"))
+    if "ref" in opts:                       # 컵 든 기준 재기 방법 (12-17 사용자: 원인 가리기 시험). 1 (기본) | wait | 2
+        ref = opts.pop("ref")
+        if ref not in cup_pour.REFS:
+            sys.exit("ref= 는 1 (한 번), wait (두 번 움직이고 첫 값만), 2 (두 번 평균). 기본 1")
+        cup_pour.REF = ref
+        print(f"컵 든 기준 재기: ref={ref} -> 기록 이름 {cup_pour.method_name()}", flush=True)
     wopt = None
     wkeys = {k: opts.pop(k) for k in list(opts) if k in wipe_move.KEYS}   # 걸레질 옵션 (붓기 옵션과 이름이 안 겹침)
     if "wipe" in chosen:

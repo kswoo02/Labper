@@ -238,6 +238,9 @@ def options(argv):
     return P, flags
 
 
+FETCH_TOP, FETCH_CLEAR = (580.0, 600.0), 40.0   # 빈 통을 넣은 뒤 시작좌표로 바로 가기: 올라갈 높이 후보 (TCP Z mm), 놓은 통·컵과 띄울 거리 (mm)
+
+
 def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False, fetch=False):
     """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_test 에서 이어 부를 때). 아니면 시작좌표에서 출발
     pick: 섞는 통 자리에 놓인 통을 잡는 것부터 함 (from_high 와 같이 쓰지 않음)
@@ -467,6 +470,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         leave_j = path(fp["release"], fp["leave"], dn_j, "놓고 그 통 위로", lim=seat_lim)
         leave_up = handback.with_z(fp["leave"], up[2])
         fetch_up_j = path(fp["leave"], leave_up, leave_j, "놓은 통 위 -> 더 위로", lim=seat_lim)
+        fetch_top = None                                            # 놓고 한 번에 올라갈 높은 곳 (아래 검사에서 정함)
         if not to_home:                                             # 다음 걸레질: 받침의 통 위 높은 곳에서 끝 (receive 와 같음)
             path(fp["leave"], high, leave_j, f"놓은 통 위 -> Z {HIGH_Z:g}", lim=seat_lim)
 
@@ -577,14 +581,24 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                              2 * BOTTLE_R, "빈 통 들고 받침에 넣기", hang=fp["hang"]),
                  check_clear(line_poses(fp["release"], fp["leave"]), w_back, "놓고 그 통 위로")]
         seated = [("놓은 통", fp["leave"][:2], handback.SEATED_R, fp["leave"][2] - handback.LEAVE_CLEAR)]
-        leave_poses = joint_poses(leave_j, START_J) if to_home else []
-        leave_direct = to_home and min(x[2] for x in leave_poses) >= min(fp["leave"][2], start_x[2]) - 20.0
-        if leave_direct:
+        # 12-17 사용자: 시작좌표로 갈 때 궤적 최소화 -> 놓은 통에서 한 번에 높이 올라가 관절 이동 한 번. 낮은 데서 바로 가면 손목이 돌며 놓은 통을 침
+        #   (실제 로봇 fkin 계산: Z 291~420 은 통과 겹침, 560 은 36, 580 은 43, 600 은 49 mm). 카메라가 모형에 없어 FETCH_CLEAR 보다 가까우면 안 씀
+        leave_direct = False
+        for z in FETCH_TOP if to_home else ():
+            top = handback.with_z(fp["leave"], z)
             try:
-                check_clear(leave_poses, OPEN_WIDTH, "놓은 통 -> 시작좌표 (바로)", seated)
+                poses = joint_poses(path(fp["leave"], top, leave_j, f"놓은 통 위 -> Z {z:g}", lim=seat_lim), START_J)
+                if min(x[2] for x in poses) < start_x[2] - 20.0:
+                    raise RuntimeError("가는 도중 TCP 가 너무 낮음")
+                d, who = check_clear(poses, OPEN_WIDTH, f"Z {z:g} -> 시작좌표 (바로)", seated)
+                if d < FETCH_CLEAR:
+                    raise RuntimeError(f"{who} 과 {d:.0f} mm (기준 {FETCH_CLEAR:g})")
             except RuntimeError as e:
-                print(f"   {e} -> 위로 올라 시작좌표 위를 거쳐 감", flush=True)
-                leave_direct = False
+                print(f"   Z {z:g} 에서 시작좌표로 바로 못 감: {e}", flush=True)
+                continue
+            gaps += [(d, who), check_clear(line_poses(fp["leave"], top), OPEN_WIDTH, "놓은 통 위로 올라가기", seated)]
+            fetch_top, leave_direct = top, True
+            break
         if not to_home:
             gaps += [check_clear(line_poses(fp["leave"], high), OPEN_WIDTH, f"놓은 통 위 -> Z {HIGH_Z:g}", seated)]
         elif not leave_direct:
@@ -700,7 +714,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         io = make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
                      {"pick": lambda: joint(pa_j, free=True)})
         out["recv"] = {}
-        handback.fetch(io, P, dict(fp, end=None if to_home else high), HELD_W, out["recv"])
+        handback.fetch(io, P, dict(fp, end=fetch_top if to_home else high), HELD_W, out["recv"])
 
     def go_home():
         if not to_home:
