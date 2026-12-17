@@ -101,6 +101,7 @@ BOTTLE_DEPTH = 0.0     # 잡은 병의 중심이 TCP 에서 그리퍼가 향한 
 POUR_DOWN = 40         # 경유점(POUR_ABOVE)에서 붓기 위치로 내려가는 직선 속도 (mm/s)
 POUR_SLOW = 7          # 붓는(기울이기/되돌리기) 속도: 회전 deg/s, 직선 mm/s
 
+EMPTY_WIDTH = 55.0     # 빈손 기준 재기 (empty_probe) 때 좁히는 폭 (mm): 컵을 잡은 폭(약 55)과 비슷하게, 늘 같게
 OPEN_WIDTH = 110.0     # 잡기 전에 벌리는 폭 (110 = RG2 최대)
 RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
@@ -348,8 +349,9 @@ def feel(rg, real, name, found, log):
 
 
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
-        check=None, skip_open=False, lift_weigh=True):
+        check=None, skip_open=False, lift_weigh=True, empty_probe=None):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. "C" = (0,2), 컵만. pour_unit 이 하나만 씀)
+    empty_probe: 주면 잡기 전 빈손으로 붓기 자세에 가서 이 함수를 부름 (손목으로 컵 무게 재기 시험, 12-16 사용자. lift_zero 일 때만)
     tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
     weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
                 바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
@@ -680,6 +682,22 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         time.sleep(TILT_HOLD)
         line(POUR_POS, [POUR_SLOW, POUR_SLOW])
 
+    def empty_trip(name, P_X):
+        """빈손 기준 재기 (empty_probe): 병 위 -> 붓기 위치 위 -> 붓기 위치 -> empty_probe -> 붓기 위치 위 -> 병 위.
+        컵을 들고 가는 길과 같은 직선들이라 경로 검사에 이미 들어 있음. 그리퍼는 잡을 때와 비슷한 폭으로 좁혀 늘 같은 폭으로 잼"""
+        if not empty_probe:
+            return
+        up = at(P_X, 0, 0, LIFT)
+        if real:
+            rg.move(EMPTY_WIDTH, OPEN_FORCE)
+        line(POUR_ABOVE, CARRY)
+        line(POUR_POS, POUR_DOWN)
+        empty_probe(name=name, dr=dr, line=line, force=tool_force, pos=POUR_POS, tilted=POUR_TILT, real=real, log=log)
+        line(POUR_ABOVE, SLOW)
+        line(up, CARRY)
+        if real:
+            rg.move(OPEN_WIDTH, OPEN_FORCE)
+
     def pick_and_pour(name, P_X):
         """자리 P 에서 잡기 -> 붓는 곳에서 기울였다 되돌리기 -> 같은 자리에 다시 놓기"""
         if lift_zero:
@@ -690,7 +708,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             over = put[:2] + [P_X[2] + LIFT] + put[3:]           # 그 바로 위. 높이는 잡은 자리 위와 같음
             steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
                 (f"{name} 자리 위 {LIFT:g} mm (병을 들 자세) 로 관절 이동, 빈손 힘 재기",
-                 lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name))),
+                 lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name), empty_trip(name, P_X))),
                 (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: drop(at(P_X))),
                 (f"{name} 잡기", grip),
                 (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE) if lift_weigh else CARRY), weigh(name))),

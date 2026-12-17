@@ -30,6 +30,7 @@
 #                                                       컵 무게는 넣지 않음: 늘 든 직후 로봇이 잰 값을 씀 (못 재면 그 컵은 붓지 않고 제자리에 놓고 멈춤, 12-16 사용자)
 #   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
 #   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
+#   ros2 run labper full_test part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
 #   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고 걸레질 (load_g= 로 통 무게를 줄 수 있음)
 #   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
@@ -42,6 +43,7 @@ import datetime
 import builtins
 import contextlib
 import os
+import re
 import sys
 import time
 
@@ -49,7 +51,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, cup_pour, handover, lid_close, pour_move, run_signal, shake_move, wipe_move
+from labper import collision, cup_pour, handover, lid_close, pour_move, run_log, run_signal, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
 
@@ -250,7 +252,8 @@ def wait_bottles(node, auto, chosen, goals):
 
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
-WORDS = ("auto", "nonstop", "nocheck", "hold")   # = 없이 쓰는 옵션
+SCALE_SHOW = re.compile(r"│|비교 \(컵|손목으로 잰|붓기 끝|붓기 목표|컵 무게\(컵|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -278,6 +281,28 @@ def set_speed(text):
     print(f"이동 속도 {pct:g} % (빈손 관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
 
 
+def ask_cup_scale(goals):
+    """scale: 시작 전에 컵마다 저울 값(컵 포함)을 물음. 그냥 Enter 면 그 컵은 비교 안 함 (12-16 사용자: 더 정확한 측정)"""
+    print("\n저울 확인 (scale): 붓기 전 컵 무게를 넣고, 붓는 동안 기울일 때마다 받는 병(뚜껑 뺀 채, 병 포함) 저울 값을 넣음", flush=True)
+    out = {}
+    for k in goals:
+        while True:
+            s = input(f"   {k} 컵을 저울에 올린 값 (컵 포함 g, 모르면 그냥 Enter): ").strip()
+            if not s:
+                out[k] = None
+                break
+            try:
+                v = float(s)
+            except ValueError:
+                print("   숫자로", flush=True)
+                continue
+            if cup_pour.CUP_G + goals[k] + 10 <= v <= cup_pour.CUP_TOP:
+                out[k] = v
+                break
+            print(f"   {cup_pour.CUP_G + goals[k] + 10:.0f}~{cup_pour.CUP_TOP:.0f} g 사이여야 함 (컵 포함, 쏟을 양 + 10 g 이상)", flush=True)
+    return out
+
+
 def skip_step_asks():
     """auto: 각 프로그램(pour_move, lid_close, shake_move)은 그대로 두고, 단계 진행을 묻는 Enter 만 건너뜀.
     다른 질문(뚜껑이 걸렸을 때 확인 등)은 그대로 물어봄"""
@@ -299,7 +324,9 @@ def main():
     bad = [a for a in args if "=" not in a and a not in WORDS and not a.startswith("-")]
     if bad:   # 모르는 말은 조용히 무시하지 않고 멈춤 (잘못 쳐서 auto 가 꺼진 채 도는 일 막기)
         sys.exit(f"모르는 말: {', '.join(bad)}  (쓸 수 있는 것: {', '.join(WORDS)}, a=, b=, c=, part=..., 걸레질 옵션 press= 등)")
-    nonstop = "nonstop" in args      # 시작 Enter 도 없이 5초 세고 출발
+    nonstop = "nonstop" in args or "scale" in args      # 시작 Enter 도 없이 바로 출발. scale 은 저울 값만 묻고 단계마다 Enter 를 안 기다림 (12-16 사용자)
+    if "scale" in args and run_log._current is not None:   # 화면은 무게에 관한 줄만 (12-16 사용자: 로그 간단하게). 기록 파일에는 다 남음
+        run_log._current.brief = SCALE_SHOW
     auto = "auto" in args or nonstop
     chosen = ORDER
     for a in [a for a in args if a.startswith("part=")]:
@@ -312,8 +339,8 @@ def main():
         set_speed(opts.pop("speed"))
     wopt = None
     wkeys = {k: opts.pop(k) for k in list(opts) if k in wipe_move.KEYS}   # 걸레질 옵션 (붓기 옵션과 이름이 안 겹침)
-    wkeys.setdefault("vel", f"{RUB:g}")
     if "wipe" in chosen:
+        wkeys.setdefault("vel", f"{RUB:g}")
         try:
             wopt = wipe_move.parse_opts(wkeys)
             wopt["groups"] = wipe_move.plan(wopt)          # 출발 전에 계획 (약 6 초). 걸레질 때 이것을 씀
@@ -322,6 +349,8 @@ def main():
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
     want_lid = opts.pop("lid", None)
+    if "scale" in args and "pour" not in chosen:
+        sys.exit("scale (저울 확인) 은 part 에 pour 가 있을 때만")
     if "hold" in args and chosen != ["pour"]:
         sys.exit("hold (붓는 위치에서 멈춤) 는 part=pour 일 때만")
     load = opts.pop("load_g", None)
@@ -345,6 +374,7 @@ def main():
               + f" -> 받는 병 {cup_pour.EMPTY_G + sum(goals.values()):g} g (병 포함, 뚜껑 빼고)", flush=True)
     elif opts:
         sys.exit(f"모르는 옵션: {', '.join(opts)}")
+    scale = ask_cup_scale(goals) if "scale" in args else None
 
     if "hand" in chosen:
         try:
@@ -401,7 +431,7 @@ def main():
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
-                run = lambda node, auto, log, **kw: cup_pour.run_full(node, auto, log, goals, hold="hold" in args, **kw)
+                run = lambda node, auto, log, **kw: cup_pour.run_full(node, auto, log, goals, hold="hold" in args, scale=scale, **kw)
             if name == "wipe":
                 run = lambda node, auto, log, **kw: wipe_move.run_full(node, auto, log, wopt, **kw)
             if name == "hand":

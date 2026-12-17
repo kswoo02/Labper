@@ -159,6 +159,7 @@ class Log:
         self.screen, self.file, self.path = sys.stdout, None, None
         self.command, self.t0 = " ".join([name] + sys.argv[1:]), time.time()
         self.last_error = ""
+        self.brief, self._buf = None, ""   # brief: 화면에 보일 줄만 고르는 정규식 (파일에는 다 남김). None = 다 보임
         try:
             os.makedirs(LOG_DIR, exist_ok=True)
             self.path = os.path.join(LOG_DIR, time.strftime("%Y%m%d_%H%M%S") + f"_{name}_{os.getpid()}.log")
@@ -197,9 +198,19 @@ class Log:
 
     def write(self, text):
         self.note(text)
-        return self.screen.write(text)
+        if self.brief is None:
+            return self.screen.write(text)
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            if self.brief.search(line):
+                self.screen.write(line + "\n")
+        return len(text)
 
     def flush(self):
+        if self.brief is not None and self._buf:      # 줄바꿈 없이 끝난 글 = input() 의 질문: 그대로 보임
+            self.screen.write(self._buf)
+            self._buf = ""
         self.screen.flush()
 
     def __getattr__(self, name):

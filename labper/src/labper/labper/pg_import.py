@@ -49,6 +49,28 @@ def _csv_rows(path):
         return list(csv.DictReader(fp))
 
 
+def _send_many(con, cur, sql_args):
+    """같은 SQL 끼리 묶어 1000줄씩 한 번에 보내고 커밋 (한 줄씩 보내면 초당 70줄 정도라 너무 느림). 보낸 줄 수를 돌려줌"""
+    groups = {}
+    for sql, args in sql_args:
+        groups.setdefault(sql, []).append(args)
+    try:
+        from psycopg2.extras import execute_batch
+    except ImportError:                      # psycopg 3: executemany 가 알아서 묶어 보냄
+        execute_batch = None
+    n = 0
+    for sql, rows in groups.items():
+        for i in range(0, len(rows), 1000):
+            part = rows[i:i + 1000]
+            if execute_batch:
+                execute_batch(cur, sql, part, page_size=1000)
+            else:
+                cur.executemany(sql, part)
+            con.commit()
+            n += len(part)
+    return n
+
+
 def main():
     ap = argparse.ArgumentParser(description="쌓인 기록을 PostgreSQL 에 올림")
     ap.add_argument("--check", action="store_true", help="올릴 개수만 세고 접속하지 않음")
@@ -63,19 +85,17 @@ def main():
         sys.exit("RD2_PG_URL 이 없음: 환경변수나 backend/.env 에 접속 주소를 적을 것")
     pg_sink.PC = a.pc
     con = pg_sink.connect()
-    con.autocommit = True
     n = 0
     with con.cursor() as cur:
         for s in pg_sink.schema_sql():
             cur.execute(s)
+        con.commit()
         for table, rows in (("pour_runs", runs), ("pour_target_steps", steps)):
-            for r in rows:
-                cur.execute(*pg_sink.table_row_args(table, r))
-                n += 1
+            n += _send_many(con, cur, [pg_sink.table_row_args(table, r) for r in rows])
+            print(f"  {table}: {len(rows)} 줄 보냄", flush=True)
         for name, rows in files:
-            for r in rows:
-                cur.execute(*pg_sink.csv_row_args(name, r, a.pc))
-                n += 1
+            n += _send_many(con, cur, [pg_sink.csv_row_args(name, r, a.pc) for r in rows])
+            print(f"  {name}: {len(rows)} 줄 보냄", flush=True)
         for t in ("pour_runs", "pour_target_steps", "csv_rows"):
             cur.execute(f"SELECT count(*) FROM {t}")
             print(f"  {t}: {cur.fetchone()[0]} 줄")

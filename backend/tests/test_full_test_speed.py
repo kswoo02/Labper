@@ -99,4 +99,47 @@ def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
 
 def test_wipe_speed_is_350_unless_given():
     src = Path(full_test.__file__).read_text(encoding="utf-8")
-    assert full_test.RUB == 350 and 'wkeys.setdefault("vel", f"{RUB:g}")' in src
+    assert full_test.RUB == 350 and '    if "wipe" in chosen:\n        wkeys.setdefault("vel", f"{RUB:g}")' in src
+
+
+def test_scale_option_asks_cup_weights(monkeypatch):
+    answers = iter(["abc", "50", "190", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert full_test.ask_cup_scale({"A": 50.0, "C": 50.0}) == {"A": 190.0, "C": None}
+
+
+def test_scale_pours_ask_the_scale_instead_of_running_alone():
+    import inspect
+    from labper import cup_pour
+    src = inspect.getsource(cup_pour.run_full)
+    assert "alone=scale is None" in src and "cup_weigh.csv" in src
+
+
+@pytest.mark.parametrize("args", [["part=pour", "a=50"], ["part=lid"], ["part=shake"], ["part=pour", "a=50", "scale"]])
+def test_parts_without_wipe_start(monkeypatch, args):
+    """12-16: 걸레 350 기본값을 넣으며 wipe 없는 part 가 '걸레질 옵션 vel' 오류로 시작도 못 했음"""
+    monkeypatch.setattr("sys.argv", ["full_test", *args, "nonstop"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    monkeypatch.setattr(full_test.rclpy, "init", lambda **k: (_ for _ in ()).throw(SystemExit("여기까지 옴")))
+    with pytest.raises(SystemExit) as e:
+        full_test.main()
+    assert str(e.value) == "여기까지 옴"
+
+
+def test_brief_screen_shows_only_weight_lines_and_prompts(tmp_path, monkeypatch):
+    import io
+    from labper import run_log
+    monkeypatch.setattr(run_log, "LOG_DIR", str(tmp_path))
+    screen = io.StringIO()
+    monkeypatch.setattr("sys.stdout", screen)
+    log = run_log.Log("t")
+    log.brief = full_test.SCALE_SHOW
+    print("[3/13] A 잡기")
+    print("   비교 (병 포함): 저울 114 g | 관절 125 g")
+    print("   │    1 │  86.5° │     8 g │           88 g │   85 │   -3 │")
+    log.write("   받는 병 저울 값: ")
+    log.flush()
+    log.close("완료")
+    out = screen.getvalue()
+    assert "A 잡기" not in out and "비교 (병 포함)" not in out and "│    1 │" in out and "받는 병 저울 값: " in out
+    assert "A 잡기" in next(tmp_path.glob("*_완료.log")).read_text(encoding="utf-8")
