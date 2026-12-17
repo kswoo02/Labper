@@ -31,6 +31,7 @@ class DsrDriver:
         self._connected = False
         self._joints = None
         self._runner, self._runner_at = None, 0.0
+        self._gripper = (None, 0.0)             # 연결 전에 화면이 먼저 물어도 오류가 나지 않게 여기서 만든다
         self.connect_step = ""                  # 연결하다 멈춘 곳을 서버 로그에 남기려고 지금 단계를 적어 둔다
 
     # ---- 연결 ----
@@ -81,7 +82,6 @@ class DsrDriver:
         from sensor_msgs.msg import JointState
         self._joints = None
         self._stop_node.create_subscription(JointState, "joint_states", self._on_joint_states, 10)
-        self._gripper = (None, 0.0)             # 그리퍼 폭 [mm]과 받은 시각 (웹 3D 의 손가락). 토픽이 없으면 화면은 단계 이름으로 추정
         self._stop_node.create_subscription(JointState, "gripper_joint_states", self._on_gripper, 10)
         self._alarm = None                      # 컨트롤러가 낸 마지막 경고·오류 (웹 맨 위에 보임)
         try:

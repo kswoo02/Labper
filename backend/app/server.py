@@ -91,11 +91,15 @@ class Labper:
         last_ext = last_weight = None
         while True:
             time.sleep(0.1)
-            self.follow_run()
-            ext, weight = read_status(), read_weight()
-            if self.listeners and (self.driver or ext != last_ext or weight != last_weight):
-                self.publish()
-            last_ext, last_weight = ext, weight
+            try:                                 # 한 번의 오류로 이 스레드가 죽으면 화면 갱신이 통째로 멈춘다
+                self.follow_run()
+                ext, weight = read_status(), read_weight()
+                if self.listeners and (self.driver or ext != last_ext or weight != last_weight):
+                    self.publish()
+                last_ext, last_weight = ext, weight
+            except Exception as e:
+                print(f"[server] 화면 갱신 중 오류 ({type(e).__name__}): {e}", flush=True)
+                time.sleep(1.0)
 
     def publish(self):
         if not self.loop:

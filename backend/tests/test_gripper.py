@@ -54,3 +54,30 @@ def test_snapshot_carries_the_gripper_width_or_none(monkeypatch):
         assert l.snapshot()["gripper"] is None
     finally:
         Drv.gripper = lambda self: self.mm
+
+
+def test_driver_answers_before_it_is_connected():
+    """연결 중에 화면이 snapshot 을 만들어도(gripper·joints 를 물어도) 오류가 나지 않는다 (12-17 실제로 스레드가 죽었음)."""
+    import robot
+    d = robot.DsrDriver()
+    assert d.gripper() is None and d.joints() is None
+
+
+def test_screen_update_thread_survives_an_error(monkeypatch, capsys):
+    import threading
+    import time as _t
+    l = server.Labper(lambda: None)
+    calls = {"n": 0}
+
+    def boom():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("일부러")
+    l.follow_run = boom
+    monkeypatch.setattr(_t, "sleep", lambda s: None)
+    t = threading.Thread(target=l.stream_joints, daemon=True); t.start()
+    deadline = _t.monotonic() + 2
+    while calls["n"] < 3 and _t.monotonic() < deadline:
+        _real = _t.monotonic()
+    assert calls["n"] >= 3                                   # 오류 뒤에도 계속 돎
+    assert "화면 갱신 중 오류" in capsys.readouterr().out
