@@ -322,3 +322,62 @@ def test_slow_connect_shows_short_message_and_logs_step(capsys):
     app._connect_slow()
     assert app.state == "connecting" and app.message == "로봇이 응답하지 않습니다"      # 화면에는 짧은 말만
     assert "로봇 상태 묻기" in capsys.readouterr().out                                # 자세한 단계는 서버 로그에
+
+
+# ---- 12-17: 명령 처리를 안전하게 (잘못된 글, 오류, 동시에 오는 명령) ----
+@pytest.mark.parametrize("text", ["not json", "[1, 2]", "42", '"start"', "{}", '{"type": 3}', None])
+def test_bad_screen_messages_are_dropped_without_error(text, capsys):
+    assert server.Labper.parse_command(text) is None
+    assert "버림" in capsys.readouterr().out
+
+
+def test_good_screen_message_is_parsed():
+    assert server.Labper.parse_command('{"type": "start"}') == {"type": "start"}
+
+
+def test_command_error_is_logged_and_does_not_escape(app, capsys):
+    app.driver.start_process = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("보내지 못함"))
+    app.run_command({"type": "start"})                     # 예외가 밖으로 나가면 화면 연결이 끊김
+    assert "명령 처리 중 오류" in capsys.readouterr().out
+
+
+def test_two_starts_at_once_send_only_one(app):
+    import threading
+    app.driver.runner = {"state": "idle"}
+    ts = [threading.Thread(target=app.run_command, args=({"type": "start"},)) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(app.driver.sent) == 1 and app.state == "running"
+
+
+def test_follow_run_cannot_undo_estop_while_it_is_being_confirmed(app):
+    """비상정지를 누른 뒤 확인 중에 follow_run 이 돌아도 상태를 running/error 로 바꾸지 않는다."""
+    app._start()
+    app.driver.runner = {"state": "running", "id": app.run_id, "phase": "open ..."}
+    app.follow_run()
+    app._estop()
+    assert app.estop_pending
+    app.driver.runner = {"state": "idle"}                  # 실행 노드 신호가 사라진 상황
+    app.follow_run()
+    assert app.state == "running" and app.estop_pending     # 건드리지 않음 (확인이 끝나면 estop 으로 바뀜)
+
+
+def test_snapshot_and_state_changes_from_threads_do_not_crash(app):
+    import threading, time
+    stop = threading.Event()
+    errs = []
+
+    def reader():
+        while not stop.is_set():
+            try:
+                app.snapshot()
+            except Exception as e:                           # noqa: BLE001
+                errs.append(e)
+            time.sleep(0.001)
+
+    t = threading.Thread(target=reader); t.start()
+    for i in range(100):
+        app.handle({"type": "set", "goals": {"a": 20 + i % 50}})
+        app.follow_run()
+    stop.set(); t.join()
+    assert not errs

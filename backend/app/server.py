@@ -41,6 +41,7 @@ class Labper:
         self.driver_factory = driver_factory
         self.driver = None
         self.lock = threading.Lock()          # 로봇 호출 직렬화
+        self.state_lock = threading.RLock()   # 화면 상태(state·message·current·done·estop_pending…) 읽고 쓰기. 이 안에서는 로봇 서비스를 부르지 않는다 (느리면 화면·비상정지가 같이 막힘)
         self.signal_lost = False              # 실행 중 신호가 끊겨 error 로 바꾼 상태인가 (다시 오면 되돌림)
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
@@ -57,6 +58,10 @@ class Labper:
         self.steps = build_steps()
 
     def snapshot(self):
+        with self.state_lock:
+            return self._snapshot()
+
+    def _snapshot(self):
         return {
             "state": self.state, "message": self.message, "estop_pending": self.estop_pending, "driver": getattr(self.driver, "name", ""),
             "joints": self.joints(), "goals": self.goals, "goal_range": [GOAL_MIN, GOAL_MAX],
@@ -105,7 +110,8 @@ class Labper:
             self.listeners.discard(ws)
 
     def _set(self, state, message):
-        self.state, self.message = state, message
+        with self.state_lock:
+            self.state, self.message = state, message
         self.publish()
 
     # ---- 연결 ----
@@ -152,7 +158,31 @@ class Labper:
                 self._set("disconnected", "로봇이 응답하지 않습니다")
 
     # ---- 명령 ----
+    @staticmethod
+    def parse_command(text):
+        """화면이 보낸 글 -> 명령(dict). JSON 이 아니거나 객체가 아니거나 type 이 없으면 로그만 남기고 None (연결은 유지)."""
+        try:
+            cmd = json.loads(text)
+        except (TypeError, ValueError):
+            print("[server] 화면이 보낸 글이 JSON 이 아니라 버림", flush=True)
+            return None
+        if not isinstance(cmd, dict) or not isinstance(cmd.get("type"), str):
+            print("[server] 화면이 보낸 명령 형식이 달라 버림", flush=True)
+            return None
+        return cmd
+
+    def run_command(self, cmd):
+        """명령 하나를 처리한다. 처리 중 오류가 나도 서버·연결은 그대로 두고 로그만 남김."""
+        try:
+            self.handle(cmd)
+        except Exception as e:
+            print(f"[server] 명령 처리 중 오류 ({cmd.get('type')}, {type(e).__name__}): {e}", flush=True)
+
     def handle(self, cmd):
+        with self.state_lock:                  # 명령끼리, 그리고 follow_run·비상정지 확인과 겹치지 않게
+            self._handle(cmd)
+
+    def _handle(self, cmd):
         t = cmd.get("type")
         if t == "set" and self.state in ("ready", "error"):
             try:
@@ -211,6 +241,10 @@ class Labper:
         self._set("running", "동작 중")
 
     def follow_run(self):
+        with self.state_lock:
+            self._follow_run()
+
+    def _follow_run(self):
         """실행 노드의 상태를 보고 진행 단계와 끝을 반영한다. 10Hz 로 불린다."""
         if self.estop_pending:                                 # 비상정지 확인 중에는 화면 상태를 건드리지 않는다
             return
@@ -270,12 +304,13 @@ class Labper:
 
     def _estop(self):
         """비상정지를 로봇에 보내고, 로봇이 정말 멈췄는지 service 로 물어 확인되면 그때 화면 상태를 estop 으로 바꾼다."""
-        if self.estop_pending:
-            return
+        with self.state_lock:
+            if self.estop_pending:
+                return
+            self.estop_pending, self.robot_state = True, None           # 먼저 표시해 둬야 follow_run 이 상태를 되돌리지 않는다
+            self.message = "비상정지를 보냈습니다 · 로봇이 멈췄는지 확인하는 중"
         if self.driver:
             self.driver.estop()
-        self.estop_pending, self.robot_state = True, None
-        self.message = "비상정지를 보냈습니다 · 로봇이 멈췄는지 확인하는 중"
         self.publish()
         threading.Thread(target=self._verify_estop, daemon=True).start()
 
@@ -292,18 +327,21 @@ class Labper:
                 finally:
                     self.lock.release()
             if n in STOPPED_STATES:
-                self.robot_state, self.estop_pending = n, False
-                self._set("estop", f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
+                with self.state_lock:
+                    self.robot_state, self.estop_pending = n, False
+                    self._set("estop", f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
                 return
-        self.estop_pending = False
         what = "컨트롤러가 답하지 않음" if n is None else f"지금 로봇 상태: {ROBOT_STATES.get(n, n)}"
-        self._set("error", f"비상정지를 보냈지만 로봇이 멈춘 것을 확인하지 못했습니다 ({what}). 펜던트 비상정지로 직접 멈추세요")
+        with self.state_lock:
+            self.estop_pending = False
+            self._set("error", f"비상정지를 보냈지만 로봇이 멈춘 것을 확인하지 못했습니다 ({what}). 펜던트 비상정지로 직접 멈추세요")
 
     def _set_robot_state(self, n):
-        if self.state != "estop" or n == self.robot_state:
-            return
-        self.robot_state = n
-        self._set("estop", "비상정지 상태" if n is None else f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
+        with self.state_lock:
+            if self.state != "estop" or n == self.robot_state:
+                return
+            self.robot_state = n
+            self._set("estop", "비상정지 상태" if n is None else f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
 
     def _reset(self):
         if self.state == "running":
@@ -337,7 +375,13 @@ def make_app(labper):
         await websocket.send_text(json.dumps(labper.snapshot(), ensure_ascii=False))
         try:
             while True:
-                labper.handle(json.loads(await websocket.receive_text()))
+                cmd = labper.parse_command(await websocket.receive_text())
+                if cmd is None:
+                    continue
+                if cmd["type"] == "estop":                      # 비상정지는 다른 명령 뒤에 줄 서지 않게 바로
+                    labper.run_command(cmd)
+                else:
+                    await asyncio.to_thread(labper.run_command, cmd)   # 느린 명령이 다른 화면의 갱신을 막지 않게
         except WebSocketDisconnect:
             pass
         finally:
