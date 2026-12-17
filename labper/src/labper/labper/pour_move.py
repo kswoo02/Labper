@@ -688,6 +688,8 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         컵을 들고 가는 길과 같은 직선들이라 경로 검사에 이미 들어 있음. 그리퍼는 잡을 때와 비슷한 폭으로 좁혀 늘 같은 폭으로 잼"""
         if not empty_probe:
             return
+        if getattr(empty_probe, "reuse", None) and empty_probe.reuse(name):     # 두 번째 컵: 앞 컵 값을 씀 -> 붓기 위치에 안 감 (12-17 사용자)
+            return
         up = at(P_X, 0, 0, LIFT)
         if real:
             rg.move(EMPTY_WIDTH, OPEN_FORCE)

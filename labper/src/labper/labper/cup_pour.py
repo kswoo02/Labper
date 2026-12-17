@@ -290,6 +290,31 @@ TABLE_HEAD = ("   │ 번째 │  각도  │ 나온 양 │ 받는 병 (저울)
               "   │------│--------│---------│----------------│------│------│")
 
 
+ROBOT_HEAD = ("   │ 번째 │  각도  │ 예상 양 │ 나온 양 (로봇) │ 받는 병 (로봇) │\n"
+              "   │------│--------│---------│----------------│----------------│")
+
+
+def robot_row(n, deg, guess, out, bottle):
+    """저울 없이 붓기 한 번을 표 한 줄로 (화면용, 12-17 사용자). bottle = 로봇이 잰 받는 병 (병 포함)"""
+    return f"   │ {n:4d} │ {deg:5.1f}° │ {guess:5.0f} g │ {out:12.0f} g │ {bottle:12.0f} g │"
+
+
+def pad(t, n):
+    """한글은 화면에서 두 칸이라 칸 맞추기"""
+    return t + " " * max(0, n - sum(2 if ord(c) > 0x1100 else 1 for c in t))
+
+
+def end_table(cups, goals, total):
+    """컵 붓기 끝 요약 표 (화면용, 12-17 사용자). 저울 값이 있으면 마지막 저울 값도"""
+    lines = ["   │ 컵 │ 목표  │ 부은 양 (로봇) │ 횟수 │ 결과           │", "   │----│-------│----------------│------│----------------│"]
+    for k, v in cups.items():
+        res = v["why"] or ("목표 도달" if v["ok"] else "목표에 못 미침")
+        lines.append(f"   │ {k:>2} │ {goals[k]:3.0f} g │ {v['est']:12.0f} g │ {v['n']:4d} │ {pad(res[:14], 14)} │")
+    sc = [v["sc"] for v in cups.values() if v.get("sc") is not None]
+    lines.append(f"   │ 받는 병 (병 포함): 로봇 {total:.0f} g" + (f" | 저울 {sc[-1]:.0f} g" if sc else "") + " │")
+    return "\n".join(lines)
+
+
 def table_row(n, deg, out, scale_g, robot_g):
     """저울 확인 때 붓기 한 번을 표 한 줄로 (화면용). robot_g = 로봇이 잰 받는 병 (병 포함), 못 읽었으면 None"""
     rb, df = ("   -  ", "   -  ") if robot_g is None else (f"{robot_g:5.0f} ", f"{robot_g - scale_g:+5.0f} ")
@@ -336,6 +361,7 @@ def pour_table(rows=None):
 
 WRIST_A, WRIST_B, WRIST_MIN = 0.3897, -5.3, 5   # 컵 무게(컵 포함, g) = A x J4 차이(mNm) + B. 12-16 저울 7 번으로 맞춤 (한 개 빼고 맞춘 차이 rms 1.3 g)
 WRIST_RECENT = 3                                  # 0 점을 맞추는 최근 저울 비교 수
+EMPTY_REUSE_S = 600.0                             # 두 번째 컵은 앞 컵 빈손 기준을 이 초 안이면 다시 씀 (12-17 사용자)
 WRIST_DQ = 0.2                                    # 빈손과 컵 든 자세의 관절 차이가 이보다 크면 손목 값을 안 씀 (°)
 
 
@@ -731,6 +757,21 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
         make_probe(node, log, goals[name], ref, GRIP_TO_LIP, alone=scale is None)(empty=True, **kw)
         log.empty_ref = getattr(log, "empty_ref", {})
         log.empty_ref[name] = {k: ref[k] for k in ("t_empty", "q_empty", "twice") if k in ref}
+        if "t_empty" in ref:
+            log.empty_at = time.time()
+
+    def empty_reuse(name):
+        """두 번째 컵부터: 앞 컵의 빈손 기준을 다시 씀 (12-17 21:3x 사용자). 같은 붓기 자세라 관절 차이 0.00°.
+        EMPTY_REUSE_S 넘게 지났으면 새로 잼 (관절이 식거나 데워지면 값이 바뀜: 3~5 분 간격 0~3 g, 16 분 쉬면 7 g)"""
+        old, at = getattr(log, "empty_ref", {}), getattr(log, "empty_at", None)
+        prev = next((v for v in reversed(list(old.values())) if "t_empty" in v), None)
+        if prev is None or at is None or time.time() - at > EMPTY_REUSE_S:
+            return False
+        old[name] = dict(prev)
+        print(f"   빈손 기준: 앞 컵에서 잰 값 다시 씀 ({time.time() - at:.0f} 초 전, 같은 자세)", flush=True)
+        return True
+
+    empty.reuse = empty_reuse
 
     with full_coords():
         pour_move.run(node, auto, log, bottles="".join(goals), tilt_probe=probe, lift_zero=True, lift_weigh=False,   # 들자마자 재기 안 함 (12-17 20:40 사용자: scale 에서도 뺌)
@@ -741,6 +782,7 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
     total = EMPTY_G + sum(v["est"] for v in log.cups.values())
     print("   컵 붓기 끝: " + ", ".join(f"{k} {v['est']:.0f}/{goals[k]:g} g ({v['n']} 번)" for k, v in log.cups.items())
           + f" | 관절로 잰 받는 병 약 {total:.0f} g (병 포함)", flush=True)
+    print(end_table(log.cups, goals, total), flush=True)
     bad = [f"{k}: {log.cups[k]['why'] or '목표에 못 미침'}" if k in log.cups else f"{k}: 안 부음" for k in goals if k not in log.cups or not log.cups[k]["ok"]]
     if bad:
         raise RuntimeError("컵 붓기를 다 못 함 (" + ", ".join(bad) + "). 컵은 제자리에 놓음")
@@ -1074,6 +1116,13 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
                 st["tbl_last"] = sc
                 if robot is not None:
                     print(f"   비교 (병 포함): 저울 {sc:.0f} g | 관절 {robot + tare:.0f} g | 차이 {robot - now:+.0f} g ({'목표 안' if abs(robot - now) <= GOAL_ERR else '목표 벗어남'}, 목표 ±{GOAL_ERR:g} g)", flush=True)
+            elif now is not None:                                   # 저울 없이: 로봇 값으로 표 (12-17 사용자)
+                prev = st.get("rtbl_last", 0.0)
+                if not st.get("rtbl"):
+                    st["rtbl"] = True
+                    print(ROBOT_HEAD, flush=True)
+                print(robot_row(n, a, guess, now - prev, now + tare), flush=True)
+                st["rtbl_last"] = now
             if slip:
                 st["why"] = "잡은 폭이 바뀜 (컵이 움직인 것으로 보임)"
                 break

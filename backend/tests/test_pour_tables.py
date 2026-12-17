@@ -1,0 +1,15 @@
+"""붓기 표 (12-17 사용자: 저울 없이도 붓기마다 표, 끝 요약 표)"""
+from labper import cup_pour as C
+
+
+def test_robot_row_columns_line_up():
+    head = C.ROBOT_HEAD.split("\n")[0]
+    row = C.robot_row(1, 89.5, 31, 21, 148)
+    assert row.count("│") == head.count("│") == 6
+    assert "89.5°" in row and "148 g" in row
+
+
+def test_end_table_lists_each_cup_and_bottle():
+    cups = {"A": {"est": 47, "n": 3, "ok": True, "why": ""}, "B": {"est": 49, "n": 4, "ok": False, "why": "", "sc": 176}}
+    t = C.end_table(cups, {"A": 50, "B": 50}, 176)
+    assert "목표 도달" in t and "목표에 못 미침" in t and "로봇 176 g" in t and "저울 176 g" in t
