@@ -44,3 +44,11 @@ def test_one_shot_error_banner_times_out():
     w._banner_still = lambda: False                                # 10초가 지난 것으로 본다
     w._refresh_banner(); assert not w.alarm_banner.isVisible()
     w.close()
+
+
+def test_banner_shows_short_text_for_long_task_error():
+    long = ("작업 오류: 오류로 멈춤: 그리퍼가 무언가를 잡고 있음: 이대로 시작하면 벌리면서 떨어뜨림 / "
+            "!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !! / 기록: full_runs.csv (멈춘 단계: hand_x)")
+    assert main.MainWindow._banner_text(long) == "작업 오류 · 비상정지를 누르세요"
+    assert main.MainWindow._banner_text("작업 오류: 오류로 멈춤: 길다 길다 길다") == "작업 오류"
+    assert main.MainWindow._banner_text("충돌 감지") == "충돌 감지"

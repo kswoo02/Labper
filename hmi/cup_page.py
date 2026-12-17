@@ -90,6 +90,77 @@ class ScatterPlot(QWidget):
         p.drawText(QRectF(-box.height() / 2, -8, box.height(), 16), Qt.AlignCenter, self.ylabel); p.restore()
 
 
+BAND_COLORS = (("#2E6BE6", "100 미만", 0.0), ("#1F9D6B", "100~150", 100.0), ("#E0A100", "150~200", 150.0), ("#D64545", "200 이상", 200.0))   # 붓기 전 컵 자갈 (g)
+
+
+class AnglePlot(QWidget):
+    """기울인 각도(가로)와 나온 양(세로)을 점으로 찍는다. 붓기 번째(1번째, 2번째, 3번째 이상)마다 칸을 따로 그려 몇 번째에서 어땠는지 보인다.
+    가로 눈금은 칸마다 같고, 세로 눈금은 칸마다 다르다 (첫 붓기는 많이, 뒤는 조금 나오므로). 점 색은 붓기 전 컵에 있던 자갈 양."""
+    PANELS = ((1, "1번째 붓기"), (2, "2번째 붓기"), (3, "3번째 이상"))
+
+    def __init__(self, xlabel="기울인 각도 (°) · 점 색 = 붓기 전 컵 자갈 (g)", ylabel="나온 양 (g)"):
+        super().__init__()
+        self.xlabel, self.ylabel, self.pts = xlabel, ylabel, []          # pts: [(각도, 나온 양, 컵 자갈, 번째)]
+        self.setMinimumSize(300, 520)
+
+    def set_points(self, pts):
+        self.pts = [p for p in pts if None not in p]; self.update()
+
+    @staticmethod
+    def color_of(cup):
+        c = BAND_COLORS[0][0]
+        for col, _name, lo in BAND_COLORS:
+            if cup >= lo:
+                c = col
+        return c
+
+    def paintEvent(self, _e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        L, R, T, B, GAP = 52, 14, 28, 40, 10
+        p.fillRect(self.rect(), QColor("white"))
+        f = QFont(self.font()); f.setPixelSize(12); p.setFont(f)
+        lx = L                                                          # 맨 위 한 줄 범례
+        for col, name, _lo in BAND_COLORS:
+            p.setPen(Qt.NoPen); p.setBrush(QColor(col)); p.drawEllipse(QPointF(lx + 5, 12), 5, 5)
+            p.setPen(QColor(INK)); p.drawText(QRectF(lx + 14, 4, 70, 16), Qt.AlignLeft | Qt.AlignVCenter, name)
+            lx += (w - L - R) / len(BAND_COLORS)
+        if not self.pts:
+            return
+        n_pan = len(self.PANELS)
+        ph = (h - T - B - GAP * (n_pan - 1)) / n_pan
+        xs = [x for x, _, _, _ in self.pts]
+        x0, x1 = min(xs) - 0.5, max(xs) + 0.5
+        for k, (num, title) in enumerate(self.PANELS):
+            pts = [q for q in self.pts if (q[3] == num if num < 3 else q[3] >= 3)]
+            box = QRectF(L, T + k * (ph + GAP), w - L - R, ph)
+            p.setPen(QPen(QColor("#E3E9F5"), 1)); p.setBrush(Qt.NoBrush); p.drawRect(box)
+            ys = [q[1] for q in pts]
+            y0, y1 = min(0.0, min(ys, default=0.0)), max(max(ys, default=0.0) * 1.1 + 1.0, 10.0)
+            mx = lambda v, b=box: b.left() + (v - x0) / (x1 - x0) * b.width()
+            my = lambda v, b=box, a=y0, z=y1: b.bottom() - (v - a) / (z - a) * b.height()
+            for i in range(5):
+                vx = x0 + (x1 - x0) * i / 4
+                p.setPen(QPen(QColor("#E3E9F5"), 1)); p.drawLine(QPointF(mx(vx), box.top()), QPointF(mx(vx), box.bottom()))
+                if k == n_pan - 1:
+                    p.setPen(QColor(MUTED)); p.drawText(QRectF(mx(vx) - 24, box.bottom() + 3, 48, 16), Qt.AlignCenter, f"{vx:.0f}")
+            for i in range(3):
+                vy = y0 + (y1 - y0) * i / 2
+                p.setPen(QPen(QColor("#E3E9F5"), 1)); p.drawLine(QPointF(box.left(), my(vy)), QPointF(box.right(), my(vy)))
+                p.setPen(QColor(MUTED)); p.drawText(QRectF(0, my(vy) - 8, L - 6, 16), Qt.AlignRight | Qt.AlignVCenter, f"{vy:.0f}")
+            p.setPen(QPen(QColor("white"), 1.2))
+            for x, y, cup, _n in pts:
+                col = QColor(self.color_of(cup)); col.setAlpha(190)
+                p.setBrush(col); p.drawEllipse(QPointF(mx(x), my(y)), 4.5, 4.5)
+            p.setPen(QColor(INK)); fb = QFont(f); fb.setBold(True); p.setFont(fb)
+            p.drawText(QRectF(box.left() + 6, box.top() + 3, 200, 16), Qt.AlignLeft | Qt.AlignVCenter, f"{title} · {len(pts)}건")
+            p.setFont(f)
+        p.setPen(QColor(INK))
+        p.drawText(QRectF(L, h - 20, w - L - R, 18), Qt.AlignCenter, self.xlabel)
+        p.save(); p.translate(14, T + (h - T - B) / 2); p.rotate(-90)
+        p.drawText(QRectF(-(h - T - B) / 2, -8, h - T - B, 16), Qt.AlignCenter, self.ylabel); p.restore()
+
+
 def _card(title):
     f = QFrame(); f.setStyleSheet("QFrame { background: #EEF2F9; border-radius: 12px; }")
     lay = QVBoxLayout(f); lay.setContentsMargins(16, 6, 16, 6); lay.setSpacing(0)
@@ -111,6 +182,11 @@ class _CupErrorPage(QFrame):
     """컵 기록으로 추정이 저울과 맞는지 보는 화면의 공통 부분 (표 + 오차 요약). 읽기 전용."""
     TITLE, COLS, MAKE = "", [], None
     XLABEL, YLABEL = "", ""
+    COLOR_LAST = True                  # 마지막 칸(오차)을 크기에 따라 색칠할지
+    STAGE_TABLE = True                 # 개선 구간별 오차 표를 보일지 (줄에 err 가 있을 때만)
+
+    def make_plot(self):
+        return ScatterPlot(self.XLABEL, self.YLABEL)
 
     def __init__(self):
         super().__init__()
@@ -130,7 +206,10 @@ class _CupErrorPage(QFrame):
             cards.addWidget(c)
         cards.addStretch(1)
         self.cards_row = QWidget(); self.cards_row.setLayout(cards); root.addWidget(self.cards_row); self.cards_row.setVisible(False)
-        self.plot = ScatterPlot(self.XLABEL, self.YLABEL)
+        self.stage_table = _table(["개선 구간", "건수", "평균 오차(g)", "흩어짐 RMS(g)"])         # 개선하면서 시험했으니 구간마다 어떻게 달라졌는지
+        self.stage_table.setFixedHeight(34 * (len(cup_store.STAGES) + 1) + 4); self.stage_table.setVisible(False)
+        root.addWidget(self.stage_table)
+        self.plot = self.make_plot()
         self.table = _table(self.COLS); self.table.setMinimumHeight(250)
         mid = QHBoxLayout(); mid.setSpacing(14)                       # 왼쪽 그래프(점이 대각선에 붙을수록 맞음), 오른쪽 표
         mid.addWidget(self.plot, 4); mid.addWidget(self.table, 6)
@@ -170,12 +249,21 @@ class _CupErrorPage(QFrame):
             self.v_bias.setStyleSheet(f"color:{err_color(stat['bias'])}; font-size:22px; font-weight:800; background: transparent;")
             self.v_rms.setStyleSheet(f"color:{err_color(stat['rms'])}; font-size:22px; font-weight:800; background: transparent;")
         self.mid.setVisible(bool(rows))
+        self.stage_table.setVisible(bool(rows) and self.STAGE_TABLE)
+        if rows and self.STAGE_TABLE:
+            stages = cup_store.stage_stats(rows)
+            self.stage_table.setRowCount(len(stages))
+            for i, g in enumerate(stages):
+                cells = [g["label"], f"{g['n']}건", "" if g["bias"] is None else f"{g['bias']:+.1f}", "" if g["rms"] is None else f"±{g['rms']:.1f}"]
+                for c, v in enumerate(cells):
+                    self.stage_table.setItem(i, c, _cell(v, color=err_color(g["rms"]) if c == 3 and g["rms"] is not None else None, right=c != 0))
+                self.stage_table.setRowHeight(i, 34)
         self.plot.set_points(self.points(r) for r in rows)
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for c, v in enumerate(self.cells(r)):
                 last = c == len(self.COLS) - 1                      # 마지막 칸은 오차: 크기에 따라 색을 입힌다
-                self.table.setItem(i, c, _cell(v, color=err_color(r["err"]) if last else None, right=c not in (0, 1)))
+                self.table.setItem(i, c, _cell(v, color=err_color(r["err"]) if last and self.COLOR_LAST else None, right=c not in (0, 1)))
             self.table.setRowHeight(i, 34)
 
 
@@ -207,3 +295,23 @@ class CupPourPage(_CupErrorPage):
     @staticmethod
     def cells(r):
         return [run_label(r["run_id"]), _fmt(r["n"], 0), _fmt(r["deg"]), _fmt(r["est"]), _fmt(r["poured"]), f"{r['err']:+.1f}"]
+
+
+class CupAnglePage(_CupErrorPage):
+    """로봇이 각도를 정할 때 보는 표를 그대로 보여 준다: 몇 번째 붓기에서 컵에 자갈이 몇 g 일 때 몇 도로 기울였더니 몇 g 나왔나."""
+    TITLE = "붓는 각도 표 (컵)"
+    COLS = ["번째", "컵 자갈(g)", "각도(°)", "나온 양(g)", "실행"]
+    MAKE = staticmethod(cup_store.angle_rows)
+    COLOR_LAST = False
+    STAGE_TABLE = False                                    # 이 표의 줄에는 오차가 없다
+
+    def make_plot(self):
+        return AnglePlot()
+
+    @staticmethod
+    def points(r):
+        return r["deg"], r["poured"], r["cup_before"], r["n"]
+
+    @staticmethod
+    def cells(r):
+        return [_fmt(r["n"], 0), _fmt(r["cup_before"], 0), _fmt(r["deg"]), _fmt(r["poured"]), run_label(r["run_id"])]

@@ -36,9 +36,9 @@ BAND_GREEN, BAND_RED = "#3DDC84", "#FF7A7A"     # 짙은 회색 띠 위에서 �
 
 from ros_worker import RosWorker as RobotWorker
 from trend_page import TrendPage
-from cup_page import CupPourPage, CupWeightPage
+from cup_page import CupAnglePage, CupPourPage, CupWeightPage
 from runs_page import Job, RESULT_COLOR, RunsPage
-from runs_store import RunStore, build_profile, describe, remaining_seconds
+from runs_store import RunStore, build_profile, describe, progress_percent, remaining_seconds
 from run_tracker import korean
 from log_store import LogFile
 from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, TaskState, start_command
@@ -616,10 +616,10 @@ class MainWindow(QMainWindow):
             self._job_time_text = txt                                  # 상단 띠가 보여 준다
             self._update_steps(cur.get("part"), cur["elapsed"])
             if cur.get("part"):                                  # 통합 실행: 어느 부분을 하는 중인지 먼저 보여 준다
-                total = max(self._eta_profile) if self._eta_profile else 0
+                pct = progress_percent(self._eta_profile, cur["num"], cur["phase_elapsed"])      # 단계 번호는 부분마다 다시 시작해 번호로는 못 셈: 지난 기록의 시간 비율로
                 self.lbl_job_phase.setText(self._job_time_text)          # 과정·단계 글자는 맨 위 띠와 진행 목록이 보여 주므로 여기서는 시간을 크게
-                self.bar_progress.setValue(int(100 * cur["num"] / total) if total else 0)
-                self.lbl_job_time.setText(f"전체 {self.bar_progress.value()} %" if total else "")        # 단계 번호는 부분마다 다시 시작해 '몇 / 몇'으로 쓸 수 없다
+                self.bar_progress.setValue(pct or 0)
+                self.lbl_job_time.setText(f"전체 {pct} %" if pct is not None else "")
             elif cur["num"] is not None:
                 total = cur["total"] or (max(self._eta_profile) if self._eta_profile else 0)     # 이름에 전체 수가 없으면 지난 기록의 단계 수
                 self.lbl_job_phase.setText(self._job_time_text)
@@ -886,6 +886,7 @@ class MainWindow(QMainWindow):
         self.analysis_tabs.addTab(self._scrollable(TrendPage()), "추이")
         self.analysis_tabs.addTab(self._scrollable(CupWeightPage()), "무게 추정")
         self.analysis_tabs.addTab(self._scrollable(CupPourPage()), "붓는 양 추정")
+        self.analysis_tabs.addTab(self._scrollable(CupAnglePage()), "붓는 각도 표")
         return self.analysis_tabs
 
     def _alarm_visible(self):
@@ -1079,7 +1080,7 @@ class MainWindow(QMainWindow):
         busy = self.task.running(time.monotonic())      # 작업이 도는 동안에는 손으로 움직이는 버튼을 막는다
         can_move = ok and idle and not busy and (self._mode == "AUTO" or not MOVE_REQUIRES_AUTO)
         real_stopped = bool(self._last and self._last["state"] in RELEASABLE)
-        self.btn_estop.setEnabled(ok or not real_stopped)      # 정지는 늘 켜 둔다. 해제(서보 켜기)는 잠금을 풀어야 누를 수 있다
+        self.btn_estop.setEnabled(True)                        # 정지도 해제(서보 켜기)도 잠금과 상관없이 늘 누를 수 있다 (사용자 12-17: 비상정지면 풀 수 있어야 함)
         wait = self._cmd_busy                                   # 보낸 명령의 답이 올 때까지 다른 명령 버튼은 막는다 (연타로 같은 명령이 겹치지 않게)
         self.btn_servo.setEnabled(ok and not wait and st in ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2"))
         self.btn_servo_off.setEnabled(ok and not wait and st == "STANDBY" and not busy)
@@ -1136,7 +1137,7 @@ class MainWindow(QMainWindow):
             self.log_view.append(self._html(ts, level, kind, msg))
         self.logfile.write(level, kind, msg)
         if level == "ERROR":
-            self.lbl_banner.setText(f"● {ts}  {msg.split(' [작업:')[0]}")         # 당시 상황([작업: … | 로봇: …])은 로그에 있다
+            self.lbl_banner.setText(f"● {ts}  {self._banner_text(msg)}")         # 당시 상황([작업: … | 로봇: …])·긴 출력은 로그에 있다
             self.alarm_banner.show()
             self._banner_still = self._banner_check(msg)
             self._alarm_count += 1
@@ -1145,6 +1146,15 @@ class MainWindow(QMainWindow):
         if level == "ERROR" and not self._alarm_visible():
             self._alarm_unseen += 1
             self._update_nav_badge()
+
+    @staticmethod
+    def _banner_text(msg):
+        """맨 위 알람 줄에 띄울 짧은 문구 (프로젝트 규칙: 화면은 짧게). '작업 오류: 로봇 출력 여러 줄' 은 '작업 오류' 만 보이고
+        자세한 것은 로그에 남는다. 로봇이 멈췄는지 확인 못 했다는 말만은 안전 때문에 '비상정지를 누르세요' 로 알린다."""
+        if msg.startswith(("작업 오류: ", "작업 중단: ")):
+            head = msg.split(": ", 1)[0]
+            return f"{head} · 비상정지를 누르세요" if "정지를 확인하지 못함" in msg else head
+        return msg.split(" [작업:")[0]
 
     def _banner_check(self, msg):
         """맨 위 알람 줄이 아직 유효한지 알려 주는 함수를 만든다. 원인이 풀리면 False 가 되어 줄이 저절로 사라진다.

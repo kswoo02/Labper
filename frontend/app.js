@@ -1,4 +1,5 @@
 import { createBench } from "./scene.js";
+import { HAND_SUBS, handSub, needsHuman } from "./hand_steps.js";
 // 랩퍼 화면. 서버가 보내는 snapshot 전체로 매번 그린다.
 
 const $ = (id) => document.getElementById(id);
@@ -107,8 +108,7 @@ const SUBSTEPS = {
   pour: () => snap.picked.flatMap((k) => [`${k.toUpperCase()} 컵 들기`, `${k.toUpperCase()} 컵 붓고 제자리`]),
   lid: ["뚜껑 집기", "통에 씌우기", "돌려 잠그기"],
   shake: ["통 들어 옮기기", "손목 돌려 섞기", "제자리에 놓기"],
-  hand: ["사람 쪽으로 내밀기", "잡지 마세요 · 힘 재는 중", "지금 잡고 들어 올리세요", "놓고 물러나기",
-         "빈 통 받기 (옆으로 툭)", "책상에 두기"],      // 뒤의 두 칸: 빈 통 받기 (12-17, handover receive)
+  hand: HAND_SUBS,      // 뒤의 두 칸: 고정 자리의 빈 통을 집어 (1,3) 받침에 꽂기 (12-17, handback.fetch). 판정은 hand_steps.js
   wipe: ["걸레 집기", "바닥 문지르기", "걸레 제자리에"],
 };
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
@@ -133,9 +133,7 @@ function liveStep() {
   if (action === "lid" && n) i = n <= 8 ? 0 : n <= 12 ? 1 : 2;          // lid_close 단계 번호
   if (action === "shake" && n) i = n <= 10 ? 0 : n <= 18 ? 1 : 2;       // shake_move 단계 번호
   if (action === "hand") {                                              // handover 단계 이름
-    i = /넣기|받침|책상|다시 잡|입구/.test(text) ? 5 : /빈 통|넛지|손가락 사이|손을 떼|거둬들이/.test(text) ? 4
-      : /놓기|물러나|올라가기/.test(text) ? 3 : /들어 올리세요/.test(text) ? 2 : /잡지 마세요|힘 재는/.test(text) ? 1 : /내밀|잡기|들기/.test(text) ? 0 : -1;
-    if (i >= 0 && i < 4 && lastSub.action === "hand" && lastSub.i >= 4) i = lastSub.i;   // 받기 뒤의 '그리퍼 놓기' 같은 이름에 앞 칸으로 안 돌아감
+    i = handSub(text, lastSub.action === "hand" ? lastSub.i : -1);
   }
   if (action === "wipe") i = /^\[\d+\]/.test(text) ? 1 : lastSub.action === "wipe" && lastSub.i >= 1 ? 2 : 0;      // 문지르는 묶음은 '[1] ...' 로 온다
   if (i < 0 && lastSub.action === action) i = lastSub.i;                // 시작좌표 이동 같은 사이 동작은 앞의 것을 유지
@@ -261,7 +259,7 @@ function renderMissing() {
 let handClosed = -1;
 $("hand-close").onclick = () => { handClosed = handNow; renderHand(); };
 function renderHand() {
-  const on = (handNow === 1 || handNow === 2 || handNow === 4) && (snap.state === "running" || snap.state === "ready");
+  const on = needsHuman(handNow, (snap.external && snap.external.text) || "") && (snap.state === "running" || snap.state === "ready");
   if (!on) handClosed = -1;
   const box = $("hand");
   box.hidden = !on || handClosed === handNow;

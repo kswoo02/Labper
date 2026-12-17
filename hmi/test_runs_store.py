@@ -249,3 +249,14 @@ def test_hand_and_wipe_parts_are_named():
     assert rs.split_phase_name("handover 잡지 마세요 · 힘 재는 중") == ("hand", 0, 0, "잡지 마세요 · 힘 재는 중")
     assert rs.split_phase_name("wipe_11 문지르기")[:2] == ("wipe", 11)
     assert rs.PART_LABEL["hand"] == "건네기" and rs.PART_BASE["wipe"] > rs.PART_BASE["hand"] > rs.PART_BASE["shake"]
+
+
+def test_progress_percent_uses_time_not_step_number():
+    # 붓기 1~2 단계(각 100 s), 뚜껑 닫기 101(50 s), 섞기 201(50 s): 전체 300 s. 번호 최댓값(201)으로 나누면 붓기가 1 % 로 나오던 것
+    prof = {1: 100.0, 2: 100.0, 101: 50.0, 201: 50.0}
+    assert rs.progress_percent(prof, 1, 0.0) == 0
+    assert rs.progress_percent(prof, 1, 50.0) == 16
+    assert rs.progress_percent(prof, 2, 0.0) == 33
+    assert rs.progress_percent(prof, 101, 25.0) == 75
+    assert rs.progress_percent(prof, 201, 999.0) == 99       # 끝났다는 신호 전에는 100 을 넘기지 않음
+    assert rs.progress_percent({}, 1, 5.0) is None and rs.progress_percent(prof, None, 5.0) is None

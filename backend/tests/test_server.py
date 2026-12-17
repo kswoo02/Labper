@@ -162,12 +162,38 @@ def test_start_needs_the_runner(app):
     assert app.snapshot()["runner"] is False
 
 
-def test_failure_and_refusal_show_the_reason(app):
-    for result in ("오류", "거부", "중단"):
+def test_failure_and_refusal_show_a_short_text(app):
+    for result, shown in (("오류", "오류"), ("거부", "이유"), ("중단", "중단")):
         app.state = "ready"
         app.handle({"type": "start"})
         report(app, "idle", result=result, message="이유")
-        assert app.state == "error" and "이유" in app.message
+        assert app.state == "error" and shown in app.message          # 거부는 짧은 이유 그대로, 오류·중단은 짧은 고정 문구
+        assert "이유" not in app.message or result == "거부"             # 실행 노드의 마지막 출력은 화면에 안 나온다
+
+
+LONG = ("오류로 멈춤: 그리퍼가 무언가를 잡고 있음: 이대로 시작하면 벌리면서 떨어뜨림. 손으로 통을 받치고 key_move 로 그리퍼를 연 뒤, 통을 (1,3) 에 놓고 다시 실행 / "
+        "!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !! / 기록: full_runs.csv (전체 4.58 s) / 다시 할 때: ros2 run labper full_test part=hand / "
+        "기록: /home/ms-06/ws_cobot_pjt/R_D2/labper/run_logs/x.log / [ros2run]: Process exited with failure 1")
+
+
+def test_long_runner_output_is_not_shown_on_the_screen(app, capsys):
+    app.state = "ready"
+    app.handle({"type": "start"})
+    report(app, "idle", result="오류", message=LONG)
+    assert app.state == "error"
+    for bad in ("key_move", "full_runs.csv", "ros2", "/home/", "Process exited", "(1,3)"):
+        assert bad not in app.message                               # 내부 말·경로·명령은 화면에 없음
+    assert len(app.message) <= 40
+    assert "그리퍼가 물건을 잡고 있습니다" in app.message and "비상정지" in app.message      # 안전과 관계된 것은 짧게라도 남음
+    assert "key_move" in capsys.readouterr().out                    # 자세한 것은 서버 로그에
+
+
+def test_plain_stop_and_error_have_short_fixed_texts(app):
+    for result, text in (("중단", "작업을 중단했습니다"), ("오류", "작업이 오류로 멈췄습니다")):
+        app.state = "ready"
+        app.handle({"type": "start"})
+        report(app, "idle", result=result, message="[ros2run]: Process exited with failure 1")
+        assert app.message == text
 
 
 def test_refusal_for_unknown_part_tells_to_update_without_internal_names(app):

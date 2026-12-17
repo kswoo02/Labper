@@ -185,6 +185,16 @@ export function createBench(host) {
     const n = new THREE.Mesh(cylZ(NECK_R, NECK_R, neckH), glass()); n.position.z = BOTTLE_BODY_H + neckH / 2 - c;
     jar.add(b, n); }
   jar.position.set(ANSWER.x, ANSWER.y, BOTTLE_H / 2); scene.add(jar);
+  // 빈 통: 건넨 뒤 로봇이 집어 (1,3) 에 꽂는 통. 고정 자리 (696, -241.8) 의 2 cm 받침 위에 서 있다 (handback.py pick_x, pick_y, stand)
+  const SPARE = { x: 0.696, y: -0.2418, stand: 0.02, tcpZ: 0.123 };
+  const spareStand = new THREE.Mesh(new THREE.BoxGeometry(HOLDER_W, HOLDER_W, SPARE.stand), solid("#8a97a3"));
+  spareStand.position.set(SPARE.x, SPARE.y, SPARE.stand / 2); scene.add(spareStand);
+  const spare = new THREE.Group();
+  { const c = BOTTLE_H / 2, neckH = BOTTLE_H - BOTTLE_BODY_H;
+    const b = new THREE.Mesh(cylZ(BOTTLE_R, BOTTLE_R, BOTTLE_BODY_H), glass()); b.position.z = BOTTLE_BODY_H / 2 - c;
+    const n = new THREE.Mesh(cylZ(NECK_R, NECK_R, neckH), glass()); n.position.z = BOTTLE_BODY_H + neckH / 2 - c;
+    spare.add(b, n); }
+  spare.position.set(SPARE.x, SPARE.y, SPARE.stand + BOTTLE_H / 2); scene.add(spare);
   const lid = new THREE.Mesh(cylZ(NECK_R + 0.004, NECK_R + 0.004, 0.012, 40), solid("#2fb6e0"));
   lid.position.set(ANSWER.x, ANSWER.y, BOTTLE_H + 0.006); scene.add(lid);       // 병 입구 위에 얹는다
 
@@ -287,10 +297,11 @@ export function createBench(host) {
   // 잡는 점(TCP) 높이에서 물건 중심까지: 병은 옆에서 z 104.7 mm, 통도 같은 높이, 뚜껑은 위에서 204.3 mm
   const item = (obj, grip, width) => ({ obj, grip, width, home: { x: obj.position.x, y: obj.position.y, z: obj.position.z } });
   const gripZ = bottle00.z / 1000;
+  // spare(빈 통)는 TCP Z 123 mm 에서 잡는다
   const propItems = {
     A: item(bottles.cuso4, bottles.cuso4.userData.grip, 0.037), B: item(bottles.methyl, bottles.methyl.userData.grip, 0.037),
     C: item(bottles.extra, bottles.extra.userData.grip, 0.037),
-    jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
+    jar: item(jar, BOTTLE_H / 2 - gripZ, 0.057), spare: item(spare, SPARE.stand + BOTTLE_H / 2 - SPARE.tcpZ, 0.057), lid: item(lid, LID_ON_JAR_Z - lid13.z / 1000, 0.059),
     mop: item(mopMesh, 0.004 - 0.02577, 0.003),       // 걸레: 손끝이 바닥에 닿는 TCP 높이 25.77 mm (wipe_move TABLE_Z) 에서 걸레 가운데(4 mm)까지. 얇아서 손가락을 거의 닫음
   };
   // 손가락: 로봇이 실제 그리퍼 폭(snap.gripper, mm)을 보내면 그걸 따르고, 없으면 props 가 단계 이름으로 추정한 값을 쓴다

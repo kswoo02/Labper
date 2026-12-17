@@ -105,7 +105,18 @@ def load_steps():
         return local, "이 PC 의 CSV"
     have = {s["run_id"] for s in pg}
     extra = [s for s in local if s["run_id"] not in have]
-    return pg + extra, "PostgreSQL" + (" + 이 PC 의 CSV" if extra else "")
+    return _dedupe(pg + extra), "PostgreSQL" + (" + 이 PC 의 CSV" if extra else "")
+
+
+def _dedupe(steps):
+    """같은 기록이 두 PC(예: ms-06, rokey-pc)에서 다 올라가 있으면 한 번만 센다. PC 이름은 안 보고, 실행ID·단계와 값이 같으면 같은 줄로 본다"""
+    seen, out = set(), []
+    for s in steps:
+        k = tuple(s.get(f) for f in ("run_id", "n", "deg", "est", "poured", "scale_g", "robot_g", "cup_before"))
+        if k in seen:
+            continue
+        seen.add(k); out.append(s)
+    return out
 
 
 def group_runs(steps):
@@ -166,12 +177,40 @@ def weight_rows(steps):
 
 
 def pour_rows(steps):
-    """붓는 양 추정: 붓기 전에 예상한 양(예상 양)과 저울로 잰 이번에 나온 양 비교.
+    """붓는 양 추정: 붓기 전에 예상한 양(예상 양)과 저울로 잰 이번에 나온 양 비교. 저울 값이 있는 줄만.
     -> (줄 목록 [{run_id, n, deg, est, poured, err}], 통계)"""
     rows = []
     for s in steps:
-        if s.get("est") is None or s.get("poured") is None:
+        if s.get("est") is None or s.get("poured") is None or s.get("scale_g") is None:     # 저울 값이 없으면 '나온 양' 이 로봇 추정이라 뺀다
             continue
         rows.append({"run_id": s["run_id"], "pc": s["pc"], "n": s["n"], "deg": s["deg"], "est": s["est"], "poured": s["poured"], "err": s["est"] - s["poured"]})
     rows.sort(key=lambda r: (r["run_id"], r["n"] is None, r["n"]), reverse=True)
     return rows, _stat([r["err"] for r in rows])
+
+
+def angle_rows(steps):
+    """붓는 각도 표: 몇 번째 붓기에서, 붓기 전 컵에 자갈이 몇 g 있을 때, 몇 도로 기울였더니 몇 g 나왔는지.
+    로봇이 각도를 정할 때 쓰는 표(cup_pour.pour_table)와 같은 기록이다. 안전장치가 멈췄거나 미끄러진 단계는 로봇도 안 쓰므로 뺀다.
+    -> (줄 목록 [{run_id, n, cup_before, deg, poured}], None)  번째 순, 같은 번째 안에서는 컵 자갈 많은 것부터"""
+    rows = [{"run_id": s["run_id"], "pc": s["pc"], "n": s["n"], "cup_before": s["cup_before"], "deg": s["deg"], "poured": s["poured"]}
+            for s in steps
+            if s.get("n") is not None and s.get("deg") is not None and s.get("poured") is not None and s.get("cup_before") is not None
+            and s.get("safety") != "예" and s.get("slip") != "예"]
+    rows.sort(key=lambda r: (r["n"], -r["cup_before"], r["run_id"]))
+    return rows, None
+
+
+# 개선 구간 (cup_pour.SCALE_SINCE, TWICE_SINCE 와 같은 시각): 개선하면서 시험했으므로 구간마다 오차가 어떻게 달라졌는지 본다.
+# 개선을 더 하면 여기에 (이름, 시작 실행ID) 를 덧붙인다
+STAGES = (("개선 전", ""), ("dip 넣은 뒤 (12-16 20:45~)", "20261216_2045"), ("기준 두 번 재기 (12-17 11:06~)", "20261217_1106"))
+
+
+def stage_stats(rows):
+    """오차가 있는 줄들 [{run_id, err}] -> 개선 구간별 [{"label","n","bias","rms"}] (오래된 구간부터, 줄이 없는 구간은 n=0)"""
+    out = []
+    for i, (label, start) in enumerate(STAGES):
+        end = STAGES[i + 1][1] if i + 1 < len(STAGES) else None
+        errs = [r["err"] for r in rows if str(r["run_id"] or "") >= start and (end is None or str(r["run_id"] or "") < end)]
+        st = _stat(errs)
+        out.append({"label": label, "n": len(errs), "bias": st["bias"] if st else None, "rms": st["rms"] if st else None})
+    return out

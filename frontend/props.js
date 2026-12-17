@@ -11,7 +11,7 @@ const LID_ON_JAR_Z = 0.206;
  * scene/tool: 물건을 놓을 곳과 그리퍼 끝(TCP). setFingers(x): 손가락 벌림
  */
 export function createProps({ THREE, scene, tool, items, setFingers }) {
-  let held = "", bottle = "", part = "", lidAtJar = false, fingers = OPEN_X;
+  let held = "", bottle = "", part = "", lidAtJar = false, fingers = OPEN_X, fetching = false;
   const tcp = new THREE.Vector3();
 
   const grip = (x) => { if (x !== fingers) { fingers = x; setFingers(x); } };
@@ -41,7 +41,8 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     else if (held === "jar") {
       put("jar", items.jar.home);
       if (items.lid.obj.parent !== scene) put("lid", lidHome());
-    } else if (held) put(held, items[held].home);
+    } else if (held === "spare") put("spare", items.jar.home);        // 빈 통은 건넨 통이 있던 (1,3) 자리에 꽂는다
+    else if (held) put(held, items[held].home);
     held = "";
     grip(OPEN_X);
   }
@@ -53,8 +54,8 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
   }
 
   function reset() {
-    held = ""; bottle = ""; lidAtJar = false;
-    for (const name of ["A", "B", "C", "jar", "mop"]) put(name, items[name].home);
+    held = ""; bottle = ""; lidAtJar = false; fetching = false;
+    for (const name of ["A", "B", "C", "jar", "spare", "mop"]) put(name, items[name].home);
     put("lid", lidHome());
     grip(OPEN_X);
   }
@@ -67,7 +68,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     const text = ext.text || "", n = ext.step || 0;
     if (partKey !== part) {
       if (partKey === "check" || (partKey === "open" && part !== "check")) reset();
-      part = partKey;
+      part = partKey; fetching = false;
       // 도중에 화면을 연 경우에도 맞게: 붓는 동안 뚜껑은 내려놓은 곳, 섞는 동안은 통 위
       if (part === "pour" && held !== "lid") put("lid", LID_PLACE);
       if (part === "shake" && held !== "lid") put("lid", lidHome());
@@ -98,6 +99,13 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
         if (held !== "jar") { take("jar"); lidFollowsJar(true); }
       } else if (n >= 22 && held === "jar") { lidFollowsJar(false); drop(); }
     } else if (part === "hand") {           // 건네기: 섞은 통을 든 채 오거나, (1,3) 에서 잡음. 놓으면 사람이 가져간 것으로 보고 화면에서 뺀다
+      // 빈 통 꽂기 (handback.fetch): 고정 자리의 빈 통을 집어 (1,3) 받침에 넣는다. 단계 이름: '관절 이동: 받침에 넣을 통 위로' -> '통 잡기' -> '받침 입구 위로 옮기기' -> '그리퍼 놓기'
+      if (/받침에 넣을 통 위로/.test(text)) fetching = true;
+      if (fetching && items.spare) {
+        if (/^통 잡기$/.test(text)) take("spare");
+        else if (held === "spare" && /그리퍼 놓기/.test(text)) { drop(); fetching = false; }
+        return;
+      }
       if (/그리퍼 놓기|물러나|올라가기/.test(text)) {
         if (held === "jar") { lidFollowsJar(true); items.jar.obj.removeFromParent(); held = ""; grip(OPEN_X); }
       } else if (held !== "jar" && items.jar.obj.parent && /잡기|들기|내밀|잡지 마세요|들어 올리세요/.test(text)) { take("jar"); lidFollowsJar(true); }

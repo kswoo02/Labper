@@ -47,6 +47,18 @@ class CupStoreTest(unittest.TestCase):
         self.assertEqual(len([s for s in steps if s["run_id"] == "R1"]), 1)      # CSV 의 R1 은 겹쳐 넣지 않음
         self.assertIn("CSV", src)
 
+    def test_same_rows_uploaded_from_two_pcs_count_once(self):
+        a = {"run_id": "R1", "pc": "ms-06", "file": "cup_pour6.csv", "n": 1, "deg": 90.0, "est": 5.0, "poured": 7.0, "scale_g": 100.0}
+        b = dict(a, pc="rokey-pc")                                     # 같은 기록이 다른 PC 이름으로도 올라감
+        c = dict(a, n=2)                                              # 다른 단계는 따로
+        orig = cup_store._from_pg
+        cup_store._from_pg = lambda: [a, b, c]
+        try:
+            steps, _ = cup_store.load_steps()
+        finally:
+            cup_store._from_pg = orig
+        self.assertEqual([(s["run_id"], s["n"]) for s in steps if s["run_id"] == "R1"], [("R1", 1), ("R1", 2)])
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -61,3 +73,32 @@ def test_weight_rows_use_first_step_before_weight():
     got = {(r["run_id"], r["n"]): r["robot_total"] for r in rows}
     assert got[("r1", 1)] == 170.0 and got[("r1", 2)] == 180.0
     assert ("r2", 2) not in got
+
+
+def test_angle_rows_orders_by_pour_number_then_cup_amount_and_skips_unsafe():
+    base = {"pc": "x", "slip": "아니오", "safety": "아니오"}
+    steps = [dict(base, run_id="B", n=2, cup_before=100.0, deg=94.0, poured=20.0),
+             dict(base, run_id="A", n=1, cup_before=150.0, deg=92.0, poured=60.0),
+             dict(base, run_id="C", n=1, cup_before=200.0, deg=91.0, poured=70.0),
+             dict(base, run_id="D", n=1, cup_before=180.0, deg=93.0, poured=80.0, safety="예"),
+             dict(base, run_id="E", n=1, cup_before=None, deg=93.0, poured=80.0)]
+    rows, stat = cup_store.angle_rows(steps)
+    assert stat is None
+    assert [(r["n"], r["run_id"]) for r in rows] == [(1, "C"), (1, "A"), (2, "B")]
+
+
+def test_stage_stats_splits_rows_by_improvement_time():
+    rows = [{"run_id": "20261216_1000", "err": 10.0}, {"run_id": "20261216_1000", "err": -10.0},
+            {"run_id": "20261216_2100", "err": 4.0}, {"run_id": "20261217_1200", "err": -2.0}, {"run_id": "20261217_1300", "err": 2.0}]
+    st = cup_store.stage_stats(rows)
+    assert [g["n"] for g in st] == [2, 1, 2]
+    assert st[0]["rms"] == 10.0 and st[1]["bias"] == 4.0 and st[2]["bias"] == 0.0
+    assert cup_store.stage_stats([])[0]["n"] == 0 and cup_store.stage_stats([])[0]["rms"] is None
+
+
+def test_pour_rows_use_only_rows_with_scale_value():
+    """저울 값이 없는 줄은 '나온 양' 이 로봇 추정이라 붓는 양 추정 비교에서 뺀다"""
+    mk = lambda n, sc: {"run_id": "r", "pc": "p", "n": n, "deg": 90.0, "est": 10.0, "poured": 12.0, "scale_g": sc}
+    rows, st = cup_store.pour_rows([mk(1, 150.0), mk(2, None)])
+    assert [r["n"] for r in rows] == [1]
+    assert st["n"] == 1

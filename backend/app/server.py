@@ -297,7 +297,17 @@ class Labper:
                 print(f"[server] 실행 노드가 시작을 거부함: {detail}", flush=True)
                 self._set("error", self._refusal_text(detail))
             else:
-                self._set("error", f"{result}: {detail}")
+                print(f"[server] 실행 노드의 작업이 {result}으로 끝남: {detail}", flush=True)      # 긴 출력은 서버 로그에만
+                self._set("error", self._failure_text(result, detail))
+
+    SHORT_RESULT = {"중단": "작업을 중단했습니다", "오류": "작업이 오류로 멈췄습니다"}
+
+    @staticmethod
+    def _failure_text(result, detail):
+        """중단·오류로 끝났을 때 화면에 보일 짧은 문구. 실행 노드가 보낸 마지막 출력 줄(detail)은 길고 내부 말이 섞여 있어 화면에 안 쓴다.
+        로봇이 멈췄는지 확인하지 못했다는 말만은 안전과 관계되니 '비상정지를 누르세요' 로 꼭 알린다."""
+        head = "그리퍼가 물건을 잡고 있습니다" if "그리퍼가 무언가를 잡고" in detail else Labper.SHORT_RESULT.get(result, "작업이 멈췄습니다")
+        return f"{head} · 비상정지를 누르세요" if "정지를 확인하지 못함" in detail else head
 
     @staticmethod
     def _refusal_text(detail):

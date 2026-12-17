@@ -195,6 +195,17 @@ def remaining_seconds(profile, num, phase_elapsed):
     return max(profile[num] - phase_elapsed, 0.0) + sum(v for k, v in profile.items() if k > num)
 
 
+def progress_percent(profile, num, phase_elapsed):
+    """통합 실행의 진행률 (0~99). 지난 기록의 단계별 평균 시간으로 '끝난 단계 시간 + 지금 단계에서 지난 시간' 을 전체 시간으로 나눈다.
+    단계 번호(num)는 부분 순서를 더한 값(붓기 1~, 뚜껑 닫기 101~, 섞기 201~ ...)이라 최댓값으로 나누면 붓기 단계가 3 % 처럼 작게 나온다.
+    기록이 없으면 None. 끝났다는 신호 전에는 100 을 넘기지 않는다."""
+    total = sum(profile.values()) if profile else 0.0
+    if total <= 0 or num is None:
+        return None
+    done = sum(v for k, v in profile.items() if k < num) + min(max(phase_elapsed, 0.0), profile.get(num, 0.0))
+    return min(int(100 * done / total), 99)
+
+
 class RunStore:
     def __init__(self, cfg=None, runner=subprocess.run):
         self.cfg, self.runner = cfg if cfg is not None else load_config(), runner
