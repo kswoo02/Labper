@@ -31,6 +31,7 @@ class DsrDriver:
         self._connected = False
         self._joints = None
         self._runner, self._runner_at = None, 0.0
+        self._gripper = (None, 0.0)             # 연결 전에 화면이 먼저 물어도 오류가 나지 않게 여기서 만든다
         self.connect_step = ""                  # 연결하다 멈춘 곳을 서버 로그에 남기려고 지금 단계를 적어 둔다
 
     # ---- 연결 ----
@@ -81,6 +82,7 @@ class DsrDriver:
         from sensor_msgs.msg import JointState
         self._joints = None
         self._stop_node.create_subscription(JointState, "joint_states", self._on_joint_states, 10)
+        self._stop_node.create_subscription(JointState, "gripper_joint_states", self._on_gripper, 10)
         self._alarm = None                      # 컨트롤러가 낸 마지막 경고·오류 (웹 맨 위에 보임)
         try:
             from dsr_msgs2.msg import RobotError
@@ -109,6 +111,19 @@ class DsrDriver:
             self._joints = [float(pos[f"joint_{i}"]) for i in range(1, 7)]   # rad
         except KeyError:
             pass
+
+    GRIPPER_FRESH_S = 1.5                       # 이 시간 안에 받은 폭만 씀
+
+    def _on_gripper(self, msg):
+        from gripper import width_of
+        w = width_of(list(msg.name), list(msg.position))
+        if w is not None:
+            self._gripper = (w, time.monotonic())
+
+    def gripper(self):
+        """그리퍼 폭 [mm]. 토픽이 안 오거나 오래됐으면 None."""
+        w, at = self._gripper
+        return w if w is not None and time.monotonic() - at < self.GRIPPER_FRESH_S else None
 
     ALARM_LEVEL = {2: "경고", 3: "오류"}       # 1(정보)은 알람으로 보이지 않음
     ALARM_KEEP_S = 600.0                        # 이 시간이 지나면 화면에서 내림
