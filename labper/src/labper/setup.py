@@ -44,6 +44,8 @@ setup(
             "cup_grip = labper.cup_grip:main",
             "cup_pour = labper.cup_pour:main",
             "handover = labper.handover:main",
+            "grip_view = labper.grip_view:main",
+            "table_spot = labper.table_spot:main",
         ],
     },
 )

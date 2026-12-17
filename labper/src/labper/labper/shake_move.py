@@ -90,14 +90,17 @@ RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이
 WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 
 
-def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False):
+def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
     check["통"] = 잡혔으면 True
     short: 통 확인(check)의 짧은 길 (full_test, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
       {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
       {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
     to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
-    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 사람에게 건네기, 12-16 사용자)"""
+    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 사람에게 건네기, 12-16 사용자)
+    view: 잡는 위치 보기 (grip_view, 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
+          view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
+    nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 출발 전에 따로 셈)"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     from labper import link
@@ -445,7 +448,37 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         time.sleep(WEIGH_PAUSE)
 
     def try_grip():
+        if view is not None:
+            hold_view()
+            return
         feel(rg, real, "통", check, log)
+
+    def hold_view():
+        """잡고 멈춰 있기: 손가락이 통에 닿은 자리를 보고 테이프를 두름"""
+        w = None
+        if real:
+            ok = rg.move(0.0, GRIP_FORCE)
+            w = rg.width()
+            check["통"] = bool(ok and w > 10.0)
+        else:
+            check["통"] = True
+        now = [round(float(v), 1) for v in dr.get_current_posx(dr.DR_BASE)[0]]
+        print("   잡음" + ("" if w is None else f": 폭 {w:.1f} mm") + ("" if real else " (가상: 그리퍼는 안 움직임)")
+              + f" | 잡는 TCP {now}", flush=True)
+        if real and not check["통"]:
+            print("   !! 통이 안 잡힘 (손가락끼리 맞닿음): 통이 받침에 꽂혀 있는지 확인", flush=True)
+        print("   >> 손가락 패드의 위·아래 끝과, 손가락 끝이 통 옆면 어디까지 오는지 표시하세요", flush=True)
+        if view > 0:
+            for n in range(int(math.ceil(view)), 0, -1):
+                print(f"   {n} 초 뒤 그리퍼를 벌림", flush=True)
+                time.sleep(1.0)
+        else:
+            input("   표시가 끝나면 Enter (그리퍼를 벌리고 올라감)")
+        if real:
+            rg.move(OPEN_WIDTH, OPEN_FORCE)
+            print(f"   벌림: 폭 {rg.width():.1f} mm", flush=True)
+        if log.cur:
+            log.cur["width"] = w
 
     if from_here:
         start = [("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first)]
@@ -458,11 +491,12 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J, free=True)),
                  ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
                  ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FREE_LINE))]
+    grip_label = "잡고 멈춰 있기 (테이프 자리 표시)" if view is not None else "통이 있는지 잡아 보고 바로 놓기 (들지 않음)"
     if check is not None and short is not None:
         steps = ([("통", "확인", f"병 위에서 바로 통 위 {LIFT:g} mm 로 이동", lambda: line(up, FREE_LINE))] if short.get("above")
                  else start + [("통", "확인", f"바로 통 위 {LIFT:g} mm 로 이동 (그리퍼 방향 맞추기)", lambda: joint(up_j, free=True))]) + [
             ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
-            ("통", "확인", "통이 있는지 잡아 보고 바로 놓기 (들지 않음)", try_grip),
+            ("통", "확인", grip_label, try_grip),
             ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: leave(BODY_X, up)),
             ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j, free=True)),
         ]
@@ -473,7 +507,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
             ("통", "확인", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j, free=True)),
             ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FREE_LINE)),
             ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
-            ("통", "확인", "통이 있는지 잡아 보고 바로 놓기 (들지 않음)", try_grip),
+            ("통", "확인", grip_label, try_grip),
             ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: leave(BODY_X, up)),
             ("통", "확인", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FREE_LINE)),
             ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j, free=True)),
@@ -504,7 +538,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | 섞는 곳 {MIX_XYZ} | Ctrl+C = 멈춤")
     for i, (bottle, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()
-        if not auto or i == 1:
+        if not auto or (i == 1 and not nowait):
             input(f"[{i}/{len(steps)}] {name}  - Enter 를 누르면 진행")
         else:
             print(f"[{i}/{len(steps)}] {name}", flush=True)

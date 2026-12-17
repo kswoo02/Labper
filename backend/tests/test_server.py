@@ -64,7 +64,7 @@ def report(app, state, result="", phase="", message="", rid=None, wait=None):
 def test_start_sends_parts_and_follows_progress(app):
     app.handle({"type": "start"})
     assert app.state == "running"
-    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "hand", "wipe"], {"a": 50, "b": 50})]
+    assert app.driver.sent == [(app.run_id, ["open", "pour", "lid", "shake", "hand"], {"a": 50, "b": 50})]   # 닦기는 따로 (12-17)
     report(app, "running", phase="check_2 A 위로")
     assert (app.current, app.done) == (0, 0)
     report(app, "running", phase="open 뚜껑 열고 내려놓기")
@@ -77,10 +77,33 @@ def test_start_sends_parts_and_follows_progress(app):
     assert (app.current, app.done) == (4, 4)
     report(app, "running", phase="handover 이제 통을 잡고 위로 들어 올리세요")
     assert (app.current, app.done) == (5, 5)
-    report(app, "running", phase="wipe_5 [1] 문지르기 (점 7 개)")
-    assert (app.current, app.done) == (6, 6)
     report(app, "idle", result="완료")
-    assert (app.state, app.current, app.done) == ("ready", -1, 7)
+    assert (app.state, app.current, app.done, app.message) == ("ready", -1, 6, "혼합 완료")
+
+
+def test_wipe_button_runs_only_wipe(app):
+    """12-17 사용자: 바닥 닦기는 '혼합 시작' 에서 빼고 따로 버튼으로. 컵을 안 골라도 됨, 끝나면 화면은 다시 혼합 단계"""
+    app.picked = []
+    app.handle({"type": "wipe"})
+    assert app.state == "running" and app.driver.sent == [(app.run_id, ["wipe"], {})]
+    assert [s["action"] for s in app.snapshot()["steps"]] == ["wipe"]
+    report(app, "running", phase="wipe_5 [1] 문지르기 (점 7 개)")
+    assert (app.current, app.done) == (0, 0)
+    report(app, "idle", result="완료")
+    assert (app.state, app.done, app.message) == ("ready", 1, "바닥 닦기 완료")
+    app.handle({"type": "reset"})
+    assert [s["action"] for s in app.steps] == ["check", "open", "pour", "lid", "shake", "hand"] and app.done == 0
+
+
+def test_wipe_button_is_ignored_while_running(app):
+    app.handle({"type": "start"})
+    app.handle({"type": "wipe"})
+    assert len(app.driver.sent) == 1
+
+
+def test_restart_after_wipe_stopped_is_wipe_only(app):
+    app.driver.runner = {"state": "idle", "id": "x", "result": "중단", "phase": "wipe_5 [1] 문지르기", "message": ""}
+    assert app.snapshot()["restart"] == ["wipe"]
 
 
 def test_goals_are_set_from_screen_and_bad_values_ignored(app):
@@ -239,9 +262,9 @@ def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypat
 
 def test_restart_continues_from_the_part_where_the_last_run_stopped(app):
     app.driver.runner = {"state": "idle", "id": "x", "result": "중단", "phase": "lid_3 이동", "message": ""}
-    assert app.snapshot()["restart"] == ["lid", "shake", "hand", "wipe"]
+    assert app.snapshot()["restart"] == ["lid", "shake", "hand"]
     app.handle({"type": "restart"})
-    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake", "hand", "wipe"]
+    assert app.state == "running" and app.driver.sent[-1][1] == ["lid", "shake", "hand"]
     assert app.done == 3                                                   # 열기·붓기까지는 한 것으로 봄 (통 확인·열기·붓기)
 
 
@@ -258,7 +281,7 @@ def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
 
 def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
     app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
-    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "hand", "wipe"]
+    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "hand"]
     monkeypatch.setattr(server, "read_status", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
     assert app.snapshot()["restart"] == []
 

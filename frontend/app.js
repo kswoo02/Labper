@@ -17,7 +17,7 @@ function connect() {
   ws.onclose = () => {
     snap = null; ws = null;
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
-    for (const id of ["start", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
+    for (const id of ["start", "wipe", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
     for (const btn of PICK_BTNS) btn.disabled = true;
     setTimeout(connect, 1500);
   };
@@ -82,6 +82,8 @@ function renderControls() {
   $("goal-hint").classList.toggle("bad", !!goalError);
   $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요" : "";
+  $("wipe").disabled = $("start").disabled;                                              // 바닥 닦기 (12-17): 시작과 같은 때만 누를 수 있다
+  $("wipe").hidden = !!snap.waiting;
   const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
   $("restart").hidden = !rest.length || snap.state === "running";
   $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error") ; // 컵을 덜 골랐으면 누를 때 알림창이 뜸
@@ -105,7 +107,8 @@ const SUBSTEPS = {
   pour: () => snap.picked.flatMap((k) => [`${k.toUpperCase()} 컵 들기`, `${k.toUpperCase()} 컵 붓고 제자리`]),
   lid: ["뚜껑 집기", "통에 씌우기", "돌려 잠그기"],
   shake: ["통 들어 옮기기", "손목 돌려 섞기", "제자리에 놓기"],
-  hand: ["사람 쪽으로 내밀기", "잡지 마세요 · 힘 재는 중", "지금 잡고 들어 올리세요", "놓고 물러나기"],
+  hand: ["사람 쪽으로 내밀기", "잡지 마세요 · 힘 재는 중", "지금 잡고 들어 올리세요", "놓고 물러나기",
+         "빈 통 받기 (옆으로 툭)", "다시 잡아 받침에 넣기"],      // 뒤의 두 칸: 빈 통 받기 (12-17, handover receive)
   wipe: ["걸레 집기", "바닥 문지르기", "걸레 제자리에"],
 };
 const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
@@ -129,7 +132,11 @@ function liveStep() {
   }
   if (action === "lid" && n) i = n <= 8 ? 0 : n <= 12 ? 1 : 2;          // lid_close 단계 번호
   if (action === "shake" && n) i = n <= 10 ? 0 : n <= 18 ? 1 : 2;       // shake_move 단계 번호
-  if (action === "hand") i = /놓기|물러나|올라가기/.test(text) ? 3 : /들어 올리세요/.test(text) ? 2 : /잡지 마세요|힘 재는/.test(text) ? 1 : /내밀|잡기|들기/.test(text) ? 0 : -1;   // handover 단계 이름
+  if (action === "hand") {                                              // handover 단계 이름
+    i = /넣기|받침|책상|다시 잡|입구/.test(text) ? 5 : /빈 통|넛지|손가락 사이|손을 떼|거둬들이/.test(text) ? 4
+      : /놓기|물러나|올라가기/.test(text) ? 3 : /들어 올리세요/.test(text) ? 2 : /잡지 마세요|힘 재는/.test(text) ? 1 : /내밀|잡기|들기/.test(text) ? 0 : -1;
+    if (i >= 0 && i < 4 && lastSub.action === "hand" && lastSub.i >= 4) i = lastSub.i;   // 받기 뒤의 '그리퍼 놓기' 같은 이름에 앞 칸으로 안 돌아감
+  }
   if (action === "wipe") i = /^\[\d+\]/.test(text) ? 1 : lastSub.action === "wipe" && lastSub.i >= 1 ? 2 : 0;      // 문지르는 묶음은 '[1] ...' 로 온다
   if (i < 0 && lastSub.action === action) i = lastSub.i;                // 시작좌표 이동 같은 사이 동작은 앞의 것을 유지
   lastSub = { action, i };
@@ -254,13 +261,20 @@ function renderMissing() {
 let handClosed = -1;
 $("hand-close").onclick = () => { handClosed = handNow; renderHand(); };
 function renderHand() {
-  const on = (handNow === 1 || handNow === 2) && (snap.state === "running" || snap.state === "ready");
+  const on = (handNow === 1 || handNow === 2 || handNow === 4) && (snap.state === "running" || snap.state === "ready");
   if (!on) handClosed = -1;
   const box = $("hand");
   box.hidden = !on || handClosed === handNow;
   if (box.hidden) return;
-  const go = handNow === 2;
+  const go = handNow === 2 || handNow === 4;
   box.classList.toggle("go", go);
+  if (handNow === 4) {                               // 빈 통 받기: 넛지로 잡고, 잡으면 손을 뗌 (12-17)
+    const off = /손을 떼|거둬들이/.test((snap.external && snap.external.text) || "");
+    $("hand-title").textContent = off ? "통에서 손을 떼세요" : "빈 통을 건네 주세요";
+    $("hand-how").textContent = off ? "로봇이 통을 들고 받침으로 옮깁니다"
+      : "통 윗쪽 반을 쥐고 손가락 사이에 넣은 뒤 옆으로 툭 밀어 주세요 (안쪽으로 밀지 마세요)";
+    return;
+  }
   $("hand-title").textContent = go ? "지금 잡고 들어 올리세요" : "아직 잡지 마세요";
   $("hand-how").textContent = go ? "통을 잡아 위로 들어 올린 뒤 물러나세요" : "로봇이 힘을 재는 중입니다";
 }
@@ -304,7 +318,10 @@ function render() {
 const needTwo = () => needPick() > 0 && (alert(`부을 컵을 ${PICK_N}개 골라야 시작할 수 있습니다.\n지금 ${snap.picked.length}개 골랐습니다. A·B·C 중 ${PICK_N}개를 누르세요.`), true);
 $("start").onclick = () => {
   if (needTwo()) return;
-  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 통을 사람에게 건넨 뒤 바닥을 닦습니다.\n통 받을 사람은 (3,3) 칸 바깥 옆에 서 있다가, 화면에 \"지금 잡고 들어 올리세요\"가 나오면 잡아 들고 물러나세요.\n받는 통은 비워서 뚜껑을 닫아 두고, 걸레는 제자리에 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 통을 사람에게 건넵니다. 다 쓴 빈 통을 다시 건네면 받아서 (1,3) 받침에 꽂습니다.\n통 받을 사람은 (3,3) 칸 바깥 옆에 서 있다가, 화면에 \"지금 잡고 들어 올리세요\"가 나오면 잡아 들고 물러나세요.\n빈 통은 윗쪽 반을 쥐고 그리퍼 손가락 사이에 넣은 뒤 옆으로 툭 밀면 잡습니다. (1,3) 받침 바로 앞 (로봇 반대쪽, (0,3) 칸 쪽으로 10 cm) 은 빈 통을 세워 다시 잡는 자리라 비우세요.\n받는 통은 비워서 뚜껑을 닫아 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+};
+$("wipe").onclick = () => {                           // 12-17 사용자: 바닥 닦기는 혼합과 따로, 눌러서 실행 (걸레 자리·닦는 범위는 그대로)
+  if (confirm("걸레로 바닥을 닦습니다. 걸레는 제자리에 두세요. (1,3) 받침의 통은 피해서 닦습니다.\n닦는 칸 위의 물건은 치우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?")) send({ type: "wipe" });
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];

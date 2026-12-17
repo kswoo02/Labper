@@ -4,6 +4,8 @@ full_test 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 고�
 (12-14: 붓기만/섞기 고르기 없음). 세부 동작은 그 프로그램이 안다.
 """
 PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_test 의 part= 이름 (실행 노드에 보내는 것)
+MIX_PARTS = PARTS[:-1]                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
+WIPE_PARTS = ("wipe",)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_test 그대로)
 STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
          ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
 GOAL_MIN, GOAL_MAX = 10, 150                       # full_test 가 받는 컵마다 쏟는 양 (g)
@@ -30,12 +32,16 @@ def restart_parts(status):
     if not status or status.get("state") != "idle" or status.get("result") not in ("중단", "오류"):
         return []
     part = part_of(status.get("phase"))
-    return list(PARTS[PARTS.index(part):]) if part else []
+    if part == "wipe":                              # 닦기는 따로 하는 일: 닦기만 다시
+        return list(WIPE_PARTS)
+    return list(MIX_PARTS[MIX_PARTS.index(part):]) if part else []
 
 
-def build_steps():
-    """화면 단계. action 은 full_test 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님)."""
-    return [{"id": n, "action": key, "label": label} for n, (key, label) in enumerate(STEPS, start=1)]
+def build_steps(parts=MIX_PARTS):
+    """화면 단계. action 은 full_test 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님).
+    혼합(기본)이면 통 확인 + 혼합 부분, 바닥 닦기만 하면 닦기 한 칸"""
+    keys = ["wipe"] if list(parts) == list(WIPE_PARTS) else ["check", *MIX_PARTS]
+    return [{"id": n, "action": key, "label": label} for n, (key, label) in enumerate([x for x in STEPS if x[0] in keys], start=1)]
 
 
 def check_goals(goals):

@@ -18,7 +18,8 @@ from fastapi.staticfiles import StaticFiles
 
 from run_status import PART_LABEL, describe, read_status
 from weight import read_bottles, read_cup_estimate, read_weight
-from sequence import DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, build_steps, check_goals, check_picked, restart_parts
+from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
+                      restart_parts)
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -165,6 +166,8 @@ class Labper:
             self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
         elif t == "start" and self.state == "ready":
             self._start()
+        elif t == "wipe" and self.state == "ready":   # '바닥 닦기' 버튼: 닦기만 따로 (12-17 사용자)
+            self._start(list(WIPE_PARTS))
         elif t == "restart" and self.state in ("ready", "error") and self._restart_parts():
             self._start(self._restart_parts())
         elif t == "resume" and self._waiting():
@@ -195,15 +198,19 @@ class Labper:
         st = self._runner_status()
         return [] if read_status() else restart_parts(st)
 
+    def _wipe_only(self):
+        return [s["action"] for s in self.steps] == list(WIPE_PARTS)
+
     def _start(self, parts=None):
         st = self._runner_status()
         if read_status() or not st or st.get("state") != "idle":
             print("[server] 실행 노드가 없거나 다른 작업이 도는 중이라 시작 요청을 무시함", flush=True)
             return                             # 둘이 동시에 명령하면 위험
-        parts = list(parts or PARTS)
+        parts = list(parts or MIX_PARTS)
         if "pour" in parts and len(self.picked) != PICK_N:
             print("[server] 부을 컵 두 개를 고르지 않아 시작 요청을 무시함", flush=True)
             return
+        self.steps = build_steps(parts)            # 닦기만 하면 닦기 한 칸, 아니면 혼합 단계
         self.current = -1
         self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
@@ -244,7 +251,7 @@ class Labper:
                 self.publish()
         elif st.get("result") == "완료":
             self.current, self.done = -1, len(self.steps)
-            self._set("ready", "혼합 완료")
+            self._set("ready", "바닥 닦기 완료" if self._wipe_only() else "혼합 완료")
         else:
             result, detail = st.get("result") or "끝남", st.get("message", "")
             if result == "거부":
@@ -315,8 +322,9 @@ class Labper:
         if st and st.get("state") == "running":
             self._set(self.state, "실행이 아직 끝나지 않았습니다")
             return
-        if self.done >= len(self.steps):
+        if self.done >= len(self.steps) and not self._wipe_only():
             self.picked = []                   # 한 번 다 끝난 뒤의 초기화: 다음 작업의 컵은 다시 고른다
+        self.steps = build_steps()             # 화면은 다시 혼합 단계로
         self.current, self.done = -1, 0
         self._set("ready", "준비 완료")
 
