@@ -23,7 +23,7 @@ import rclpy
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal, pyqtSlot
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Float64MultiArray, String
 
 from dsr_msgs2.msg import RobotDisconnection, RobotError
 from dsr_msgs2.srv import (GetCurrentPosj, GetCurrentPosx, GetExternalTorque, GetJointTorque, GetRobotMode, GetRobotSpeedMode, GetRobotState, GetToolForce, Jog,
@@ -40,6 +40,7 @@ from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, 
 ROBOT_ID = "dsr01"
 PERIOD_MS = 200
 POS_QUERY_S = 0.25                 # 움직이는 동안 관절·TCP 위치 조회 간격 (응답이 5~15ms 라 부담이 적다). 멈춰 있을 때는 SLOW_QUERY_S
+RT_STALE_S = 2.0                   # /rt_topic 값이 이만큼 안 오면 없는 것으로 보고 힘은 서비스로 묻는다
 SLOW_QUERY_S = 1.0                 # 위치·힘·모드 조회 간격 (로봇에 묻는 서비스는 느리게)
 SPEED_MODE_S = 3.0                  # 속도 모드(일반/감속) 조회 간격
 CTRL_TIMEOUT_S = 3.0                # 컨트롤러 응답이 이만큼 없으면 '끊김'
@@ -105,6 +106,8 @@ class RosWorker(QObject):
         self._force = None
         self._ext_torque = None           # 관절 6개 외부 토크 [Nm]. 응답을 받기 전에는 None
         self._joint_torque = None         # 관절 6개 토크 센서 값 [Nm]
+        self._motor_torque = None         # 관절 6개 모터 토크 [Nm], /rt_topic/actual_motor_torque
+        self._rt_force_stamp = self._rt_motor_stamp = 0.0      # /rt_topic 값이 마지막으로 온 시각 (monotonic)
         self._prev_tcp = None
         self._prev_tcp_t = 0.0
         self._prev_q = None
@@ -165,6 +168,9 @@ class RosWorker(QObject):
         self._node.create_subscription(JointState, "joint_states", self._on_joint, 10)
         self._node.create_subscription(JointState, "gripper_joint_states", self._on_gripper, 10)
         self._node.create_subscription(JointState, "/onrobot_joint_states", lambda m: self._note("onrobot_joint_states"), 10)
+        # 컨트롤러 설정 use_rt_topic_pub 이 켜져 있을 때만 값이 온다 (꺼져 있으면 힘은 서비스로 묻고 모터 토크는 비움)
+        self._node.create_subscription(Float64MultiArray, "/rt_topic/external_tcp_force", self._on_rt_force, 10)
+        self._node.create_subscription(Float64MultiArray, "/rt_topic/actual_motor_torque", self._on_rt_motor, 10)
         self._node.create_subscription(RobotError, "error", self._on_error, 100)
         self._node.create_subscription(RobotDisconnection, "robot_disconnection", self._on_disconnection, 10)
         self._node.create_subscription(String, "/labper/run", self._on_run, 10)
@@ -266,6 +272,21 @@ class RosWorker(QObject):
         if self._node is None:
             return
         self._cmd_pub.publish(String(data=json.dumps(cmd, ensure_ascii=False)))
+
+    @staticmethod
+    def _rt_values(msg, n):
+        v = [float(x) for x in msg.data[:n]]
+        return v if len(v) == n and all(math.isfinite(x) for x in v) else None
+
+    def _on_rt_force(self, msg):
+        v = self._rt_values(msg, 6)
+        if v:
+            self._force, self._rt_force_stamp = v[:3], time.monotonic()      # 서비스 get_tool_force 와 같은 TCP 힘 (앞 3개)
+
+    def _on_rt_motor(self, msg):
+        v = self._rt_values(msg, 6)
+        if v:
+            self._motor_torque, self._rt_motor_stamp = v, time.monotonic()
 
     def _on_error(self, msg):
         self._note("error")
@@ -654,7 +675,7 @@ class RosWorker(QObject):
             if now - self._slow_stamp.get("posj", 0.0) >= pos_s:
                 self._slow_stamp["posj"] = now
                 self._query("posj", GetCurrentPosj.Request(), on_posj)
-            if now - self._slow_stamp.get("force", 0.0) >= SLOW_QUERY_S:
+            if now - self._rt_force_stamp > RT_STALE_S and now - self._slow_stamp.get("force", 0.0) >= SLOW_QUERY_S:      # 토픽이 오면 서비스로 묻지 않는다
                 self._slow_stamp["force"] = now
                 r = GetToolForce.Request(); r.ref = 0
                 self._query("force", r, on_force)
@@ -722,6 +743,7 @@ class RosWorker(QObject):
             "force": list(self._force) if self._force is not None else None,
             "ext_torque": list(self._ext_torque) if self._ext_torque is not None else None,
             "joint_torque": list(self._joint_torque) if self._joint_torque is not None else None,
+            "motor_torque": list(self._motor_torque) if self._motor_torque is not None and now - self._rt_motor_stamp < RT_STALE_S else None,
             "collision": self._state == "SAFE_STOP",
             "progress": self._progress(now),
             "latency_ms": self._rtt, "loss_pct": loss, "topic_hz": self._topic_hz,

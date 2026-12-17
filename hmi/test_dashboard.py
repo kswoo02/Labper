@@ -88,3 +88,19 @@ def test_cup_page_labels_and_colors():
     assert page.plot.pts == [(123.0, 123.0, 0.0), (160.0, 170.0, 10.0)]          # (저울, 로봇 추정, 오차)
     page._done(([], None, "x"))
     assert "기록이 없습니다" in page.status.text() and not page.mid.isVisible() and page.plot.pts == []
+
+
+def test_band_dot_is_green_normally_and_red_when_dangerous():
+    w = window()
+    for key in ("STANDBY", "MOVING", "PAUSED"):
+        w._apply_state(key)
+        assert "#22C55E" in w.lbl_dot.styleSheet(), key
+    for key in ("EMERGENCY_STOP", "SAFE_STOP", "NO_DATA"):
+        w._apply_state(key)
+        assert "#9E0F16" in w.lbl_dot.styleSheet(), key
+    w._apply_state("MOVING")
+    w._collision = True; w._update_dot()                  # 충돌이 감지되면 상태가 정상이어도 빨강
+    assert "#9E0F16" in w.lbl_dot.styleSheet()
+    w._collision = False; w._update_dot()
+    assert "#22C55E" in w.lbl_dot.styleSheet()
+    w.close()

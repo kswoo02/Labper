@@ -9,7 +9,7 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
 한 줄: {"t", "joints"[rad x6], "vel"[rad/s x6], "phase", 그리고 새로 읽었을 때만 "tcp"[mm,deg x6], "force"[x6], "ext"[Nm x6], "jt"[Nm x6]}
  vel 은 joint_states 토픽에서 그대로(부담 없음). tcp/force/ext/jt 는 dsr_controller2 서비스를 느리게 불러 얻는다 (ServicePoller).
  서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
- "mt"(모터 토크)/"gt"(중력 토크)/"temp"(관절 온도) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
+ "mt"(모터 토크)/"gt"(중력 토크)/"tcpf"(TCP 외력 [N, Nm], 서비스 force 와 같은 종류인데 토픽이라 막히지 않음) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
  켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
  "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(labper tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
@@ -30,7 +30,7 @@ CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
 JOINT_TOPIC = "/dsr01/joint_states"
 RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",
-             "/rt_topic/joint_temperature": "temp"}       # 토픽 -> 녹화 줄의 칸 이름
+             "/rt_topic/external_tcp_force": "tcpf"}       # 관절 온도(joint_temperature)는 이 로봇이 항상 -273.15 라 뺌       # 토픽 -> 녹화 줄의 칸 이름
 DEFAULT_DOMAIN = 60
 
 

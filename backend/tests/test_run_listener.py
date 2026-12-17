@@ -180,10 +180,27 @@ def test_rt_values_go_into_rows_and_bad_ones_are_dropped(tmp_path):
     r.on_rt("mt", [1, 2, 3, 4, 5, 6])
     r.on_rt("mt", [2, 2, 3, 4, 5, 6])                     # 줄 사이에 여러 번 오면 마지막 값
     r.on_rt("gt", [float("nan")] * 6)                     # 숫자가 아닌 값은 버림 (JSON 이 깨진다)
-    r.on_rt("temp", [30.0])                               # 6개가 아니면 버림
+    r.on_rt("tcpf", [30.0])                               # 6개가 아니면 버림
     r.tick(now=100.1)
     r.tick(now=100.3)
     r.on_message({"run": "r1", "event": "end", "name": "x", "result": "완료"}, now=100.4)
     out = rows(os.path.join(tmp_path, "r1_x_완료.jsonl"))
     assert out[0]["mt"] == [2.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    assert "gt" not in out[0] and "temp" not in out[0] and "mt" not in out[1]
+    assert "gt" not in out[0] and "tcpf" not in out[0] and "mt" not in out[1]
+
+
+def test_tcp_force_topic_is_recorded_as_tcpf(tmp_path):
+    import run_listener
+    assert run_listener.RT_TOPICS["/rt_topic/external_tcp_force"] == "tcpf"
+    r = RunRecorder(str(tmp_path))
+    r.on_message({"run": "r1", "event": "start", "name": "x", "phase": ""}, now=100.0)
+    r.on_joint(J, now=100.0)
+    r.on_rt("tcpf", [0.1, -0.5, -12.9, 0.2, -0.1, -0.2])
+    r.tick(now=100.1)
+    r.on_message({"run": "r1", "event": "end", "name": "x", "result": "완료"}, now=100.4)
+    assert rows(os.path.join(tmp_path, "r1_x_완료.jsonl"))[0]["tcpf"][2] == -12.9
+
+
+def test_joint_temperature_is_not_recorded():
+    import run_listener
+    assert "/rt_topic/joint_temperature" not in run_listener.RT_TOPICS

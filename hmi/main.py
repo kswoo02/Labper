@@ -247,7 +247,10 @@ class MainWindow(QMainWindow):
         left = QVBoxLayout(); left.setSpacing(0)
         self.lbl_state = QLabel(); self.lbl_state.setObjectName("bandState")
         self.lbl_sub = QLabel("M0609"); self.lbl_sub.setObjectName("bandSub")
+        self.lbl_dot = QLabel(); self.lbl_dot.setFixedSize(26, 26)      # 상태 글자 앞 동그라미: 정상 초록, 위험 빨강
+        self._set_dot(False)
         left.addStretch(); left.addWidget(self.lbl_state); left.addWidget(self.lbl_sub); left.addStretch()
+        lay.addWidget(self.lbl_dot); lay.addSpacing(14)
         lay.addLayout(left); lay.addStretch()
         self.lbl_rate = QLabel("-- Hz"); self.lbl_rate.setObjectName("clock")
         self.conn = QLabel("연결 끊김")
@@ -825,8 +828,10 @@ class MainWindow(QMainWindow):
         self.plot_lat = TrendPlot("통신 지연", "ms", ymin=0, ymax=LATENCY_PLOT_MAX_MS)
         g.addWidget(self.plot_speed, 0, 0); g.addWidget(self.plot_force, 0, 1)
         self.plot_ext = TrendPlot("관절 외부 토크", "Nm", names=[f"J{i + 1}" for i in range(6)])
-        g.addWidget(self.plot_lat, 1, 0); g.addWidget(self.plot_ext, 1, 1)
-        g.setRowStretch(0, 1); g.setRowStretch(1, 1)
+        self.plot_motor = TrendPlot("관절 모터 토크", "Nm", names=[f"J{i + 1}" for i in range(6)])      # /rt_topic 이 켜져 있을 때만 그려짐
+        g.addWidget(self.plot_ext, 1, 0); g.addWidget(self.plot_motor, 1, 1)
+        g.addWidget(self.plot_lat, 2, 0, 1, 2)                 # 통신 지연은 진단 줄에도 있어 맨 아래
+        g.setRowStretch(0, 1); g.setRowStretch(1, 1); g.setRowStretch(2, 1)
         lay.addLayout(g, 1)
 
         # 통신이 건강한지 보는 진단 줄. 맨 위에 가로로 둔다. 연결·수신 주기(Hz)는 상단 띠에 있어 여기서는 뺀다
@@ -1235,6 +1240,15 @@ class MainWindow(QMainWindow):
                 self.add_log("INFO", "그리퍼: 물체를 잡음" if gripped else "그리퍼: 물체를 놓음")
             self._grip_prev = cur
 
+    def _set_dot(self, danger):
+        c = "#9E0F16" if danger else "#22C55E"
+        self.lbl_dot.setStyleSheet(f"background: {c}; border: 3px solid #FFFFFF; border-radius: 13px;")
+        self.lbl_dot.setToolTip("위험" if danger else "정상")
+
+    def _update_dot(self):
+        """위험: 비상정지·보호 정지·수신 끊김(ALARM_STATES) 이거나 충돌이 감지됨. 그 밖에는 초록."""
+        self._set_dot(self._state in ALARM_STATES or self._collision)
+
     def _set_conn_style(self, ok):
         # 상단 띠 배경이 짙은 회색이라 대시보드보다 밝은 초록/빨강을 쓴다
         self.conn.setStyleSheet(f"color: {BAND_GREEN if ok else BAND_RED}; font-weight: 700;")
@@ -1250,6 +1264,7 @@ class MainWindow(QMainWindow):
         self.band.setStyleSheet(band_qss(bg, fg))
         self.lbl_state.setText(name)
         self.lbl_sub.setText(STATE_HINT.get(key, "M0609"))
+        self._update_dot()
         stale = key == "NO_DATA"
         self._on_conn(not stale)
         if stale:
@@ -1352,6 +1367,7 @@ class MainWindow(QMainWindow):
         if coll and not self._collision:
             self.add_log("ERROR", "충돌 감지")
         self._collision = coll
+        self._update_dot()
         self.lbl_sub.setText("충돌 감지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요" if coll and key.startswith("SAFE_STOP")
                              else STATE_HINT.get(key, "M0609"))
 
@@ -1407,6 +1423,9 @@ class MainWindow(QMainWindow):
         if d.get("ext_torque") is not None:
             for i, v in enumerate(d["ext_torque"]):
                 self.plot_ext.push(v, i)
+        if d.get("motor_torque") is not None:
+            for i, v in enumerate(d["motor_torque"]):
+                self.plot_motor.push(v, i)
         if d["tcp_speed"] is not None:
             self.plot_speed.push(d["tcp_speed"])
         if lat is not None:
