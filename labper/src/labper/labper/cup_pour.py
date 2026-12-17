@@ -517,6 +517,8 @@ def start_weight(measured, goal):
     low = max(40.0, goal + 10.0) + CUP_G
     if measured is not None and low <= measured <= CUP_TOP:
         return measured, "로봇이 든 직후 잰 값"
+    if measured is None and os.environ.get("LABPER_VIRTUAL_DEMO") == "1":     # 12-17 GIF 용: 가상 로봇은 힘을 못 읽어서 시연 값 (실제 값 아님). 환경변수 없으면 아래대로
+        return low + 30.0, "가상 시연 값 (잰 값 아님)"
     why = "못 잼" if measured is None else f"잰 값 {measured:.0f} g 이 {low:.0f}~{CUP_TOP:.0f} g 밖"
     return None, f"컵 무게를 모름 ({why}, 컵 포함)"
 
@@ -801,7 +803,7 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             print(f"   {n}번 {a:.1f}° | 로봇이 잰 받는 병 무게 (병 포함): " + ("못 읽음" if robot is None else f"약 {robot + tare:.0f} g (±{err:.0f})"), flush=True)
             sc, s = None, "r"
             if alone and not real:
-                robot = st["est"] + guess                           # 가상 로봇은 힘 값이 없어서 예상대로 나온 것으로 봄
+                robot = st["est"] + (max(guess, 30.0) if os.environ.get("LABPER_VIRTUAL_DEMO") == "1" else guess)   # 가상 로봇은 힘 값이 없어서 예상대로 나온 것으로 봄 (12-17 GIF 시연: 한 번에 30 g 이상)
             if alone and (cut or robot is None or robot < -5.0):
                 s, st["why"] = "q", "안전장치가 멈춤" if cut else "관절 값을 쓸 수 없음"
             while not slip and not alone:

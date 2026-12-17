@@ -32,6 +32,7 @@
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료 (잡은 통은 놓지 않음)
 # [기록] 화면 run_logs/, 한 번에 한 줄 logs/handover_runs.csv
 # ============================================================
+import os
 import math
 import random
 import sys
@@ -129,7 +130,8 @@ class FakeForce:
         t0, kind, start = self.ev
         dt = t - t0
         if kind == "lift":
-            return start + (0.95 - start) * min(1.0, dt / 0.8)
+            top = 1.8 if os.environ.get("LABPER_VIRTUAL_DEMO") == "1" else 0.95      # 12-17 GIF 시연: 놓는 기준(170 %)을 넘게 들어 올림. 환경변수 없으면 그대로
+            return start + (top - start) * min(1.0, dt / 0.8)
         if kind == "tap":
             return start + (0.8 if dt < 0.15 else 0.0)
         if kind == "push":
