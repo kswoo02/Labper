@@ -31,7 +31,7 @@
 #   끝나면 받침에 선 통 위로 LEAVE_CLEAR 만큼만 올라가 handover 가 시작좌표로 (받침 (1,3) 의 통을 피하는 길을 출발 전에 검사).
 #   regrip=0 이면 책상에서 다시 잡기를 안 함 (받은 그대로 넣음).
 #   가상 로봇은 힘이 없어 멈추지 않고 끝까지 내려감 (늘 들어간 것으로 봄). 다시 넣기 길은 시험(test_handback)의 흉내로 봄.
-# [시험] ROS 없이: python3 -m pytest labper/src/labper/test/test_handback.py
+# [시험] ROS 없이: cd backend && python3 -m pytest tests/test_handback.py
 #   로봇 동작 순서(receive) 도 io(움직이기·힘·그리퍼를 흉내 낸 것)로 돌려 봄. 로봇 쪽 io 는 handover.run 에서 만듦.
 # ============================================================
 import math

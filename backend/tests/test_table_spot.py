@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
 """table_spot 의 고르는 계산 (ROS 없이)"""
-import os
-import sys
-
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from labper import table_spot as ts  # noqa: E402
+ts = pytest.importorskip("labper.table_spot")
 
 
 def test_safe_z_interpolates():

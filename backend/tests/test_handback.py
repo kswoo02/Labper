@@ -1,15 +1,12 @@
 # -*- coding: utf-8 -*-
 # 빈 통 받기·끼우기 (handback) 단위 시험. ROS·로봇 없이 돈다.
-#   cd labper/src/labper && python3 -m pytest test/test_handback.py -q
+#   cd backend && python3 -m pytest tests/test_handback.py -q   (ws 를 source 해 labper 를 불러올 수 있어야 함, 없으면 건너뜀)
 import math
-import os
-import sys
 
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from labper import handback as hb   # noqa: E402
-from labper import handover          # noqa: E402
+hb = pytest.importorskip("labper.handback")
+handover = pytest.importorskip("labper.handover")
 
 P0 = dict(hb.DEFAULTS)
 SEAT = [567.55, -228.62, 120.0, 90.0, 90.0, 90.0]

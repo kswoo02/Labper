@@ -9,7 +9,7 @@
 # !! 가상 로봇에서만 돎 (실제 로봇이면 멈춤). 가상 로봇은 다른 PC 와 섞이지 않게 도메인을 따로 띄울 것 !!
 # [실행] ros2 run labper table_spot              자리마다 재고 표로 보여 줌 (기록 logs/table_spot.csv)
 #        ros2 run labper table_spot margin=15    관절이 책상에서 띄울 거리 (mm, 기본 10)
-# [시험] ROS 없이: python3 -m pytest labper/src/labper/test/test_table_spot.py
+# [시험] ROS 없이: cd backend && python3 -m pytest tests/test_table_spot.py
 # ============================================================
 import math
 import os
