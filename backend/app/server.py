@@ -270,6 +270,8 @@ class Labper:
                 self.signal_lost = False                       # 사용자가 다른 일을 해서 상태가 바뀜
             else:
                 return
+        if self.state == "ready":
+            self._adopt_other_run()
         if self.state != "running":
             return
         st = self._runner_status()
@@ -299,6 +301,19 @@ class Labper:
             else:
                 print(f"[server] 실행 노드의 작업이 {result}으로 끝남: {detail}", flush=True)      # 긴 출력은 서버 로그에만
                 self._set("error", self._failure_text(result, detail))
+
+    def _adopt_other_run(self):
+        """HMI·터미널처럼 웹이 아닌 곳에서 시작한 실행이 돌면 웹도 '동작 중' 으로 따라간다 (실행 노드 id 가 우리 것이 아닐 때).
+        단계 이름이 와야 닦기만인지 혼합인지 알 수 있어 그때부터 따라간다. 이후는 웹이 시작한 실행과 같은 길 (진행·복구 대기·끝 결과)."""
+        st = self._runner_status()
+        if not st or st.get("state") != "running" or not st.get("id") or st.get("id") == self.run_id or not st.get("phase"):
+            return
+        part = describe("full_process", st["phase"])["part"]
+        self.steps = build_steps(WIPE_PARTS if part == PART_LABEL["wipe"] else MIX_PARTS)
+        self.current, self.done = -1, 0
+        self.run_id, self.started_at, self.acked = st["id"], time.time(), True
+        print(f"[server] 다른 곳(HMI·터미널)에서 시작한 실행을 따라감: {st['id']}", flush=True)
+        self._set("running", "동작 중")
 
     SHORT_RESULT = {"중단": "작업을 중단했습니다", "오류": "작업이 오류로 멈췄습니다"}
 

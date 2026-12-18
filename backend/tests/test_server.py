@@ -81,6 +81,43 @@ def test_start_sends_parts_and_follows_progress(app):
     assert (app.state, app.current, app.done, app.message) == ("ready", -1, 6, "혼합 완료")
 
 
+def test_follows_a_run_started_from_hmi(app):
+    """HMI(터미널)에서 시작한 실행도 웹이 따라간다: 동작 중 표시, 단계, 복구 대기, 끝 결과 (12-18 사용자: HMI 에서 켰는데 동기화 안 됨)"""
+    assert app.state == "ready"
+    report(app, "running", phase="", rid="hmi-1")                 # 단계 이름이 오기 전에는 아직 따라가지 않는다
+    assert app.state == "ready"
+    report(app, "running", phase="9 붓기 위치로", rid="hmi-1")
+    assert (app.state, app.run_id, app.current, app.done) == ("running", "hmi-1", 2, 2)
+    assert app.driver.sent == []                                  # 웹이 시작을 보낸 것은 아님
+    report(app, "running", phase="lid_3 이동", rid="hmi-1", wait="충돌")
+    assert app.snapshot()["waiting"] is True
+    report(app, "running", phase="lid_3 이동", rid="hmi-1")
+    report(app, "idle", result="완료", rid="hmi-1")
+    assert (app.state, app.message) == ("ready", "혼합 완료")
+
+
+def test_hmi_run_that_errors_shows_error_and_restart(app):
+    report(app, "running", phase="handover 통을 잡고", rid="hmi-2")
+    assert (app.state, app.current) == ("running", 5)
+    report(app, "idle", result="오류", phase="handover 통을 잡고", rid="hmi-2")
+    assert app.state == "error"
+    assert app.snapshot()["restart"] == ["hand"]
+
+
+def test_hmi_wipe_run_is_followed_as_wipe(app):
+    report(app, "running", phase="wipe_5 [1] 문지르기", rid="hmi-3")
+    assert app.state == "running" and [s["action"] for s in app.steps] == ["wipe"] and app.current == 0
+
+
+def test_old_finished_run_is_not_followed(app):
+    """끝난 실행(idle)이나 오류 화면 중에는 새로 따라가지 않는다"""
+    report(app, "idle", result="완료", phase="wipe_5 끝", rid="hmi-4")
+    assert app.state == "ready"
+    app.state = "error"
+    report(app, "running", phase="9 붓기 위치로", rid="hmi-5")
+    assert app.state == "error"
+
+
 def test_wipe_button_runs_only_wipe(app):
     """12-17 사용자: 바닥 닦기는 '혼합 시작' 에서 빼고 따로 버튼으로. 컵을 안 골라도 됨, 끝나면 화면은 다시 혼합 단계"""
     app.picked = []
