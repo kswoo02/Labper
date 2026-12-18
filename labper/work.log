@@ -1537,3 +1537,5 @@
 2026-12-18 11:06 | 변경 | (사용자: 어떻게 결국 성공했는지도) docs/2026-12-18-problems-and-solutions.md: 기능별 73 줄 (기술·문제·해결·결과), 지금 상태 표 (통합 실행 12-17 19:40 부터 7 번 완료, 12-18 멈춤 5 번 원인), 아직 안 된 것. 결과는 all_runs.log·work.log·troubles·pour.db 로 확인, 원인 미확인은 그대로 적음 | 푸시
 2026-12-18 11:11 | 변경 | (사용자: 누가 했는지 같은 것 빼고 다시 총정리) docs/2026-12-18-problems-and-solutions.md 다시 씀: 기능별 74 줄 (기술 → 문제 → 해결 → 결과), 최종 결과 표, 남은 과제 | 푸시
 2026-12-18 11:14 | 변경 | (사용자: 오류 -> 해결 형식으로) docs/2026-12-18-problems-and-solutions.md 를 '기술 — 오류 → 해결 (결과)' 74 줄로 다시 씀 | 푸시
+2026-12-18 11:37 | 확인 | 실제 로봇: /dsr01/dsr_controller2/force/get_workpiece_weight 3 번 호출 (3 초 간격, reset 안 함, 로봇 프로그램 안 도는 중): 응답 옴 0.0557, 0.0481, 0.0421 (success 항상 True). 단위는 확인 안 됨, 지금 그리퍼가 무엇을 잡고 있는지 확인 안 함. 서비스 이름은 /dsr01/force/... 가 아니라 dsr_controller2/ 붙은 이름 | 응답 됨, 정확도 시험 전
+2026-12-18 11:40 | 변경 | (사용자: workpiece 비교 ㄱㄱㄱ) cup_pour: WP 옵션, Workpiece 클래스 (dsr_controller2/force/get·reset_workpiece_weight, 3 초 답 없으면 더 안 보냄). 빈손 기준 뒤 reset + 5 번 읽기, 컵 든 기준 뒤·붓기마다 읽어 logs/workpiece.csv (손목 J4·저울과 함께). WP 일 때 둘째 컵 빈손 기준 다시 쓰기 끔. full_test 에 wp 옵션 (part 에 pour 필요), scale 화면에 workpiece 줄 보임. 문법 확인·pytest 287 통과 (기존 1 실패 그대로)·빌드 | 실제 로봇 시험 전

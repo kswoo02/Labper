@@ -370,6 +370,73 @@ def pour_table(rows=None):
 
 WRIST_A, WRIST_B, WRIST_MIN = 0.3897, -5.3, 5   # 컵 무게(컵 포함, g) = A x J4 차이(mNm) + B. 12-16 저울 7 번으로 맞춤 (한 개 빼고 맞춘 차이 rms 1.3 g)
 WRIST_RECENT = 3                                  # 0 점을 맞추는 최근 저울 비교 수
+WP = False         # 12-18 사용자: 컨트롤러 get_workpiece_weight 를 손목 J4·저울과 비교 (full_test ... wp). 붓는 동작은 같고 읽기만 더함
+WP_N, WP_GAP = 5, 0.3   # 한 번 잴 때 읽는 횟수, 간격 (초)
+
+
+class Workpiece:
+    """컨트롤러의 get/reset_workpiece_weight (dsr_controller2 서비스). 단위는 확인 안 됨 -> 받은 값 그대로 기록.
+    한 번이라도 답이 없으면 더 보내지 않음 (CLAUDE.md: 막히면 다른 서비스까지 멈춤)"""
+
+    def __init__(self, node):
+        from dsr_msgs2.srv import GetWorkpieceWeight, ResetWorkpieceWeight
+        self.node, self.dead = node, False
+        self.req_get, self.req_reset = GetWorkpieceWeight.Request, ResetWorkpieceWeight.Request
+        self.cli_get = node.create_client(GetWorkpieceWeight, "dsr_controller2/force/get_workpiece_weight")
+        self.cli_reset = node.create_client(ResetWorkpieceWeight, "dsr_controller2/force/reset_workpiece_weight")
+
+    def _call(self, cli, req):
+        if self.dead:
+            return None
+        if not cli.wait_for_service(timeout_sec=2.0):
+            print("   !! workpiece: 서비스를 못 찾음 -> 이번 실행은 안 잼", flush=True)
+            self.dead = True
+            return None
+        fut = cli.call_async(req)
+        rclpy.spin_until_future_complete(self.node, fut, timeout_sec=3.0)
+        if not fut.done() or fut.result() is None:
+            print("   !! workpiece: 3 초 동안 답이 없음 -> 이번 실행은 더 안 물음", flush=True)
+            self.dead = True
+            return None
+        return fut.result()
+
+    def reset(self):
+        r = self._call(self.cli_reset, self.req_reset())
+        return bool(r and r.success)
+
+    def read(self):
+        """WP_N 번 읽은 평균, 가장 큰 차이. 음수(오류)는 뺌. 못 읽으면 (None, None)"""
+        vals = []
+        for i in range(WP_N):
+            r = self._call(self.cli_get, self.req_get())
+            if r is None:
+                break
+            if r.weight >= 0.0:
+                vals.append(float(r.weight))
+            if i < WP_N - 1:
+                time.sleep(WP_GAP)
+        if not vals:
+            return None, None
+        return sum(vals) / len(vals), max(vals) - min(vals)
+
+
+def wp_of(node, log):
+    """실행마다 하나만 만듦 (WP 가 꺼져 있으면 None)"""
+    if not WP:
+        return None
+    if getattr(log, "wp", None) is None:
+        log.wp = Workpiece(node)
+    return log.wp
+
+
+def wp_row(log, site, what, wp, spread, base, robot, scale):
+    """logs/workpiece.csv 한 줄. wp: 받은 값 그대로, base: 비교 기준 (빈손 또는 컵 든 처음)"""
+    append_csv("workpiece.csv", {"실행ID": log.id, "자리": site, "무엇": what, "workpiece": None if wp is None else round(wp, 5),
+                                 "흔들림": None if spread is None else round(spread, 5), "기준": None if base is None else round(base, 5),
+                                 "차이": None if wp is None or base is None else round(wp - base, 5),
+                                 "로봇 J4·J5(g)": r2(robot), "저울(g)": r2(scale), "시각": time.strftime("%Y-%m-%d %H:%M:%S")})
+
+
 EMPTY_REUSE_S = 600.0                             # 두 번째 컵은 앞 컵 빈손 기준을 이 초 안이면 다시 씀 (12-17 사용자)
 WRIST_DQ = 0.2                                    # 빈손과 컵 든 자세의 관절 차이가 이보다 크면 손목 값을 안 씀 (°)
 
@@ -772,6 +839,8 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
     def empty_reuse(name):
         """두 번째 컵부터: 앞 컵의 빈손 기준을 다시 씀 (12-17 21:3x 사용자). 같은 붓기 자세라 관절 차이 0.00°.
         EMPTY_REUSE_S 넘게 지났으면 새로 잼 (관절이 식거나 데워지면 값이 바뀜: 3~5 분 간격 0~3 g, 16 분 쉬면 7 g)"""
+        if WP:                        # workpiece 비교 때는 컵마다 빈손에서 reset 함
+            return False
         old, at = getattr(log, "empty_ref", {}), getattr(log, "empty_at", None)
         prev = next((v for v in reversed(list(old.values())) if "t_empty" in v), None)
         if prev is None or at is None or time.time() - at > EMPTY_REUSE_S:
@@ -946,6 +1015,14 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             move(cup_pose(pos, PRE, length), MOVE_V, LIN_MOVE, f"{PRE:g}° 들르기")
             move(pos, MOVE_V, LIN_MOVE, "세우기")
             st["t_empty"], st["q_empty"] = twice("빈손 기준"), joints()
+            wp = wp_of(node, log)
+            if wp is not None:
+                ok = wp.reset()
+                time.sleep(0.5)
+                v, sp = wp.read()
+                st["wp_empty"] = v
+                print(f"   workpiece 빈손: reset {'됨' if ok else '안 됨'}, 값 {v} (흔들림 {sp})", flush=True)
+                wp_row(log, st.get("site"), "빈손 (reset 뒤)", v, sp, None, None, None)
             return
 
         back()
@@ -987,6 +1064,15 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             move(pos, MOVE_V, LIN_MOVE, "세우기")
             st["t0"] = twice("기준")
             wrist_weigh(st, coef, joints(), log)
+            wp = wp_of(node, log)
+            if wp is not None:
+                v, sp = wp.read()
+                st["wp_cup"] = v
+                j4 = None if st.get("cup") is None or st.get("cup_src") != "J4" else st["cup"] + CUP_G
+                sc = st.get("scale_cup")
+                print(f"   workpiece 컵 든 값 {v} (빈손 {st.get('wp_empty')}, 흔들림 {sp}) | 손목 J4 "
+                      + ("-" if j4 is None else f"{j4:.0f} g") + " | 저울 " + ("-" if sc is None else f"{sc:.0f} g") + " (컵 포함)", flush=True)
+                wp_row(log, st.get("site"), "컵 든 처음 (컵 포함 g 비교)", v, sp, st.get("wp_empty"), j4, sc)
             if st.get("cup") is not None and st["cup"] + CUP_G > CUP_TOP:
                 st["cup"] = None
             low = None if st.get("cup") is None else cup_low(st["cup"] + CUP_G, goal)       # 손목 J4 를 못 썼으면 들자마자 잰 값으로 (예전처럼)
@@ -1049,6 +1135,8 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             back()
             t = torque()
             robot = None if t is None or st["t0"] is None else (t[3] - st["t0"][3]) * coef[0] + (t[4] - st["t0"][4]) * coef[1] + coef[2]
+            wp = wp_of(node, log)
+            st["wp_now"] = wp.read() if wp is not None else (None, None)
             st["once"] = None
             if TWICE and robot is not None and robot >= goal - TOL - FINAL_BAND:   # 멈출지 정하는 측정은 한 번 더 재서 평균 (12-17 사용자)
                 t2 = torque()
@@ -1104,6 +1192,12 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             if real or not alone:                                   # 가상 로봇의 통합 실행은 기록에 섞지 않음
                 append_csv("cup_pour6.csv", row)
                 save_db(row, st, real=int(real))
+            if wp is not None:
+                v, sp = st["wp_now"]
+                print(f"   workpiece {n}번 뒤 {v} (컵 든 처음 {st.get('wp_cup')}, 차이 "
+                      + ("-" if v is None or st.get("wp_cup") is None else f"{v - st['wp_cup']:+.5f}") + ") | 로봇 나온 양 "
+                      + ("-" if robot is None else f"{robot:.0f} g") + " | 저울 나온 양 " + ("-" if sc is None else f"{sc - tare:.0f} g"), flush=True)
+                wp_row(log, st.get("site"), f"{n}번 붓기 뒤 (나온 양 g 비교)", v, sp, st.get("wp_cup"), robot, None if sc is None else sc - tare)
             st["last"] = (row, robot) if sc is None and robot is not None else None   # 관절 값으로만 끝나면 마지막에 저울로 확인
             if sc is not None:
                 print(f"   예상 (병 포함): {st['est'] + guess + tare:.0f} g | 실제 {sc:.0f} g | 차이 {gain - guess:+.0f} g, 남은 컵 무게 (컵 포함) {max(0.0, cup - now) + CUP_G:.0f} g", flush=True)

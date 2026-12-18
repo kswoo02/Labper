@@ -34,6 +34,7 @@
 #   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
 #   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
 #   ros2 run labper full_test part=pour b=100 scale ref=1   컵 든 기준 재기 방법 비교 (ref=1 한 번=기본, wait 두 번 움직이고 첫 값만, 2 두 번 평균)
+#   ros2 run labper full_test part=pour b=100 scale speed=100 wp   위와 같고, 컨트롤러 get_workpiece_weight 도 읽어 비교 (logs/workpiece.csv, 12-18)
 #   ros2 run labper full_test part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
 #   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 고정 자리의 빈 통을 (1,3) 에 넣고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
 #   ros2 run labper full_test a=50 c=50 nonstop nofetch   건네기만 하고 빈 통은 안 넣음
@@ -267,8 +268,8 @@ def wait_bottles(node, auto, chosen, goals, cups=False):
 
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
-SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup")   # = 없이 쓰는 옵션
+SCALE_SHOW = re.compile(r"│|workpiece|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup", "wp")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -371,6 +372,11 @@ def main():
             sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_test ... (걸레질 옵션)") + f"  ({e})")
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
+    if "wp" in args:                        # 12-18 사용자: 컨트롤러 workpiece 무게를 손목 J4·저울과 비교 (logs/workpiece.csv)
+        if "pour" not in chosen:
+            sys.exit("wp (workpiece 비교) 는 part 에 pour 가 있을 때만")
+        cup_pour.WP = True
+        print("workpiece 비교: 빈손에서 reset, 컵 든 뒤·붓기마다 get_workpiece_weight 를 읽어 logs/workpiece.csv 에 남김", flush=True)
     want_lid = opts.pop("lid", None)
     if "scale" in args and "pour" not in chosen:
         sys.exit("scale (저울 확인) 은 part 에 pour 가 있을 때만")
