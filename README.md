@@ -1,193 +1,197 @@
-# 랩퍼 (Labper = Lab + Helper)
-> **조 이름:** D-2
+# 랩퍼(Labper) – 협동로봇을 이용한 시약 배합 자동화 시스템
+
+> **조 이름:** D-2<br>
 > **팀원:** 임승우_김선우_이성진_최충만
 
-협동로봇 한 대가 실험실의 시약 배합을 대신합니다.
-작업자가 웹에서 A·B·C 세 컵 중 두 개와 컵별 목표량(50~150 g)을 고르면, 두산 M0609가 아래 일을 차례로 합니다.
+랩퍼(Lab + Helper)는 두산 M0609 협동로봇으로 실험실의 시약 배합 과정을 자동화하는 시스템입니다. 시연에서는 시약 대신 색 자갈을 사용합니다.
 
-1. 혼합통 뚜껑을 엽니다.
-2. 두 재료를 목표량만큼 나눠 붓습니다.
-3. 뚜껑을 닫고 섞습니다.
-4. 작업자에게 건넵니다.
-5. 다음 작업에 쓸 빈 통을 받침에 꽂습니다.
-
-시연은 시약 대신 색 자갈로 합니다. 부은 양은 저울 없이 **손목 관절(J4·J5) 토크로 추정**하고, 목표까지 5 g 이하가 남으면 붓기를 멈춥니다.
-
-<p align="center">
-  <img src="./docs/gifs/frontend_virtual_run.gif" alt="웹 화면에서 혼합 작업을 실행하는 모습 (가상 로봇)" width="700">
-</p>
-
----
+작업자는 웹 화면이나 HMI(작업자용 제어 화면)에서 A·B·C 중 두 컵을 선택하고 컵별 목표량을 **50~150 g**으로 설정합니다. 로봇은 두 재료를 혼합통에 차례로 붓고 뚜껑을 닫아 흔들어 섞습니다. 혼합통을 작업자에게 건넨 뒤에는 다음 작업에 쓸 빈 통을 받침에 놓습니다.
 
 ## 1. 🎨 시스템 설계 및 플로우 차트
 
 ### 1-1. 시스템 설계도 (System Architecture)
 
-```mermaid
-graph LR
-  subgraph CTRL["관제 PC"]
-    BE["labper_stop<br/>웹 backend (FastAPI)"]
-    HMI["hmi_worker<br/>HMI (PyQt5)"]
-    REC["labper_run_listener · record_listener<br/>수집기"]
-  end
-  subgraph ROBOT["로봇 PC"]
-    WR["labper_web_runner"]
-    FT["/dsr01/full_test<br/>통합 공정"]
-    DRV["dsr_controller2<br/>로봇 드라이버"]
-  end
-  BR["웹 브라우저"] -- "WebSocket" --> BE
-  BE -- "/labper/cmd" --> WR
-  HMI -- "/labper/cmd" --> WR
-  WR -- "/labper/runner" --> BE
-  WR -- "/labper/runner" --> HMI
-  WR -- "full_fast" --> FT
-  FT -- "/labper/run · /labper/record" --> REC
-  FT -- "/labper/run · /labper/record" --> HMI
-  FT -- "이동·힘 서비스" --> DRV
-  DRV --> ARM["M0609"]
-  FT -- "Modbus TCP" --> RG2["OnRobot RG2"]
-  DRV -- "/dsr01/joint_states" --> BE
-  DRV -- "/dsr01/joint_states" --> REC
-  REC --> DB[("PostgreSQL · MinIO")]
-```
+<p align="center">
+  <img src="./images/system_design.png" alt="두 PC 사이의 ROS 2 통신과 협동로봇 및 그리퍼 제어 구조" width="820">
+</p>
 
-* 관제 PC는 작업 요청과 화면 표시를 맡고, 로봇 PC는 실제 동작을 실행합니다. 두 PC는 같은 ROS 2 Discovery Server로 서로를 찾습니다.
-* 로봇팔은 `dsr_controller2` 서비스로 움직입니다. RG2 그리퍼는 ROS를 거치지 않고 Modbus TCP로 직접 제어합니다.
-* 비상정지는 `labper_stop` 노드가 따로 처리합니다. 그래서 로봇이 응답을 기다리는 동안에도 정지 명령을 보낼 수 있습니다.
-* 웹·HMI·터미널 어디에서 시작한 실행이든 웹 화면이 같은 진행 상태를 따라가 보여 줍니다.
+* *설명: 관제 PC는 작업 요청과 기록 수집을 담당하고, 로봇 제어 PC는 로봇 팔과 그리퍼를 제어합니다.*
+
+웹 서버와 HMI는 ROS 2 토픽 `/labper/cmd`로 명령을 보내고 `/labper/runner`로 진행 상태를 받습니다. 로봇 제어 PC의 `web_runner`가 `full_fast`를 실행하면 `dsr_controller2`를 통해 로봇 팔이 움직입니다. 공정 프로그램은 Modbus TCP로 RG2 그리퍼를 직접 제어합니다.
 
 ### 1-2. 플로우 차트 (Flow Chart)
 
-```mermaid
-graph TD
-  A["1 컵·목표량 선택<br/>세 컵 중 두 개"] --> B{"컵·혼합통 있음?"}
-  B -- 아니요 --> W["대기 · 보충 후 '다시 확인'"] --> B
-  B -- 예 --> C["2 뚜껑 열기 · (2,3)에 보관"]
-  C --> D["3 컵 잡기 · 손목 토크로 무게 측정"]
-  D --> E{"자갈 충분?"}
-  E -- 예 --> F["4 기울여 붓기 · 토크로 누적량 추정"]
-  F --> G{"목표까지 5 g 넘게 남음?"}
-  G -- 예 --> F
-  G -- 아니요 --> H["5 컵 제자리"]
-  E -- 아니요 --> H
-  H --> I{"남은 컵 있음?"}
-  I -- "예 (다음 컵)" --> D
-  I -- "앞 컵 실패" --> X["투입 중단 · 남은 컵 붓지 않음"]
-  I -- "아니요 (다 부음)" --> J["6 뚜껑 닫기·섞기 · 토크와 높이로 잠금 확인"]
-  J --> K["7 사람에게 전달 · 받쳐 드는 힘 3 N 감지"]
-  K --> L["8 빈 통 꽂기 · 고정 자리의 빈 통을 받침에"]
-  S["'바닥 닦기' 버튼 (따로 실행)"] --> T["홈 이동 → 작업대 닦기 → 걸레 제자리"]
-  style W fill:#fff0cd,color:#704200
-  style X fill:#fff0cd,color:#704200
-```
+<p align="center">
+  <img src="./images/flow_chart.png" alt="컵과 혼합통 확인, 컵별 반복 투입, 혼합, 작업자 전달 및 예비 통 배치 순서" width="700">
+</p>
 
-* 웹의 '혼합 시작'과 HMI의 시작은 열기 → 붓기 → 닫기 → 섞기 → 전달·빈 통 꽂기를 한 번에 실행하고, 사람에게 건네면 끝납니다. 작업대 청소는 '바닥 닦기' 버튼으로 따로 실행합니다.
-* 충돌로 멈추면(청소 중 포함) 작업자가 주변을 확인한 뒤 '복구하고 이어서'를 눌러 멈춘 동작부터 다시 합니다.
-* 시작 전 컵 확인은 기본으로 켜져 있고, 터미널에서는 `nocup` 으로 끌 수 있습니다.
+* *설명: 로봇은 선택한 두 컵과 혼합통이 제자리에 있는지 확인한 뒤 뚜껑을 열고, 컵마다 투입량을 추정하면서 기울이는 각도를 조절합니다.*
+
+로봇은 컵을 기울이기 전에 손목 관절 J4의 토크로 컵의 무게를 추정합니다. 재료를 부을 때는 J4와 J5의 토크 변화로 누적 투입량을 추정합니다. 예를 들어 목표량이 100 g이면 추정량이 95 g 이상일 때 붓기를 멈춥니다. **5 g은 정지 기준이며, 실제 투입 오차는 이보다 클 수 있습니다.**
+
+재료가 부족하거나 한 컵의 투입을 완료하지 못하면 남은 재료를 붓지 않고 혼합 공정을 중단합니다. 작업대 청소는 웹 화면의 **바닥 닦기** 버튼으로 별도로 실행합니다.
+
+**가상 로봇 시연** · [웹 화면(GIF)](./docs/gifs/frontend_virtual_run.gif) · [HMI(GIF)](./docs/gifs/hmi_virtual_run.gif)
 
 ---
 
 ## 2. 🖥️ 운영체제 환경 (OS Environment)
-이 프로젝트는 다음 환경에서 개발하였습니다.
 
-* **OS:** Ubuntu 24.04 LTS (로봇 PC, 관제 PC)
+* **OS:** Ubuntu 24.04 LTS (로봇 제어 PC 및 관제 PC)
 * **ROS Version:** ROS 2 Jazzy
-* **Language:** Python 3 (로봇·backend·HMI), JavaScript (웹 화면, Three.js)
+* **Language:** Python 3 (로봇 제어, 웹 서버, HMI), JavaScript (웹 화면)
 * **IDE:** VS Code
 
 ---
 
 ## 3. 🛠️ 사용 장비 목록 (Hardware List)
-프로젝트에 사용된 주요 하드웨어 장비입니다.
 
 | 장비명 (Model) | 수량 | 비고 |
 |:---:|:---:|:---|
-| 두산 M0609 | 1 | 6축 협동로봇, 가반하중 6 kg, 작업 반경 900 mm |
-| OnRobot RG2 | 1 | 그리퍼, 가반하중 2 kg, 최대 폭 110 mm |
-| 로봇 제어 PC | 1 | 로봇 드라이버, 통합 공정 실행 |
-| 관제 PC | 1 | 웹 서버, HMI, 기록 수집기 |
-| 재료 컵 (A·B·C) | 3 | 플라스틱 컵, 높이 95 mm, 입구 외경 78 mm, 18 g |
-| 혼합통 | 2 | 나사식 뚜껑. 1개는 작업용, 1개는 예비 통 (높이 20 mm 받침 위에 둠) |
-| 용기 받침 | - | 컵과 혼합통 고정용 |
-| 전자저울 | 1 | 로봇이 추정한 무게를 검증할 때만 사용 |
-| 걸레 | 1 | 작업대 청소용 |
+| 두산 M0609 | 1대 | 6축 협동로봇, 가반하중 6 kg, 작업 반경 900 mm |
+| OnRobot RG2 | 1대 | 전동 그리퍼, 가반하중 2 kg, 최대 개방 폭 110 mm |
+| 로봇 제어 PC | 1대 | 로봇 드라이버 및 공정 실행 |
+| 관제 PC | 1대 | 웹 서버, HMI 및 기록 수집기 실행 |
+| 재료 컵(A·B·C) | 3개 | 높이 95 mm, 입구 외경 78 mm, 빈 컵 무게 18 g |
+| 혼합통 | 2개 | 나사식 뚜껑이 있는 작업용 통 1개와 예비 통 1개 |
+| 용기 받침 | — | 컵과 혼합통 고정용. 예비 통은 높이 20 mm의 받침에 배치 |
+| 전자저울 | 1대 | 로봇이 추정한 투입량을 검증할 때 사용 |
+| 걸레 | 1개 | 작업대 청소용 |
 
 ---
 
 ## 4. 📦 의존성 (Dependencies)
-프로젝트 실행에 필요한 라이브러리입니다.
 
-**ROS 2 패키지** (`ws_dsr` 워크스페이스에 포함)
-* doosan-robot2 (`dsr_controller2`, `dsr_msgs2`, `DSR_ROBOT2`)
-* onrobot-ros2 (`onrobot_rg_control`, `onrobot_rg_msgs`)
-* `m0609_rg2_bringup` (M0609 + RG2 브링업)
+* **공통** — ROS 2 Jazzy, `colcon`, Fast DDS Discovery Server, 두산 및 OnRobot ROS 2 패키지(`ws_dsr/src`에 포함)
+* **로봇 제어 PC** — `labper`, `m0609_rg2_bringup`, NumPy, `pymodbus==3.6.9`
+* **관제 PC** — FastAPI, WebSocket을 지원하는 Uvicorn(`uvicorn[standard]`), Three.js(`frontend/vendor/three`에 포함)
+* **선택 기능** — PyQt5(HMI), Matplotlib(청소 경로 시각화), Node.js와 PM2(프로세스 관리)
+* **기록 저장 및 백업** — PostgreSQL 연동 시 `psycopg2-binary` 또는 `psycopg`, MinIO 백업 시 MinIO Client(`mcli`)
 
-**Python**
-* numpy
-* matplotlib
-* PyQt5 (HMI)
-* fastapi, uvicorn (웹 backend)
-* psycopg2-binary (PostgreSQL 기록 저장, 없으면 저장만 꺼짐)
-
-**기타**
-* Node.js + pm2 (관제 PC의 웹 서버·수집기 상시 실행)
-* PostgreSQL, MinIO (실행 기록 저장, 선택)
-* Three.js (웹 3D 화면, `frontend/vendor` 에 포함)
+드라이버 설치와 빌드에 필요한 패키지는 [워크스페이스 설치 안내](./ws_dsr/src/README.md)에서 확인할 수 있습니다. 외부 저장소를 사용하려면 [PostgreSQL 설정](./docs/postgres-access.md)과 [MinIO 설정](./docs/minio-access.md)을 참고하세요.
 
 ---
 
 ## 5. ▶️ 실행 순서 (Usage Guide)
-프로젝트를 실행하기 위한 순서입니다. 두 PC 모두 같은 `ROS_DOMAIN_ID`(기본 60)와 `ROS_DISCOVERY_SERVER` 를 써야 합니다.
 
-### Step 1. [로봇 PC] 로봇 연결
-로봇 전원을 켜고 드라이버와 그리퍼를 연결합니다.
+아래 명령은 두 PC에 프로젝트가 설치되어 있고 Fast DDS Discovery Server가 실행 중인 환경을 기준으로 합니다. 각 터미널은 프로젝트 최상위 폴더(`R_D2`)에서 시작합니다.
+
+> **실제 로봇 사용 시 주의**<br>
+> 웹 서버는 연결 과정에서 로봇의 운전 모드를 전환합니다. 로봇이 정지한 상태에서 서버를 시작하고, 작업 공간과 물리적 비상정지 버튼을 확인한 뒤 실행하세요. 웹과 HMI에서 작업을 시작하면 로봇이 즉시 움직일 수 있습니다.
+
+### Step 1. [두 PC] ROS 2 환경 설정 및 드라이버 빌드
+
+두 PC에서 각각 `ws_dsr`를 빌드합니다. 최초 설치 후에는 패키지가 변경될 때만 다시 빌드합니다.
+
 ```bash
-cd ws_dsr && colcon build && source install/setup.bash
+source /opt/ros/jazzy/setup.bash
+(cd ws_dsr && colcon build)
+```
+
+이후 **새 터미널을 열 때마다** 아래 환경 설정을 적용합니다. 아래 값은 [프로젝트의 기본 설정](./labper/src/labper/launch/labper.launch.py)입니다. 두 PC에서 같은 도메인 ID와 디스커버리 서버를 사용하세요.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ws_dsr/install/setup.bash
+export ROS_DOMAIN_ID=60
+export ROS_DISCOVERY_SERVER=';;172.24.3.49:11811'
+unset ROS_SUPER_CLIENT
+```
+
+### Step 2. [로봇 제어 PC · 터미널 1] 로봇과 그리퍼 연결
+
+로봇 전원을 켜고 컨트롤러에 툴 `Tool Weight`와 TCP `GripperDA_v1`이 등록되어 있는지 확인합니다. 프로젝트의 기본 연결 주소는 로봇이 `192.168.1.100`, RG2 컴퓨트 박스가 `192.168.1.1`입니다.
+
+```bash
 ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.1.100
 ```
 
-### Step 2. [로봇 PC] 공정 패키지 빌드 및 실행 노드 켜기
-웹·HMI에서 보낸 시작·정지 명령을 받는 `web_runner` 를 띄웁니다. 켜 두면 웹에서 로봇을 움직일 수 있으므로, 비상정지 버튼 옆에 사람이 있을 때만 켭니다.
+### Step 3. [로봇 제어 PC · 터미널 2] 공정 실행 노드 시작
+
+터미널 1을 열어 둔 채 새 터미널에서 Step 1의 환경 설정을 적용합니다. `labper`를 빌드하고 웹과 HMI의 명령을 받는 `web_runner`를 시작합니다.
+
 ```bash
-cd labper && colcon build && source install/setup.bash
-ros2 launch labper labper.launch.py
+(cd labper && colcon build)
+source labper/install/setup.bash
+ros2 launch labper labper.launch.py discovery:="$ROS_DISCOVERY_SERVER"
 ```
 
-### Step 3. [관제 PC] 웹 서버와 수집기 실행
-웹 backend가 화면(`frontend/`)까지 함께 띄웁니다.
-```bash
-pm2 start ecosystem.config.js && pm2 save
-```
-브라우저에서 `http://<관제 PC IP>:8000` 에 접속합니다. 부을 컵 두 개와 목표량을 고른 뒤 '혼합 시작'을 누릅니다.
+### Step 4. [관제 PC] 웹 서버 실행
 
-### Step 4. [관제 PC] HMI 실행 (선택)
-진행률, 알람, 실행 기록, 투입 오차 분석을 봅니다.
+Step 1의 환경 설정을 적용한 터미널에서 웹 서버를 실행합니다. 서버가 웹 화면도 함께 제공합니다.
+
 ```bash
+bash backend/run_backend.sh
+```
+
+### Step 5. [관제 PC] HMI 및 기록 수집기 실행 (선택)
+
+필요한 프로그램을 각각 별도 터미널에서 실행합니다. Step 1의 환경 설정을 적용하고, 첫 작업부터 기록하려면 혼합을 시작하기 전에 수집기를 실행합니다.
+
+```bash
+# HMI에서 작업 진행 상황과 알람 확인
 python3 hmi/main.py
 ```
 
-### (참고) 터미널에서 직접 실행
-웹 없이 로봇 PC에서 바로 실행할 수도 있습니다.
 ```bash
-ros2 run labper full_test a=50 c=50          # A 50 g, C 50 g 으로 전체 공정
-ros2 run labper full_test part=wipe          # 작업대 청소만
+# 작업 중 관절값을 backend/data/runs/에 저장
+bash backend/run_collector.sh
 ```
 
----
+### Step 6. [관제 PC] 혼합 작업 시작
 
-## 📁 폴더 구성
+> **예비 통 배치 시 주의**<br>
+> 웹 시작 확인창에는 작업자가 빈 통을 로봇에 건네라는 이전 안내가 남아 있습니다. 현재 [제어 프로그램](./labper/src/labper/labper/handback.py)은 지정된 받침에서 예비 통을 직접 집습니다. 빈 통을 그리퍼에 손으로 넣지 마세요.
+
+1. 재료 컵 두 개와 뚜껑을 닫은 혼합통을 제자리에 놓습니다. 예비 통은 높이 20 mm의 받침에 세워 둡니다.
+2. 관제 PC에서 [웹 화면](http://127.0.0.1:8000)을 열고 **준비 완료** 상태를 확인합니다. 다른 PC에서는 `http://<관제 PC IP>:8000`으로 접속합니다.
+3. 컵 두 개와 각 컵의 목표량을 지정하고 **혼합 시작**을 누릅니다.
+4. 용기가 없다는 안내가 나오면 용기를 제자리에 놓고 손을 뺀 뒤 **컵 넣음, 다시 확인**을 누릅니다. 로봇은 비어 있던 위치만 다시 확인합니다.
+5. **지금 잡고 들어 올리세요**라는 안내가 나오면 혼합통을 받아 물러납니다. 로봇이 예비 통을 혼합통 자리에 놓으면 작업이 끝납니다.
+
+<details>
+<summary>PM2로 웹 서버와 수집기 관리하기</summary>
+
+Step 4와 Step 5의 웹 서버 및 수집기 명령을 아래 명령으로 대체할 수 있습니다. 이미 실행 중인 프로세스와 중복으로 시작하지 마세요. 전체 설정에는 MinIO 서버도 포함되므로 여기서는 두 프로세스만 선택합니다.
+
+```bash
+pm2 start ecosystem.config.js --only rd2-backend,rd2-collector
+pm2 save
+```
+
+</details>
+
+<details>
+<summary>로봇 제어 PC의 터미널에서 직접 실행하기</summary>
+
+Step 2의 드라이버를 실행한 상태에서 Step 3의 `web_runner` 대신 아래 명령 중 하나를 실행합니다. `ws_dsr`와 `labper`의 환경 설정을 모두 적용한 터미널을 사용합니다.
+
+```bash
+# A와 C에서 각각 50 g씩 투입하고 혼합통 전달 및 예비 통 배치까지 실행
+ros2 run labper full_test part=open,pour,lid,shake,hand a=50 c=50
+
+# 작업대 청소만 실행
+ros2 run labper full_test part=wipe
+```
+
+`full_test`에서 `part`를 생략하면 혼합 후 작업대 청소 단계까지 포함됩니다. 터미널에서는 한두 컵을 선택하고 컵당 10~150 g을 지정할 수 있습니다.
+
+</details>
+
+<details>
+<summary>프로젝트 폴더 및 관련 문서</summary>
 
 | 폴더 | 내용 |
 |---|---|
-| `labper/src/labper` | 로봇 동작: 뚜껑 열기·닫기, 붓기, 섞기, 건네기, 빈 통 꽂기, 청소, 통합 실행 |
-| `labper` | 실행·작업 기록 (`work.log`, `logs/`, `lid_open_troubles.md`) |
-| `backend`, `frontend` | 웹 서버(FastAPI)와 웹 화면(Three.js 3D) |
-| `hmi` | 관제 화면 (PyQt5) |
-| `ws_dsr` | 두산 로봇·RG2 드라이버 워크스페이스 |
-| `docs` | 측정·개선 기록, 문제·해결 정리, DB 접속 방법, 시연 GIF |
+| [labper/src/labper](./labper/src/labper) | 로봇 동작 제어, 공정 실행 및 ROS 2 실행 설정 |
+| [ws_dsr](./ws_dsr) | 두산 로봇과 RG2 그리퍼 드라이버 |
+| [backend](./backend) · [frontend](./frontend) | FastAPI 웹 서버, 기록 수집기 및 Three.js 기반 3D 화면 |
+| [hmi](./hmi) | PyQt5 기반 작업 제어 및 모니터링 화면 |
+| [docs](./docs) | 측정 결과, 문제 해결 기록 및 시연 영상 |
 
-### 📄 주요 문서
-* [문제와 해결 정리](./docs/2026-12-18-problems-and-solutions.md) — 기능별 오류 → 해결 (근거 기록: [logs](./docs/2026-12-18-problems-and-solutions-logs.md))
-* [무게 재기 기술 정리](./docs/2026-12-18-weight-measure-overview.md) — 손목 토크로 컵 무게·부은 양을 재는 방법
-* [컵 붓기 각도](./docs/2026-12-18-cup-pour-angle.md) — 붓는 각도를 정하는 방법과 결과
-* [제어기 내장 무게 비교](./docs/2026-12-18-workpiece-weight.md) — 쓰지 않은 이유
+* [문제와 해결 과정](./docs/2026-12-18-problems-and-solutions.md) · [관련 시험 기록](./docs/2026-12-18-problems-and-solutions-logs.md)
+* [관절 토크를 이용한 무게 추정](./docs/2026-12-18-weight-measure-overview.md)
+* [목표 투입량에 따른 컵 기울기 조절](./docs/2026-12-18-cup-pour-angle.md)
+* [제어기 내장 무게 측정 기능과 관절 토크 방식 비교](./docs/2026-12-18-workpiece-weight.md)
+
+</details>
