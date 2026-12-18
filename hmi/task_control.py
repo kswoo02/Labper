@@ -3,6 +3,7 @@ ALIVE_S = 3.5                                  # web_runner 는 1초마다 상�
 CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # labper/web_runner.py 와 같은 이름
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
          ("hand", "건네기"), ("wipe", "닦기"))
+MIX_PARTS = PARTS[:-1]        # HMI 시작이 하는 부분: 건네기에서 끝 (12-18 사용자: 사람에게 건네기하고 끝. 웹 '혼합 시작' 과 같게 닦기는 뺌)
 
 
 GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 50, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
@@ -67,8 +68,10 @@ class TaskState:
         st = self.status or {}
         if st.get("state") != "idle" or st.get("result") not in ("중단", "오류"):
             return []
-        keys = [k for k, _ in PARTS]
         part = part_of(st.get("phase"))
+        if part == "wipe":                          # 닦기는 따로 하는 일 (웹·터미널에서 시작한 것): 닦기만 다시
+            return ["wipe"]
+        keys = [k for k, _ in MIX_PARTS]
         return keys[keys.index(part):] if part else []
 
     def buttons(self, now, unlocked, robot_state, parts):

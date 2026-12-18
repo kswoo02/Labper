@@ -41,11 +41,11 @@ from runs_page import Job, RESULT_COLOR, RunsPage
 from runs_store import RunStore, build_profile, describe, progress_percent, remaining_seconds
 from run_tracker import korean
 from log_store import LogFile
-from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, PARTS, PICK_N, TaskState, start_command
+from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, MIX_PARTS, PARTS, PICK_N, TaskState, start_command
 import alarm_text
 
 BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
-STRIP = (("check", "통 확인"),) + PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료)
+STRIP = (("check", "통 확인"),) + MIX_PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료)
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
@@ -387,7 +387,7 @@ class MainWindow(QMainWindow):
         self.lbl_task = label("", "cap", wrap=True); self.lbl_task.setMinimumHeight(22); lay.addWidget(self.lbl_task)      # 못 누르는 이유 (버튼 아래)
 
     def _parts(self):
-        return [k for k, _ in PARTS]          # 늘 전체 과정을 돌린다 (사용자 요청)
+        return [k for k, _ in MIX_PARTS]      # 늘 전체 과정 (통 확인 ~ 건네기). 닦기는 빼고 (12-18 사용자: 건네기하고 끝)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
