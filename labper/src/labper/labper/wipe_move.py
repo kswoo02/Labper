@@ -33,6 +33,10 @@
 #         vel=70 (문지르는 속도 mm/s, 2026-12-15 사용자 요청 40 -> 70) open=60 (걸레 잡기 전 그리퍼 폭 mm) dry_z=30 grab_lift=50 (grab 에서 드는 높이 mm)
 #   -> 처음에는 sodvir(가상 로봇)로 끝까지 도는지 확인할 것 (가상은 그리퍼·힘을 건너뛰고 움직이기만 함)
 # [중단] Ctrl+C : 그 자리에서 멈추고 힘 제어를 풀고 종료 (걸레는 잡은 채)
+# [충돌] 제어기가 충돌 감지 등으로 로봇을 세우면 (12-18 사용자): 끝내지 않고 까닭을 보여 줌 -> 사람이 확인하고 Enter (웹은 이어 하기)
+#        -> 복구(서보 켜기·안전 정지 해제, 자동 모드) -> 남은 누르는 힘·순응제어를 끄고 이어서 함 (collision, 뚜껑·붓기와 같음)
+#        이동은 같은 목표를 다시 보내고, 그 밖의 단계는 처음부터 다시 함. 문지르기는 멈춘 자리에서 들었다 다시 내려와 남은 줄부터
+#        옆 힘·높이 기준으로 이 프로그램이 스스로 멈춘 것은 예전처럼 오류로 끝냄 (로봇이 멈춘 상태가 아니므로)
 # [기록] labper/logs/wipe_move.csv  : 문지르는 동안 읽은 값 (묶음, 줄, X Y Z, Fx Fy Fz)
 #        labper/logs/wipe_runs.csv  : 실행 1 번당 1 줄
 #        labper/logs/wipe_steps.csv : 단계마다 1 줄 (pour_move 의 RunLog)
@@ -548,7 +552,7 @@ def run(node, auto, log, groups, opt, out):
                                  TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, append_csv, dsr_set_mode, dsr_set_tcp,
                                  dsr_set_tool, pos_gap, r2, rot_gap)
     from labper.lid_close import PLACE_J, PLACE_X
-    from labper import link
+    from labper import collision, link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)
     dry, press, vel = opt["dry"], opt["press"], opt["vel"]
     wacc = max(vel * WIPE_ACC_K, WIPE_ACC_MIN)
@@ -767,16 +771,22 @@ def run(node, auto, log, groups, opt, out):
             done = done + 1 if dr.check_motion() == 0 else 0
             time.sleep(0.05)
         time.sleep(0.3)
+        if collision.check(node, dr, what):
+            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
         if dr.get_robot_state() != 1:
             raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
+        return True
 
     def move(send, gap_fn, tol, what):
         for attempt in range(3):
             if attempt and log.cur:
                 log.cur["retry"] += 1
+            collision.check(node, dr, what)
             if send() != 0:
                 raise RuntimeError(f"{what} 실패")
-            finish(what)
+            while not finish(what):                     # 멈췄다가 복구했으면 같은 목표를 다시 보냄 (재시도 횟수에 안 셈)
+                if send() != 0:
+                    raise RuntimeError(f"{what} 실패")
             t0 = time.monotonic()
             while gap_fn() > tol:
                 if dr.check_motion() != 0:
@@ -944,8 +954,11 @@ def run(node, auto, log, groups, opt, out):
         out["rag_w"] = w
         tell("걸레 집음", rag="held")
 
-    def wipe(k, g):
-        """묶음 k: 아래로 press N 누른 채 점들을 차례로 직선 이동. 옆 힘·높이를 보며 이상하면 멈춤"""
+    prog = {}      # 묶음 -> 끝낸 줄 번호 (충돌 복구 뒤 남은 줄부터 하려고)
+
+    def wipe(k, g, base=0):
+        """묶음 k: 아래로 press N 누른 채 점들을 차례로 직선 이동. 옆 힘·높이를 보며 이상하면 멈춤.
+        base: 앞에서 이미 끝낸 줄 수 (복구 뒤 이어 할 때). 줄 하나 끝날 때마다 prog[k] 에 남김"""
         if not touch_on:
             for i in range(1, len(g)):
                 tell(f"[{k}] 문지르기 {i}/{len(g) - 1}", P(*g[i], floor))
@@ -959,6 +972,7 @@ def run(node, auto, log, groups, opt, out):
                 if dr.get_robot_state() != 1:
                     raise RuntimeError(f"묶음 {k} 줄 {i} 중 로봇이 멈춤: 펜던트 알람 확인")
                 out["lines"] += 1
+                prog[k] = base + i
             return
         with soft(WIPE_STIFF, press):
             rest = rest_force()
@@ -990,13 +1004,40 @@ def run(node, auto, log, groups, opt, out):
                 if dr.get_robot_state() != 1:
                     raise RuntimeError(f"묶음 {k} 줄 {i} 중 로봇이 멈춤: 펜던트 알람 확인")
                 out["lines"] += 1
+                prog[k] = base + i
+
+    def wipe_from(k, g):
+        """묶음 k 문지르기. 충돌로 멈췄다가 복구해서 다시 불리면, 멈춘 자리에서 바로 위로 들었다가 다시 내려와 남은 줄부터"""
+        if k not in prog:
+            prog[k] = 0
+            return wipe(k, g)
+        i = prog[k]
+        xy = where()[:2]
+        print(f"   [{k}] 멈춘 자리 ({xy[0]:.0f}, {xy[1]:.0f}) 에서 {APPROACH:g} mm 들었다 다시 내려와 줄 {i + 1} 부터", flush=True)
+        line(P(*xy, TABLE_Z + APPROACH), SLOW)
+        if not dry:
+            touch_down(xy)
+        else:
+            line(P(*xy, floor), SLOW)
+        rest = g[i + 1:]
+        if rest:
+            wipe(k, [xy] + rest, base=i)
+
+    def unsoft():
+        """충돌로 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끔 (lid_open 과 같음)"""
+        if not touch_on:
+            return
+        dr.release_force(0.3)
+        time.sleep(0.4)
+        dr.release_compliance_ctrl()
+        time.sleep(0.3)
 
     no = [0]
 
     def step(name, kind, action):
         no[0] += 1
         log.begin(no[0], name, "걸레", kind, 0.0)
-        res = action()
+        res = collision.step(node, dr, name, action, after=unsoft)   # 로봇이 멈춰 오류가 나면 복구 -> 이 단계를 다시
         log.end("완료", [float(v) for v in dr.get_current_posj()])
         return res
 
@@ -1051,7 +1092,7 @@ def run(node, auto, log, groups, opt, out):
                 step(f"[{k}] 바닥 위 {opt['dry_z']:g} mm 로", "옮기기", lambda: line(P(*g[0], floor), SLOW))
         elif math.dist(here, g[0]) > 0.5:
             g = [here] + g
-        step(f"[{k}] 문지르기 (점 {len(g)} 개)", "문지르기", lambda: wipe(k, g))
+        step(f"[{k}] 문지르기 (점 {len(g)} 개)", "문지르기", lambda: wipe_from(k, g))
         out["groups"] = k
         here = g[-1]
     step(f"위로 Z {LOW_Z:.0f}", "돌아가기", lambda: line(P(*back[0], LOW_Z), SLOW))
