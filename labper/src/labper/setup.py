@@ -46,6 +46,7 @@ setup(
             "handover = labper.handover:main",
             "grip_view = labper.grip_view:main",
             "table_spot = labper.table_spot:main",
+            "workpiece_check = labper.workpiece_check:main",
         ],
     },
 )
