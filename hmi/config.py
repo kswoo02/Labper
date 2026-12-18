@@ -37,5 +37,8 @@ SOURCES = [
     ("force",                "서비스", "aux_control/get_tool_force",            "TCP 외력"),
     ("ext_torque",           "서비스", "aux_control/get_external_torque",       "관절 외부 토크 그래프"),
     ("joint_torque",         "서비스", "aux_control/get_joint_torque",          "(화면에서 안 씀, 값만 수신)"),
+    ("motor_torque",         "토픽",   "/rt_topic/actual_motor_torque",         "(관절 모터 토크 그래프용, 컨트롤러 설정이 꺼져 있으면 안 옴)"),
 ]
+# 일이 생길 때만 오는 토픽: 한동안 안 오는 것이 정상이라 '끊김'으로 세지 않는다 (12-18 사용자: 통신 상태에 끊김 3개가 평소에도 떠 있음)
+EVENT_KEYS = ("error", "robot_disconnection")
 SOURCE_NAMES = [s[0] for s in SOURCES]   # 워커가 세는 것

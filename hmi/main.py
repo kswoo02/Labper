@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (
 from config import (
     FORCE_PLOT_MAX_N, JOG_REFRESH_MS, JOG_REQUIRES_MANUAL, JOG_SPEED_DEFAULT, JOG_SPEED_MAX,
     JOG_SPEED_MIN, JOINT_LIMITS, LATENCY_PLOT_MAX_MS, MOVE_REQUIRES_AUTO, MOVE_SPEED_DEFAULT,
-    MOVE_SPEED_MAX, MOVE_SPEED_MIN, RELOCK_S, RX_TIMEOUT, SOURCES,
+    EVENT_KEYS, MOVE_SPEED_MAX, MOVE_SPEED_MIN, RELOCK_S, RX_TIMEOUT, SOURCES,
 )
 from theme import (
     ALARM_STATES, GREEN, INK, MUTED, NAVY2, RED, STATE_HINT, STYLE, band_qss, state_style,
@@ -781,11 +781,11 @@ class MainWindow(QMainWindow):
         bad = []
         for s in sources:
             row = self.flow_rows.get(s["key"])
-            if row is None or row[5].startswith("("):
+            if row is None or row[5].startswith("(") or s["key"] in EVENT_KEYS:       # 사건 때만 오는 토픽은 안 와도 정상
                 continue
             if s["age"] is None or s["age"] >= 5.0:
                 bad.append(row[5])
-        total = sum(1 for s in sources if (r_ := self.flow_rows.get(s["key"])) is not None and not r_[5].startswith("("))
+        total = sum(1 for s in sources if (r_ := self.flow_rows.get(s["key"])) is not None and not r_[5].startswith("(") and s["key"] not in EVENT_KEYS)
         if bad:
             return f"통신 이상 · {len(bad)}개 끊김", False, bad
         return f"통신 정상 · {total}개 모두 수신 중", True, []
@@ -806,10 +806,11 @@ class MainWindow(QMainWindow):
             led, hz, age, fail, nm, _use = row
             a = s["age"]
             good = a is not None and a < 5.0
-            led.set_color(GREEN if good else RED)
-            nm.setStyleSheet("" if good else f"color: {RED}; font-weight: 700;")          # 끊긴 줄은 이름을 빨갛게
+            event = s["key"] in EVENT_KEYS and not good                                  # 사건형인데 최근에 안 옴: 정상이라 빨갛게 하지 않는다
+            led.set_color(OFF if event else GREEN if good else RED)
+            nm.setStyleSheet("" if good or event else f"color: {RED}; font-weight: 700;")          # 끊긴 줄은 이름을 빨갛게
             hz.setText("--" if s["hz"] is None else f"{s['hz']:.1f} Hz")
-            age.setText("없음" if a is None else f"{a:.1f}초 전")
+            age.setText(("일 생기면 옴" if event else "없음") if a is None else f"{a:.1f}초 전")
             fail.setText(str(s["fail"]) if s["fail"] else "0")
 
     def _set_comm_chip(self, text, ok):

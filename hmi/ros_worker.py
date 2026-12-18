@@ -282,11 +282,13 @@ class RosWorker(QObject):
         v = self._rt_values(msg, 6)
         if v:
             self._force, self._rt_force_stamp = v[:3], time.monotonic()      # 서비스 get_tool_force 와 같은 TCP 힘 (앞 3개)
+            self._note("force")                                             # 토픽이 오면 서비스를 안 부르므로, 통신 상태의 '힘' 줄이 끊김으로 뜨지 않게 토픽 수신도 센다 (12-18)
 
     def _on_rt_motor(self, msg):
         v = self._rt_values(msg, 6)
         if v:
             self._motor_torque, self._rt_motor_stamp = v, time.monotonic()
+            self._note("motor_torque")                                       # 통신 상태 표에서 모터 토크가 오는지 볼 수 있게
 
     def _on_error(self, msg):
         self._note("error")

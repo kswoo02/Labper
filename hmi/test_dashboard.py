@@ -65,10 +65,13 @@ def test_comm_summary_says_ok_or_which_are_down():
     ok = [{"key": k[0], "age": 0.3, "hz": 10.0, "fail": 0} for k in SOURCES]
     w._update_flow(ok)
     assert "통신 정상" in w.lbl_flow_sum.text() and "통신 정상" in w.lbl_comm_chip.text()
-    bad = [dict(x) for x in ok]; bad[3]["age"] = None                 # /dsr01/error 가 끊김
+    bad = [dict(x) for x in ok]; bad[6]["age"] = None                 # system/get_robot_state 가 끊김
     w._update_flow(bad)
-    assert "통신 이상 · 1개 끊김" in w.lbl_flow_sum.text() and "컨트롤러 오류" in w.lbl_flow_sum.text()
+    assert "통신 이상 · 1개 끊김" in w.lbl_flow_sum.text() and "로봇 상태" in w.lbl_flow_sum.text()
     assert "통신 이상" in w.lbl_comm_chip.text()
+    event = [dict(x) for x in ok]; event[3]["age"] = None; event[4]["age"] = None      # 일 생길 때만 오는 /error, /robot_disconnection 은 안 와도 정상
+    w._update_flow(event)
+    assert "통신 정상" in w.lbl_flow_sum.text()
     unused = [dict(x) for x in ok]; unused[2]["age"] = None           # 화면에서 안 쓰는 확인용 항목은 이상으로 세지 않음
     w._update_flow(unused)
     assert "통신 정상" in w.lbl_flow_sum.text()
