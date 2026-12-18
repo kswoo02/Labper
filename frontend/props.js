@@ -53,6 +53,12 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     else if (items.lid.obj.parent === items.jar.obj) scene.attach(items.lid.obj);
   }
 
+  function handedOver() {                   // 사람에게 건넨 통은 화면에서 뺀다 (뚜껑도 같이). 이미 빠졌으면 아무것도 안 함
+    if (!items.jar.obj.parent) return;
+    lidFollowsJar(true); items.jar.obj.removeFromParent();
+    if (held === "jar") { held = ""; grip(OPEN_X); }
+  }
+
   function reset() {
     held = ""; bottle = ""; lidAtJar = false; fetching = false;
     for (const name of ["A", "B", "C", "jar", "spare", "mop"]) put(name, items[name].home);
@@ -68,6 +74,7 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     const text = ext.text || "", n = ext.step || 0;
     if (partKey !== part) {
       if (partKey === "check" || (partKey === "open" && part !== "check")) reset();
+      if (part === "hand" && partKey !== "check" && partKey !== "open") handedOver();     // 건네기가 끝나 다음 단계로 넘어갔는데 아직 남아 있으면 치움 (놓는 단계 이름을 화면이 못 받았을 때)
       part = partKey; fetching = false;
       // 도중에 화면을 연 경우에도 맞게: 붓는 동안 뚜껑은 내려놓은 곳, 섞는 동안은 통 위
       if (part === "pour" && held !== "lid") put("lid", LID_PLACE);
@@ -100,18 +107,18 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
       } else if (n >= 22 && held === "jar") { lidFollowsJar(false); drop(); }
     } else if (part === "hand") {           // 건네기: 섞은 통을 든 채 오거나, (1,3) 에서 잡음. 놓으면 사람이 가져간 것으로 보고 화면에서 뺀다
       // 빈 통 꽂기 (handback.fetch): 고정 자리의 빈 통을 집어 (1,3) 받침에 넣는다. 단계 이름: '관절 이동: 받침에 넣을 통 위로' -> '통 잡기' -> '받침 입구 위로 옮기기' -> '그리퍼 놓기'
-      if (/받침에 넣을 통 위로/.test(text)) fetching = true;
+      if (/받침에 넣을 통 위로/.test(text)) { fetching = true; handedOver(); }      // 빈 통을 집으러 가는 것은 건넨 뒤
       if (fetching && items.spare) {
         if (/^통 잡기$/.test(text)) take("spare");
         else if (held === "spare" && /그리퍼 놓기/.test(text)) { drop(); fetching = false; }
         return;
       }
       if (/그리퍼 놓기|물러나|올라가기/.test(text)) {
-        if (held === "jar") { lidFollowsJar(true); items.jar.obj.removeFromParent(); held = ""; grip(OPEN_X); }
+        if (held === "jar") handedOver();
       } else if (held !== "jar" && items.jar.obj.parent && /잡기|들기|내밀|잡지 마세요|들어 올리세요/.test(text)) { take("jar"); lidFollowsJar(true); }
     }
   }
 
   reset();
-  return { update, get held() { return held; } };
+  return { update, handedOver, reset, get held() { return held; } };
 }

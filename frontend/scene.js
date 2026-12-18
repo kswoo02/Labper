@@ -193,7 +193,9 @@ export function createBench(host) {
   { const c = BOTTLE_H / 2, neckH = BOTTLE_H - BOTTLE_BODY_H;
     const b = new THREE.Mesh(cylZ(BOTTLE_R, BOTTLE_R, BOTTLE_BODY_H), glass()); b.position.z = BOTTLE_BODY_H / 2 - c;
     const n = new THREE.Mesh(cylZ(NECK_R, NECK_R, neckH), glass()); n.position.z = BOTTLE_BODY_H + neckH / 2 - c;
-    spare.add(b, n); }
+    spare.add(b, n);
+    const cap = new THREE.Mesh(cylZ(NECK_R + 0.004, NECK_R + 0.004, 0.012, 40), solid("#2fb6e0"));      // 뚜껑 (섞는 통과 같은 모양). 빈 통의 자식이라 집어 옮길 때 같이 움직인다
+    cap.position.z = BOTTLE_H / 2 + 0.006; spare.add(cap); }
   spare.position.set(SPARE.x, SPARE.y, SPARE.stand + BOTTLE_H / 2); scene.add(spare);
   const lid = new THREE.Mesh(cylZ(NECK_R + 0.004, NECK_R + 0.004, 0.012, 40), solid("#2fb6e0"));
   lid.position.set(ANSWER.x, ANSWER.y, BOTTLE_H + 0.006); scene.add(lid);       // 병 입구 위에 얹는다
@@ -364,11 +366,19 @@ export function createBench(host) {
       tag.style.opacity = on ? "1" : "0.45";
     }
   }
+  let wasHandDone = false;
   function update(snap) {
     if (snap.picked) setPicked(snap.picked);
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
     props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);
+    // 사람에게 건넨 통은 건네기가 끝나면 없어져야 한다. 단계 이름을 못 받았거나(끝난 뒤에 화면을 연 경우) 다른 곳에서 돌린 전체 실행이 닦기까지 왔으면 끝난 것으로 본다.
+    // 닦기만 따로 돌릴 때는 건네기 단계가 없어 그대로 둔다. 건네기 끝남 -> 아님(초기화·새 실행)으로 바뀌면 통을 제자리로 되돌린다
+    const handAt = (snap.steps || []).findIndex((s) => s.action === "hand");
+    const handDone = handAt >= 0 && handAt < snap.done;
+    const full = snap.external && /^full/.test(snap.external.name || "") && PART_ACTION[snap.external.part] === "wipe";
+    if (handDone || full) props.handedOver(); else if (wasHandDone) props.reset();
+    wasHandDone = handDone;
     followGripper(snap.gripper);
     const cur = snap.current >= 0 ? snap.steps[snap.current] : null;
     tagAct.textContent = !cur ? "" : snap.state === "estop" ? "정지" : DOING[cur.action];
