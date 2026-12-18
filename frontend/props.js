@@ -28,10 +28,20 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
     drop();
     const it = items[name];
     put(name, { x: tcp.x, y: tcp.y, z: tcp.z + it.grip });
-    tool.updateWorldMatrix(true, false);
-    tool.attach(it.obj);
     held = name;
     grip(it.width);
+    if (name === "mop") { followMop(); return; }   // 걸레는 손에 붙이지 않음 (followMop)
+    tool.updateWorldMatrix(true, false);
+    tool.attach(it.obj);
+  }
+
+  // 걸레는 손 위치만 따라가고 모양은 그대로 (12-18 사용자: 문지를 때 걸레 모양이 왔다갔다함). 손에 붙이면 문지르는 동안
+  // 손이 조금씩 기울고 돌 때마다 25 cm 판이 같이 기울고 돌아 흔들려 보였다. 실제 천은 바닥에 평평하게 깔려 있으므로
+  // 늘 평평하게, 방향도 놓여 있던 그대로 두고, 눌러서 TCP 가 바닥 아래로 가도 바닥 밑으로 들어가지 않게 한다
+  function followMop() {
+    const it = items.mop;
+    it.obj.position.set(tcp.x, tcp.y, Math.max(it.home.z, tcp.z + it.grip));
+    it.obj.quaternion.identity();
   }
 
   const lidHome = () => ({ x: items.jar.home.x, y: items.jar.home.y, z: LID_ON_JAR_Z });
@@ -68,9 +78,10 @@ export function createProps({ THREE, scene, tool, items, setFingers }) {
 
   /** ext: 서버의 external {part, step, text} 또는 null. 팔 자세를 반영한 뒤에 부른다 */
   function update(ext, partKey) {
-    if (!ext || !partKey) return;           // 도는 작업이 없으면 그대로 둔다 (들고 멈췄으면 계속 들고 있는 것)
     tool.updateWorldMatrix(true, false);
     tool.getWorldPosition(tcp);
+    if (held === "mop") followMop();
+    if (!ext || !partKey) return;           // 도는 작업이 없으면 그대로 둔다 (들고 멈췄으면 계속 들고 있는 것)
     const text = ext.text || "", n = ext.step || 0;
     if (partKey !== part) {
       if (partKey === "check" || (partKey === "open" && part !== "check")) reset();
