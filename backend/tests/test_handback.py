@@ -508,7 +508,7 @@ def test_handover_options_receive():
     assert P["nudge"] == "tap" and P["approach"] == 10.0 and P["nudge_dir"] == "side" and P["shift_x"] == 0.0 and P["retry"] == 3 and P["regrip"] == 0
     assert (P["seat_x"], P["seat_y"]) == (561.0, -226.0)        # 펜던트 값에서 Y 만 순응제어로 밀린 만큼 옮김 (12-17 16:51)
     assert P["hold"] == 0.4 and P["open_wait"] == 1.0             # 판단은 원래대로, 판단 뒤 1 초 더 쥐고 있다가 벌림
-    assert P["grip_n"] == 30.0
+    assert P["grip_n"] == 25.0
     assert P["y"] - handover.DESK_REACH >= handover.DESK_Y        # 건네는 자리가 책상 안
 
 
