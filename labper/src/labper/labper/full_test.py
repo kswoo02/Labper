@@ -41,7 +41,7 @@
 #   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
 #   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
 #   ros2 run labper full_test part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
-#   ros2 run labper full_test a=50 c=50 check          시작 전에 컵(A·B·C)도 있는지 잡아 봄. 평소에는 받는 통만 봄 (12-17 사용자)
+#   ros2 run labper full_test a=50 c=50 nocup          시작 전 컵(A·B·C) 잡아 보기를 뺌 (받는 통만 봄). 기본은 컵도 봄 (12-18 사용자: 다시 켬. check 는 옛 옵션, 있어도 됨)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
 # [기록] full_process 와 같은 곳 (full_runs.csv 등) + 화면 내용 run_logs/
@@ -268,7 +268,7 @@ def wait_bottles(node, auto, chosen, goals, cups=False):
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check")   # = 없이 쓰는 옵션
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup")   # = 없이 쓰는 옵션
 RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -448,7 +448,7 @@ def main():
         if chosen[0] == "hand":
             refuse_if_holding(node)
         above = False
-        cups = "check" in args                           # 컵 확인은 check 를 줄 때만 (12-17 사용자)
+        cups = "nocup" not in args                       # 컵 확인 다시 기본 (12-18 사용자). nocup 이면 받는 통만 (12-17 저녁에는 check 를 줄 때만)
         if "nocheck" not in args and (cups or any(n in chosen for n in ("open", "lid", "shake", "hand"))):
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
             above = wait_bottles(node, auto, chosen, goals, cups)
