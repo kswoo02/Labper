@@ -1548,3 +1548,4 @@
 2026-12-18 12:08 | 해결 | lid_open·lid_close·wipe_move 의 soft() 정리: 로봇이 충돌 등으로 멈춘 상태(collision.stopped)면 move_stop·release_force·release_compliance 를 보내지 않고 넘어감 -> collision.step 이 복구 -> unsoft 가 힘 제어를 끔 -> 이어서. pytest 287 통과 (기존 1 실패 그대로)·빌드 | 실제 로봇 시험 전
 2026-12-18 12:13 | 확인 | (사용자: 푸시) 12-18 실행 기록 데이터 커밋·푸시: pour.db, cup_force·cup_pour6·cup_weigh3·rt_cmp·workpiece csv. 가상 로봇 예외처리 시험은 사용자가 중단시켜 안 함 | 푸시
 2026-12-18 12:37 | 변경 | (사용자: 이것들에 관한 로그 기록들) docs/2026-12-18-problems-and-solutions-logs.md: 기능별 문제·해결 70 항목마다 근거 기록 (work.log·lid_open_troubles.md 줄 번호와 인용, all_runs.log 실행·시간, 코드 주석) | 푸시
+2026-12-18 12:40 | 변경 | (사용자: UI 에서 붓는 양 50 아래는 안 되게) 컵마다 붓는 양 최소 10 -> 50 g (최대 150 그대로): backend sequence.GOAL_MIN (웹 화면은 서버의 goal_range 를 씀), labper web_runner.GOAL_MIN (로봇 PC 실행기), hmi task_control.GOAL_MIN. 시험: b=40 -> 60 으로 고치고 49 거부 추가. backend 287 통과 (기존 1 실패 그대로), hmi task_control 14 통과, labper 빌드. 명령줄 full_test a= 는 그대로 | rd2-backend·web_runner 다시 켜야 적용

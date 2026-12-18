@@ -8,7 +8,7 @@ MIX_PARTS = PARTS[:-1]                             # '혼합 시작' 이 하는 
 WIPE_PARTS = ("wipe",)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_test 그대로)
 STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
          ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
-GOAL_MIN, GOAL_MAX = 10, 150                       # full_test 가 받는 컵마다 쏟는 양 (g)
+GOAL_MIN, GOAL_MAX = 50, 150                       # full_test 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
 PICK_N = 2                                         # 붓기를 시작하려면 골라야 하는 컵 수

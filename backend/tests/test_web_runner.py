@@ -53,7 +53,7 @@ def test_start_passes_parts_and_reports_done(tmp_path):
 
 def test_pour_needs_goals_in_range(tmp_path):
     r = make(tmp_path)
-    for goals in ({"a": None}, {"a": 5}, {"a": 400}, {"a": "120"}, {"a": True}):
+    for goals in ({"a": None}, {"a": 5}, {"a": 49}, {"a": 400}, {"a": "120"}, {"a": True}):
         start(r, rid="g", **goals)
         assert r.status()["state"] == "idle" and r.status()["result"] == "거부"
     start(r, parts=("open", "shake"), rid="n", a=None)         # 붓기가 없으면 붓는 양이 필요 없음
@@ -180,8 +180,8 @@ def test_cup_weight_is_never_passed(tmp_path):
 
 def test_c_site_and_at_most_two_cups(tmp_path):
     r = make(tmp_path)
-    start(r, parts=("pour",), a=None, b=40, c=50)
-    assert "part=pour b=40 c=50" in wait_idle(r)["message"]
+    start(r, parts=("pour",), a=None, b=60, c=50)
+    assert "part=pour b=60 c=50" in wait_idle(r)["message"]
     start(r, rid="c3", a=50, b=50, c=50)
     assert r.status()["result"] == "거부" and "두 개" in r.status()["message"]
 

@@ -17,7 +17,7 @@ def test_steps_are_check_then_all_full_process_parts():
 
 def test_goals_must_be_in_range():
     assert check_goals({"a": "120", "b": 80, "c": 50}) == {"a": 120.0, "b": 80.0, "c": 50.0}
-    for bad in ({"a": 5, "b": 120, "c": 50}, {"a": 120, "b": 151, "c": 50}, {"a": "x", "b": 120, "c": 50}, {"a": float("nan"), "b": 120, "c": 50}):
+    for bad in ({"a": 5, "b": 120, "c": 50}, {"a": 49, "b": 120, "c": 50}, {"a": 120, "b": 151, "c": 50}, {"a": "x", "b": 120, "c": 50}, {"a": float("nan"), "b": 120, "c": 50}):
         with pytest.raises(ValueError):
             check_goals(bad)
 

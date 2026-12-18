@@ -5,7 +5,7 @@ PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기")
          ("hand", "건네기"), ("wipe", "닦기"))
 
 
-GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 10, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
+GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 50, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
 PICK_N = 2                                          # 부을 컵은 A·B·C 중 정확히 2개 (한 개만 이어 붓는 것은 이어서 하기에서만)
 
 
