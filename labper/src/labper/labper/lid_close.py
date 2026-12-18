@@ -375,15 +375,22 @@ def run(node, auto, log, speed=1.0, from_here=False):
                     raise RuntimeError("누르는 힘을 걸지 못함")
             yield
         finally:
-            try:
-                halt()
-            finally:
-                ok = not pressed or dr.release_force(0.3) == 0
-                time.sleep(0.4)
-                released = dr.release_compliance_ctrl() == 0 and ok
-                time.sleep(0.3)
-                if not released:
-                    print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
+            if collision.stopped(dr):
+                # 충돌 등으로 제어기가 로봇을 세운 상태 (12-18 12:05 걸레질 실제): 이때 정지·힘 풀기 명령을 보내면 제어기가 답하지 않고
+                # 다른 명령까지 막힘 (move_stop 이 95 초 막혀 release_force 가 15 초 넘게 기다림 -> 통신 끊김으로 끝나 이어 하기 못 함).
+                # 그래서 여기서는 아무것도 보내지 않고, 복구한 뒤 unsoft 가 끔
+                print("   (로봇이 멈춘 상태라 누르는 힘·순응제어는 복구한 뒤에 끔)", flush=True)
+                released = True
+            else:
+                try:
+                    halt()
+                finally:
+                    ok = not pressed or dr.release_force(0.3) == 0
+                    time.sleep(0.4)
+                    released = dr.release_compliance_ctrl() == 0 and ok
+                    time.sleep(0.3)
+                    if not released:
+                        print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
         if not released:
             raise RuntimeError("순응제어를 끄지 못해 잡은 채 멈춤")
 
