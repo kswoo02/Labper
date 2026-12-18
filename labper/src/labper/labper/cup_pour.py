@@ -200,6 +200,14 @@ def reach(dr, pos, length, top=MAX):
     return ok, ""
 
 
+BAD_CUPS = (("B", "20261217_1900", "20261218_0000"),)   # 찌그러진 컵 (12-17 사용자: B 컵 찌그러짐, 12-18 새 컵). 19:22 부터 B 만 잡은 폭이 8 mm 줄어 멈춤 5 번
+                                                         # -> 붓는 각도 표에서 뺌 (무게 환산식은 컵 모양과 상관없어 그대로 씀)
+
+
+def bad_cup(site, run):
+    return any(site == s and lo <= (run or "") < hi for s, lo, hi in BAD_CUPS)
+
+
 def records():
     """지금까지의 붓기 기록 (RECORDS 파일들). 숫자로 못 읽는 칸은 None"""
     out = []
@@ -215,6 +223,7 @@ def records():
                         except (KeyError, TypeError, ValueError):
                             d[key] = None
                     d["ok"] = row.get("안전장치") != "예" and row.get("미끄러짐") != "예"
+                    d["cup_ok"] = not bad_cup(d["site"], d["run"])
                     out.append(d)
         except FileNotFoundError:
             pass
@@ -267,7 +276,7 @@ def learn(rows=None):
         runs.setdefault(d["run"], {})[d["n"]] = d
     for run in runs.values():
         for n, d in run.items():
-            if n is None or d["total"] is None or d["deg"] is None or not d["ok"]:
+            if n is None or d["total"] is None or d["deg"] is None or not d["ok"] or not d.get("cup_ok", True):
                 continue
             out = d["total"] - EMPTY_G
             if n == 1:
@@ -347,7 +356,7 @@ def pour_table(rows=None):
             d = run[n]
             out = d["total"] - prev
             prev = d["total"]
-            if d["ok"] and -5.0 < out < 200.0:
+            if d["ok"] and d.get("cup_ok", True) and -5.0 < out < 200.0:
                 if n == 1 and d["cup0"] is not None:
                     first.append((d["cup0"], d["deg"], out))
                 elif n > 1 and deep is not None:
@@ -536,7 +545,7 @@ SITE_LAST, SITE_MIN, SITE_HOLD, SITE_TOP = 10, 5, 4, 15.0   # 자리별 첫 붓�
 def site_extra(rows, site):
     """이 자리 컵이 첫 붓기에서 예상보다 얼마나 더 나오는지 (g, 0 이상). 첫 붓기 겨냥을 이만큼 줄임.
     12-17 19:08: C 첫 붓기가 +44, +24 g, 최근 9 번 평균 +14 g (B 는 -, A 는 조금). 적게 나오는 자리는 안 고침: 더 기울이면 넘칠 수 있음"""
-    gap = [d["got"] - d["guess"] for d in rows if d.get("site") == site and d["n"] == 1 and d["ok"]
+    gap = [d["got"] - d["guess"] for d in rows if d.get("site") == site and d["n"] == 1 and d["ok"] and d.get("cup_ok", True)
            and d.get("got") is not None and (d.get("guess") or 0.0) > 5.0][-SITE_LAST:]
     if len(gap) < SITE_MIN:
         return 0.0

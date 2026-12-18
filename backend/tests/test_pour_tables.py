@@ -13,3 +13,8 @@ def test_end_table_lists_each_cup_and_bottle():
     cups = {"A": {"est": 47, "n": 3, "ok": True, "why": ""}, "B": {"est": 49, "n": 4, "ok": False, "why": "", "sc": 176}}
     t = C.end_table(cups, {"A": 50, "B": 50}, 176)
     assert "목표 도달" in t and "목표에 못 미침" in t and "로봇 176 g" in t and "저울 176 g" in t
+
+
+def test_dented_b_cup_is_left_out_of_angle_tables_only():
+    assert C.bad_cup("B", "20261217_2127") and not C.bad_cup("B", "20261218_0900")
+    assert not C.bad_cup("A", "20261217_2127") and not C.bad_cup("B", "20261217_1800")
