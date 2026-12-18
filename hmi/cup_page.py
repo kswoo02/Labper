@@ -183,7 +183,7 @@ class _CupErrorPage(QFrame):
     TITLE, COLS, MAKE = "", [], None
     XLABEL, YLABEL = "", ""
     COLOR_LAST = True                  # 마지막 칸(오차)을 크기에 따라 색칠할지
-    STAGE_TABLE = True                 # 개선 구간별 오차 표를 보일지 (줄에 err 가 있을 때만)
+    STAGE_TABLE = True                 # 개선 구간별 오차 표를 보일지 (줄에 err 가 있을 때만). 마지막 줄이 지금 쓰는 방법
 
     def make_plot(self):
         return ScatterPlot(self.XLABEL, self.YLABEL)

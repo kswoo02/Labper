@@ -89,10 +89,11 @@ def test_angle_rows_orders_by_pour_number_then_cup_amount_and_skips_unsafe():
 
 def test_stage_stats_splits_rows_by_improvement_time():
     rows = [{"run_id": "20261216_1000", "err": 10.0}, {"run_id": "20261216_1000", "err": -10.0},
-            {"run_id": "20261216_2100", "err": 4.0}, {"run_id": "20261217_1200", "err": -2.0}, {"run_id": "20261217_1300", "err": 2.0}]
+            {"run_id": "20261216_2100", "err": 4.0}, {"run_id": "20261217_1200", "err": -2.0}, {"run_id": "20261217_1300", "err": 2.0},
+            {"run_id": "20261217_2100", "err": 6.0}, {"run_id": "20261218_0900", "err": 8.0}]
     st = cup_store.stage_stats(rows)
-    assert [g["n"] for g in st] == [2, 1, 2]
-    assert st[0]["rms"] == 10.0 and st[1]["bias"] == 4.0 and st[2]["bias"] == 0.0
+    assert [g["n"] for g in st] == [2, 3, 2]
+    assert st[0]["rms"] == 10.0 and abs(st[1]["bias"] - 4.0 / 3) < 1e-9 and st[2]["bias"] == 7.0      # 21:00 부터가 지금 방법
     assert cup_store.stage_stats([])[0]["n"] == 0 and cup_store.stage_stats([])[0]["rms"] is None
 
 
