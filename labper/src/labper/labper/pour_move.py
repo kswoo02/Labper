@@ -170,8 +170,8 @@ class RunLog:
         self.robot_gz = {}                     # 병 이름 -> 위아래(Z) 힘 차이만으로 어림한 무게 (g)
         self._zero = {}                        # 병 이름 -> 잡기 전 빈손 힘 [Fx, Fy, Fz]
 
-    def begin(self, no, name, bottle, kind, wait_s):
-        run_signal.phase(f"{self.prefix}{no} {name}")   # 수집기가 관절값 줄마다 단계 이름을 붙임
+    def begin(self, no, name, bottle, kind, wait_s, total=0):
+        run_signal.phase(f"{self.prefix}{no} {name}", total)   # 수집기가 관절값 줄마다 단계 이름을 붙임
         self.cur = {"no": no, "name": name, "bottle": bottle, "kind": kind, "wait": wait_s,
                     "t": time.monotonic(), "retry": 0, "pos": None, "rot": None, "jerr": None, "width": None}
 
@@ -783,7 +783,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             input(f"[{i}/{len(steps)}] {name}  - Enter 를 누르면 진행")
         else:
             print(f"[{i}/{len(steps)}] {name}", flush=True)
-        log.begin(i, name, bottle, kind, time.monotonic() - t_wait)
+        log.begin(i, name, bottle, kind, time.monotonic() - t_wait, len(steps))
         collision.step(node, dr, name, action)
         log.end("완료", [float(v) for v in dr.get_current_posj()])
     print("완료", flush=True)

@@ -5,10 +5,10 @@
  - 단계 이름이 '9/17 설명' 꼴이면 번호(9)와 전체(17)를 뽑아 진행률을 낸다.
 """
 import json
-import re
 import time
 
-from runs_store import PART_BASE, PART_LABEL, UNNUMBERED, is_full_process, split_phase_name
+from runs_store import PART_BASE, PART_LABEL, UNNUMBERED, is_full_process, split_phase_name      # 단계 이름 해석은 labper/runner_status.py (runs_store 가 찾는 경로를 맞춘다)
+from labper.runner_status import split_signal
 
 NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "lid_close": "뚜껑 닫기", "shake_move": "섞기",
          "full_process": "전체 과정", "full_process2": "전체 과정", "slot_move": "슬롯 이동", "key_move": "키 이동"}
@@ -20,8 +20,8 @@ def korean(name):
 
 def split_phase(phase):
     """'9/17 설명' -> (9, 17, '설명'), '9 설명' -> (9, 0, '설명') (전체 수를 모르면 0). 번호가 없으면 (None, None, 원문)."""
-    m = re.match(r"^\s*(\d+)(?:\s*/\s*(\d+))?\s+(.*)$", phase or "")
-    return (int(m.group(1)), int(m.group(2) or 0), m.group(3)) if m else (None, None, phase or "")
+    sp = split_phase_name(phase)
+    return sp[1:] if sp and sp[0] == "" else (None, None, phase or "")
 
 
 class RunTracker:
@@ -79,7 +79,7 @@ class RunTracker:
             return
         c = self.runs.get(rid)
         if not c:
-            c = self.runs[rid] = {"id": rid, "name": m.get("name") or "", "phase": "", "t0": now, "last": now, "phase_t0": now}
+            c = self.runs[rid] = {"id": rid, "name": m.get("name") or "", "phase": "", "sig": {}, "t0": now, "last": now, "phase_t0": now}
             if c["name"] != "key_move":
                 self.events.append(("INFO", f"작업 시작: {korean(c['name'])}"))
         c["last"] = now
@@ -87,6 +87,8 @@ class RunTracker:
         if new_phase != c["phase"]:
             c["phase_t0"] = now
         c["phase"] = new_phase
+        if m.get("phase") or ev != "alive":      # 단계 없이 온 진행 신호면 앞 단계를 그대로 둔다
+            c["sig"] = m
         if new_phase and new_phase != c.get("logged") and c["name"] != "key_move":
             c["logged"] = new_phase
             self.events.append(("INFO", f"진행: {self.line(c)}"))        # 단계가 바뀔 때마다 한 줄
@@ -106,7 +108,7 @@ class RunTracker:
     def _view(self, c, now):
         """실행 하나 -> 화면·로그용 값 {"label","phase","num","total","text","part","step","elapsed","phase_elapsed",...}"""
         num, total, text = split_phase(c["phase"])
-        sp = split_phase_name(c["phase"])
+        sp = split_signal({**c["sig"], "phase": c["phase"]})       # 로봇이 부분·단계를 실어 보냈으면 그것을, 없으면 단계 이름을 해석
         part = step = None
         if sp and sp[1] == 0 and sp[0] not in UNNUMBERED:
             sp = None

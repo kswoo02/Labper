@@ -702,7 +702,7 @@ def start_weight(measured, goal):
 
 def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
     """통합 실행의 붓기: goals = {"A": 쏟을 자갈 g, "B": ...}. 컵 무게는 손목 J4 로 잰 값 (scale 이면 들자마자 잰 값도 비교). 묻지 않고 관절 값으로만 판단.
-    한 컵이라도 목표만큼 못 부으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감
+    컵을 못 잡았거나 아무 컵도 안 부었으면 컵을 제자리에 놓은 뒤 오류를 내서 다음(뚜껑 닫기)으로 안 넘어감. 부었지만 목표에 못 미친 것은 경고만 하고 이어감
     hold: 붓는 위치에 세운 채 멈춰 기다리고, Enter 를 누르면 붓지 않고 제자리에 놓음 (12-16 사용자: 위치 확인용)
     scale: 저울 확인 (12-16 사용자: 더 정확한 측정). {"A": 시작 전 저울로 잰 컵 무게(컵 포함) 또는 None}. 붓는 동작은 같고,
            기울일 때마다 받는 병 저울 값을 물어 로봇 값과 비교·기록함 (cup_pour 따로 돌릴 때와 같은 방식). 컵 무게도 로봇 값과 비교해 cup_weigh.csv 에 남김"""
@@ -727,7 +727,7 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
                 miss = no_cup(name, log)
                 if miss:
                     print(f"   !! {name} 컵을 못 잡은 것 같음 ({miss}). 붓지 않고 제자리로", flush=True)
-                    log.cups[name] = new_state(site=name, ok=False, before=before, why=f"컵을 못 잡은 것 같음 ({miss})")
+                    log.cups[name] = new_state(site=name, ok=False, before=before, missed=True, why=f"컵을 못 잡은 것 같음 ({miss})")
                     return
                 log.cups[name] = new_state(cup=None, site=name, ok=False, before=before, scale_cup=None if scale is None else scale.get(name),
                                            **getattr(log, "empty_ref", {}).get(name, {}))
@@ -794,7 +794,11 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
     print(end_table(log.cups, goals, total), flush=True)
     bad = [f"{k}: {log.cups[k]['why'] or '목표에 못 미침'}" if k in log.cups else f"{k}: 안 부음" for k in goals if k not in log.cups or not log.cups[k]["ok"]]
     if bad:
-        raise RuntimeError("컵 붓기를 다 못 함 (" + ", ".join(bad) + "). 컵은 제자리에 놓음")
+        # 12-19 사용자: 컵을 아예 못 잡아 붓지 못했으면 다음 단계로 안 넘어감
+        if not log.cups or any(v.get("missed") for v in log.cups.values()):
+            raise RuntimeError("컵 붓기를 다 못 함 (" + ", ".join(bad) + "). 컵은 제자리에 놓음")
+        # 12-19 사용자: 목표에 못 미쳐도 도중에 끝내지 않음 (뚜껑·섞기·손 단계는 그대로 이어감). 못 부은 컵은 경고와 기록표에 남김
+        print("!! 컵 붓기를 다 못 함 (" + ", ".join(bad) + "). 그래도 다음 단계로 이어감", flush=True)
 
 
 def make_probe(node, log, goal, st, length, check=0, alone=False):

@@ -19,7 +19,7 @@ RETRY_S = 5.0                # 구독이 끊기면 다시 시도하기까지
 class Signals:
     def __init__(self):
         self._lock = threading.Lock()
-        self._run = None                      # {"id","name","phase","started","last"}
+        self._run = None                      # {"id","name","phase","sig","started","last"}
         self._cup = None                      # {"run","n","weight_g","poured_g","at"}
 
     def on_run(self, msg, now=None):
@@ -35,7 +35,7 @@ class Signals:
                 return
             if not same:
                 self._run = {"id": rid, "name": name, "started": now}
-            self._run.update(phase=msg.get("phase") or "", last=now)
+            self._run.update(phase=msg.get("phase") or "", sig=msg, last=now)
 
     def on_record(self, rec, now=None):
         est = weight.cup_estimate_from_record(rec)
@@ -50,7 +50,7 @@ class Signals:
             r = self._run
             if not r or now - r["last"] > RUN_TIMEOUT_S:
                 return None
-            return {**describe(r["name"], r["phase"]), "name": r["name"], "elapsed": round(now - r["started"], 1)}
+            return {**describe(r["name"], r["phase"], r["sig"]), "name": r["name"], "elapsed": round(now - r["started"], 1)}
 
     def cup_estimate(self):
         with self._lock:

@@ -5,12 +5,18 @@
 제어 노드와 따로 자기 ROS 컨텍스트·스레드를 써서 제어 spin 에 끼지 않음. 어떤 오류도 예외로 내지 않음 (로봇 동작이 막히면 안 됨).
 끄려면 환경변수 LABPER_RECORD=0.
 
-신호 (std_msgs/String, JSON): {"run": 실행 id, "event": "start"|"alive"|"end", "name": 프로그램, "phase": 단계, "result": 완료/중단/오류}
+신호 (std_msgs/String, JSON): {"run": 실행 id, "event": "start"|"alive"|"end", "name": 프로그램, "phase": 단계, "total": 전체 단계 수(없을 수 있음), "part": 부분(pour|check|open|lid|shake|hand|wipe), "step": 부분 안 번호, "text": 설명 (셋은 단계 이름을 해석할 수 있을 때만. 없으면 받는 쪽이 phase 를 해석), "result": 완료/중단/오류}
 """
 import json
 import os
 import threading
 import time
+
+try:
+    from labper.runner_status import sig_fields
+except Exception:       # 신호는 어떤 경우에도 로봇 동작을 막지 않음
+    def sig_fields(phase):
+        return {}
 
 RUN_TOPIC = "/labper/run"
 ALIVE_S = 1.0               # 실행 중 이 주기로 진행 신호를 보냄
@@ -19,9 +25,10 @@ DEFAULT_DOMAIN = 60         # 이 프로젝트의 ROS 도메인. 환경변수 RO
 _current = None             # 지금 실행 중인 신호 (프로그램마다 하나)
 
 
-def phase(name):
-    """지금 하는 단계 이름을 알림. 신호가 없으면 아무 일도 안 함"""
+def phase(name, total=0):
+    """지금 하는 단계 이름을 알림 (total: 이 묶음의 전체 단계 수, 모르면 0). 신호가 없으면 아무 일도 안 함"""
     if _current:
+        _current.total = int(total or 0)
         _current.phase = str(name)
 
 
@@ -30,6 +37,7 @@ class RunSignal:
         self.name = name
         self.run_id = f"{time.strftime('%Y%m%d_%H%M%S')}_{os.getpid()}"
         self._phase = ""
+        self.total = 0                   # 지금 단계 묶음의 전체 단계 수 (모르면 0)
         self._now = threading.Event()    # 단계가 바뀌면 진행 신호를 바로 내라는 표시
         self.result = "오류"
         self.error = ""
@@ -73,8 +81,11 @@ class RunSignal:
 
             def announce(event, **extra):
                 m = String()
-                m.data = json.dumps({"run": self.run_id, "event": event, "name": self.name,
-                                     "phase": self.phase, **extra}, ensure_ascii=False)
+                body = {"run": self.run_id, "event": event, "name": self.name, "phase": self.phase, **extra}
+                body.update(sig_fields(self.phase))      # part·step·text (받는 쪽이 단계 이름을 다시 해석하지 않게)
+                if self.total:
+                    body["total"] = self.total     # 없으면 받는 쪽이 0 으로 봄 (옛 신호와 같음)
+                m.data = json.dumps(body, ensure_ascii=False)
                 pub.publish(m)
             announce("start")
             ex = SingleThreadedExecutor(context=ctx)

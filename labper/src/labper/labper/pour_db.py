@@ -195,6 +195,7 @@ def save_cup(csv_row, site, **more):
                            f"ON CONFLICT (run_id, site, step) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in row)}", list(row.values()))
         finally:
             db.close()
+        _to_pg("cup", row)                      # PostgreSQL 의 cup_pours 에도 같은 줄
         return path, None
     except Exception as e:                      # 기록 때문에 로봇이 컵을 든 채 멈추면 안 됨
         return None, str(e)

@@ -6,7 +6,7 @@
          psycopg2 도 접속 주소도 필요 없고, 수집기 PC 에만 있으면 됨.
 켜는 법: 수집기 PC 에서 접속 주소 RD2_PG_URL (예: postgresql://사용자:비밀번호@호스트:5432/DB이름) 을 환경변수나 <저장소>/.env 에 적음.
          .env 는 git 에 안 올라감. 없으면 아무 일도 안 함 (CSV·SQLite 는 그대로 남음).
-보내는 것: pour_runs·pour_target_steps (SQLite pour.db 와 같은 칸 + pc), cup_pours (pg_import 로만), 그 밖의 CSV 줄은 csv_rows 표에 jsonb 로.
+보내는 것: pour_runs·pour_target_steps (SQLite pour.db 와 같은 칸 + pc), cup_pours, 그 밖의 CSV 줄은 csv_rows 표에 jsonb 로.
 안전:  로봇 동작에 영향이 없게 별도 스레드에서 보내고, 연결이 안 되거나 드라이버(psycopg2 / psycopg)가 없으면 조용히 건너뜀
        (건너뛴 것은 나중에 `ros2 run labper pg_import` 로 한꺼번에 올림. 같은 줄을 두 번 올려도 중복되지 않음).
 """
@@ -222,13 +222,18 @@ def send_step(row, pc=None):
     return _submit(*table_row_args("pour_target_steps", row, pc))
 
 
+def send_cup(row, pc=None):
+    """pour_db.save_cup 이 SQLite 에 쓴 한 줄 (dict). 같은 붓기를 다시 보내면 그 줄을 고침"""
+    return _submit(*table_row_args("cup_pours", row, pc))
+
+
 def send_csv(name, row, pc=None):
     """append_csv 가 쓴 한 줄 (dict)"""
     return _submit(*csv_row_args(name, row, pc))
 
 
 def send_record(msg):
-    """record_pub 가 /labper/record 로 보낸 기록 하나 (dict: pc, kind=run|step|row, name, row). 수집기가 부름. 옛 이름 kind="csv" 도 받는다 (아직 옛 코드인 로봇 PC 대비)"""
+    """record_pub 가 /labper/record 로 보낸 기록 하나 (dict: pc, kind=run|step|cup|row, name, row). 수집기가 부름. 옛 이름 kind="csv" 도 받는다 (아직 옛 코드인 로봇 PC 대비)"""
     kind, row, pc = msg.get("kind"), msg.get("row"), msg.get("pc")
     if not isinstance(row, dict):
         return False
@@ -236,6 +241,8 @@ def send_record(msg):
         return send_run(row, pc)
     if kind == "step":
         return send_step(row, pc)
+    if kind == "cup":
+        return send_cup(row, pc)
     if kind in ("row", "csv"):
         return send_csv(str(msg.get("name", "")), row, pc)
     return False

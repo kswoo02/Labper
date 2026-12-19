@@ -704,7 +704,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
             input(f"[{i}/{len(steps)}] {name}  - Enter 를 누르면 진행")
         else:
             print(f"[{i}/{len(steps)}] {name}", flush=True)
-        log.begin(i, name, who, kind, time.monotonic() - t_wait)
+        log.begin(i, name, who, kind, time.monotonic() - t_wait, len(steps))
         collision.step(node, dr, name, action, after=unsoft)
         log.end("완료", [float(v) for v in dr.get_current_posj()])
     print("완료: 뚜껑 닫음", flush=True)

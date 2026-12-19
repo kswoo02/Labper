@@ -282,3 +282,13 @@ def test_progress_percent_uses_time_not_step_number():
     assert rs.progress_percent(prof, 101, 25.0) == 75
     assert rs.progress_percent(prof, 201, 999.0) == 99       # 끝났다는 신호 전에는 100 을 넘기지 않음
     assert rs.progress_percent({}, 1, 5.0) is None and rs.progress_percent(prof, None, 5.0) is None
+
+
+def test_tracker_uses_fields_from_robot():
+    import run_tracker as rt
+    t = rt.RunTracker()
+    t.on_message(json.dumps({"run": "r", "event": "alive", "name": "full_process", "phase": "lid_3 잡기",
+                             "part": "lid", "step": 3, "text": "잡기", "total": 8}), now=1.0)
+    t.on_message(json.dumps({"run": "r", "event": "alive", "name": "full_process"}), now=2.0)      # 단계 없이 와도 그대로
+    c = t.snapshot(now=2.0)["cur"]
+    assert (c["part"], c["step"], c["total"], c["num"], c["text"]) == ("뚜껑 닫기", 3, 8, 103, "잡기")

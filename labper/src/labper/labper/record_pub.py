@@ -4,7 +4,7 @@
 CSV·SQLite 기록은 그대로 남고, 이 모듈은 같은 줄을 한 번 더 알리기만 함. 로봇 동작에 영향 없게 별도 ROS 컨텍스트·스레드를 쓰고,
 어떤 오류도 예외로 내지 않음. 끄려면 환경변수 LABPER_RECORD=0 (run_signal 과 같음).
 
-토픽 /labper/record (std_msgs/String, JSON): {"pc": PC 이름, "kind": "run"|"step"|"row", "name": 기록 이름(row 일 때. 확장자 없이: "cup_pour6"), "row": {...}}
+토픽 /labper/record (std_msgs/String, JSON): {"pc": PC 이름, "kind": "run"|"step"|"cup"|"row", "name": 기록 이름(row 일 때. 확장자 없이: "cup_pour6"), "row": {...}}
 수집기가 꺼져 있던 동안의 줄은 못 받음 -> `ros2 run labper pg_import` 로 나중에 채움 (중복 없음).
 """
 import atexit
@@ -22,6 +22,7 @@ _q = queue.Queue(maxsize=5000)
 _thread = None
 _lock = threading.Lock()
 _ready = threading.Event()
+_pub = None
 
 
 def record_name(name):
@@ -48,6 +49,7 @@ def publish(kind, row, name=""):
 
 
 def _run():
+    global _pub
     ctx = node = None
     try:
         import rclpy
@@ -62,6 +64,7 @@ def _run():
         # 늦게 붙은 수집기도 받도록 transient_local (이 프로그램이 도는 동안 쌓아 둠)
         pub = node.create_publisher(String, RECORD_TOPIC, QoSProfile(
             depth=1000, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        _pub = pub
         _ready.set()
         while True:
             m = String()
@@ -78,11 +81,20 @@ def _run():
 
 
 def flush(timeout=4.0):
-    """프로그램이 끝나기 전에 밀린 것을 내보내고, 수집기가 받을 시간을 조금 줌"""
+    """프로그램이 끝나기 전에 밀린 것을 내보내고, 수집기가 받을 때까지 기다림 (최대 timeout 초쯤).
+    시작하자마자 실패한 실행은 수집기와 이어지기 전에 끝나 기록이 빠질 수 있어, 받는 쪽이 붙는 것부터 기다린다 (12-19)"""
     if _thread is None:
         return
     t0 = time.monotonic()
     _ready.wait(timeout)
     while _q.unfinished_tasks and time.monotonic() - t0 < timeout:
         time.sleep(0.05)
+    try:
+        while _pub is not None and _pub.get_subscription_count() == 0 and time.monotonic() - t0 < timeout:
+            time.sleep(0.05)
+        if _pub is not None and _pub.get_subscription_count():
+            from rclpy.duration import Duration
+            _pub.wait_for_all_acked(Duration(seconds=1.0))
+    except Exception:
+        pass
     time.sleep(0.5)

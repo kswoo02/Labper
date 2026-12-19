@@ -9,11 +9,11 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # labper.runner_client
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # labper.runner_client, runner_status
+from labper.runner_status import alive as runner_alive      # noqa: E402  (HMI 와 같은 기준)
 
 RUN_TOPIC = "/labper/run"                # labper/run_signal.py 와 같은 이름
 RUNNER_TOPIC = "/labper/runner"          # labper/web_runner.py 와 같은 이름
-RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
 
 class RobotError(Exception):
@@ -226,7 +226,7 @@ class DsrDriver:
 
     def runner_status(self):
         """로봇 노트북 실행 노드의 마지막 상태. 없거나 오래됐으면 None."""
-        return self._runner if time.monotonic() - self._runner_at < RUNNER_ALIVE_S else None
+        return self._runner if runner_alive(self._runner_at, time.monotonic()) else None
 
     def _send(self, cmd):
         self._runner_client.send(cmd)

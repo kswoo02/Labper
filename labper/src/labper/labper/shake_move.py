@@ -544,7 +544,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
             input(f"[{i}/{len(steps)}] {name}  - Enter 를 누르면 진행")
         else:
             print(f"[{i}/{len(steps)}] {name}", flush=True)
-        log.begin(i, name, bottle, kind, time.monotonic() - t_wait)
+        log.begin(i, name, bottle, kind, time.monotonic() - t_wait, len(steps))
         collision.step(node, dr, name, action)
         log.end("완료", now_j())
     if check is not None and short is not None and short.get("stay") and not all(check.values()):

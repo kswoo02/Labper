@@ -5,7 +5,7 @@ full_process 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 �
 """
 import os
 import sys
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))
 from labper.runner_status import part_of, restart_parts      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
 
 PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_process 의 part= 이름 (실행 노드에 보내는 것)

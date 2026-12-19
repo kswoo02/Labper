@@ -36,3 +36,10 @@ def test_handover_phase_is_shown_as_its_own_part():
     d = rs.describe("full_process", "handover 이제 통을 잡고 위로 들어 올리세요")
     assert d["part"] == "건네기" and d["text"] == "이제 통을 잡고 위로 들어 올리세요"
     assert rs.describe("full_process", "open 뚜껑 열고 내려놓기")["part"] == "뚜껑 열기"
+
+
+def test_describe_uses_fields_from_robot():
+    sig = {"part": "lid", "step": 3, "text": "뚜껑 잡기", "total": 8}
+    d = rs.describe("full_process", "lid_3 뚜껑 잡기", sig)
+    assert (d["part"], d["step"], d["total"], d["text"]) == ("뚜껑 닫기", 3, 8, "뚜껑 잡기")
+    assert rs.describe("full_process", "lid_3 뚜껑 잡기", {"run": "x"})["step"] == 3      # 옛 신호
