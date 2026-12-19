@@ -75,7 +75,7 @@ def test_screen_update_thread_survives_an_error(monkeypatch, capsys):
             raise RuntimeError("일부러")
     l.follow_run = boom
     monkeypatch.setattr(_t, "sleep", lambda s: None)
-    t = threading.Thread(target=l.stream_joints, daemon=True); t.start()
+    t = threading.Thread(target=l.stream, daemon=True); t.start()
     deadline = _t.monotonic() + 2
     while calls["n"] < 3 and _t.monotonic() < deadline:
         _real = _t.monotonic()

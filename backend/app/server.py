@@ -1,5 +1,8 @@
 """랩퍼 웹 서버. FastAPI + WebSocket, 로봇 동작은 별도 스레드에서 실행한다.
 
+  명령: REST (POST /api/runs 등, make_app 참고). 받으면 202, 거부하면 409·422 와 {"message": 짧은 이유}
+  상태: WebSocket /ws. {"type":"state", ...} 는 바뀔 때와 1초마다, {"type":"motion", joints, gripper} 는 10Hz 로 바뀔 때만
+
   (ROS2 환경 적용 터미널에서) python3 backend/app/server.py   — 항상 실제 로봇
 
 비상정지는 소프트웨어 정지다. 물리 비상정지/펜던트에 손을 둔 상태에서만 실제 로봇을 쓴다.
@@ -12,9 +15,11 @@ import threading
 import time
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict
 
 from run_status import PART_LABEL, describe, read_status
 from weight import read_bottles, read_cup_estimate, read_weight
@@ -35,8 +40,28 @@ ROBOT_STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서�
 STOPPED_STATES = (3, 5, 6, 9, 10)
 
 
+STATE_EVERY_S = 1.0          # 바뀐 게 없어도 상태를 다시 보내는 간격 (보내는 순서가 꼬이거나 빠져도 화면이 옛 상태로 남지 않게)
+MOTION_KEYS = ("joints", "gripper")       # 자주 바뀌어 상태와 따로 보내는 값
+
+
+class Refused(Exception):
+    """명령을 받아들이지 않음. text 는 화면에 그대로 보이는 짧은 문구, status 는 HTTP 번호."""
+
+    def __init__(self, text, status=409):
+        super().__init__(text)
+        self.text, self.status = text, status
+
+
+def split_snapshot(snap):
+    """snapshot -> (상태 메시지, 움직임 메시지). elapsed 는 늘 바뀌고 화면이 안 쓰므로 뺀다."""
+    state = {"type": "state", **{k: v for k, v in snap.items() if k not in MOTION_KEYS}}
+    if state.get("external"):
+        state["external"] = {k: v for k, v in state["external"].items() if k != "elapsed"}
+    return state, {"type": "motion", **{k: snap[k] for k in MOTION_KEYS}}
+
+
 class Labper:
-    """상태 한 덩어리. 화면에는 항상 snapshot() 전체를 보낸다."""
+    """상태 한 덩어리. 화면에는 snapshot() 을 상태와 움직임으로 나눠 보낸다 (split_snapshot)."""
 
     def __init__(self, driver_factory):
         self.driver_factory = driver_factory
@@ -86,26 +111,37 @@ class Labper:
         j = self.driver.joints() if self.driver and self.state != "connecting" else None
         return [round(v, 4) for v in j] if j else None
 
-    def stream_joints(self):
-        """관절값을 화면에 10Hz 로 흘려 보낸다. 로봇에 연결 전이라도 다른 작업·병 무게의 변화는 알린다."""
-        import time
-        last_ext = last_weight = None
+    def stream(self):
+        """10Hz 로 보며 움직임(관절·그리퍼)과 상태를 바뀐 것만 화면에 보낸다. 상태는 1초마다 한 번 더 보낸다."""
+        last_state = last_motion = None
+        sent_at = 0.0
         while True:
             time.sleep(0.1)
             try:                                 # 한 번의 오류로 이 스레드가 죽으면 화면 갱신이 통째로 멈춘다
                 self.follow_run()
-                ext, weight = read_status(), read_weight()
-                if self.listeners and (self.driver or ext != last_ext or weight != last_weight):
-                    self.publish()
-                last_ext, last_weight = ext, weight
+                if not self.listeners:
+                    continue
+                state, motion = split_snapshot(self.snapshot())
+                again = time.monotonic() - sent_at >= STATE_EVERY_S
+                if again or motion != last_motion:
+                    self._broadcast(motion)
+                if again or state != last_state:
+                    self._broadcast(state)
+                    sent_at = time.monotonic()
+                last_state, last_motion = state, motion
             except Exception as e:
                 print(f"[server] 화면 갱신 중 오류 ({type(e).__name__}): {e}", flush=True)
                 time.sleep(1.0)
 
     def publish(self):
+        """상태를 바로 보낸다 (움직임은 stream 이 보냄)."""
+        if self.loop:
+            self._broadcast(split_snapshot(self.snapshot())[0])
+
+    def _broadcast(self, msg):
         if not self.loop:
             return
-        data = json.dumps(self.snapshot(), ensure_ascii=False)
+        data = json.dumps(msg, ensure_ascii=False)
         for ws in list(self.listeners):
             asyncio.run_coroutine_threadsafe(self._send(ws, data), self.loop)
 
@@ -178,39 +214,69 @@ class Labper:
         return cmd
 
     def run_command(self, cmd):
-        """명령 하나를 처리한다. 처리 중 오류가 나도 서버·연결은 그대로 두고 로그만 남김."""
+        """명령 하나를 처리한다. 받았으면 None, 거부했으면 Refused 를 돌려준다. 처리 중 오류가 나도 서버·연결은 그대로 두고 로그만 남김."""
         try:
-            self.handle(cmd)
+            return self.handle(cmd)
         except Exception as e:
             print(f"[server] 명령 처리 중 오류 ({cmd.get('type')}, {type(e).__name__}): {e}", flush=True)
+            return Refused("명령을 처리하지 못했습니다", 500)
 
     def handle(self, cmd):
         with self.state_lock:                  # 명령끼리, 그리고 follow_run·비상정지 확인과 겹치지 않게
-            self._handle(cmd)
+            try:
+                self._handle(cmd)
+            except Refused as e:
+                print(f"[server] 명령을 거부함 ({cmd.get('type')}, 상태 {self.state}): {e.text}", flush=True)
+                return e
+        return None
 
     def _handle(self, cmd):
         t = cmd.get("type")
-        if t == "set" and self.state in ("ready", "error"):
-            try:
-                picked = check_picked(cmd.get("picked", self.picked))
-                goals = check_goals({**self.goals, **(cmd.get("goals") or {})})
-                self.goals, self.picked = goals, picked             # 모두 맞을 때만 바꾼다
-            except (ValueError, TypeError, KeyError) as e:
-                print(f"[server] 붓는 양·컵을 바꾸지 않음: {e}", flush=True)
-            self.current, self.done = -1, 0
-            self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
-        elif t == "start" and self.state == "ready":
-            self._start()
-        elif t == "wipe" and self.state == "ready":   # '바닥 닦기' 버튼: 닦기만 따로 (12-17 사용자)
-            self._start(list(WIPE_PARTS))
-        elif t == "restart" and self.state in ("ready", "error") and self._restart_parts():
-            self._start(self._restart_parts())
-        elif t == "resume" and self._waiting():
-            self.driver.resume()
-        elif t == "estop":
+        if t == "estop":
             self._estop()
+        elif t == "set":
+            self._change_settings(cmd)
+        elif t in ("start", "wipe"):           # wipe: '바닥 닦기' 버튼, 닦기만 따로 (12-17 사용자)
+            if self.state != "ready":
+                raise Refused("지금은 시작할 수 없습니다")
+            if t == "start":
+                self._check_confirmed(cmd)
+            self._start(list(WIPE_PARTS) if t == "wipe" else None)
+        elif t == "restart":
+            parts = self._restart_parts()
+            if self.state not in ("ready", "error") or not parts:
+                raise Refused("이어서 할 작업이 없습니다")
+            if "pour" in parts:
+                self._check_confirmed(cmd)
+            self._start(parts)
+        elif t == "resume":
+            if not self._waiting():
+                raise Refused("기다리는 작업이 없습니다")
+            self.driver.resume()
         elif t == "reset":
             self._reset()
+        else:
+            raise Refused("알 수 없는 명령입니다", 422)
+
+    def _change_settings(self, cmd):
+        if self.state not in ("ready", "error"):
+            raise Refused("지금은 바꿀 수 없습니다")
+        try:
+            picked = check_picked(cmd.get("picked", self.picked))
+            goals = check_goals({**self.goals, **(cmd.get("goals") or {})})
+            self.goals, self.picked = goals, picked             # 모두 맞을 때만 바꾼다
+        except (ValueError, TypeError, KeyError) as e:
+            print(f"[server] 붓는 양·컵을 바꾸지 않음: {e}", flush=True)
+            raise Refused("컵이나 붓는 양을 확인해 주세요", 422)
+        finally:
+            self.current, self.done = -1, 0
+            self.publish()                     # 잘못된 값이어도 화면을 지금 값으로 되돌리게 보낸다
+
+    def _check_confirmed(self, cmd):
+        """사람이 확인 창에서 본 컵·양(confirmed)이 서버 값과 다르면 시작하지 않는다. 설정과 시작은 따로 오는 요청이라 순서가 바뀔 수 있고, 다른 화면이 바꿨을 수도 있다."""
+        seen = cmd.get("confirmed")
+        if seen is not None and seen != {k: self.goals[k] for k in self.picked}:
+            raise Refused("컵이나 붓는 양이 바뀌었습니다. 다시 확인해 주세요")
 
     def _runner_status(self):
         return self.driver.runner_status() if self.driver and self.state != "connecting" else None
@@ -239,12 +305,10 @@ class Labper:
     def _start(self, parts=None):
         st = self._runner_status()
         if read_status() or not st or st.get("state") != "idle":
-            print("[server] 실행 노드가 없거나 다른 작업이 도는 중이라 시작 요청을 무시함", flush=True)
-            return                             # 둘이 동시에 명령하면 위험
+            raise Refused("다른 작업이 진행 중입니다" if st else "실행 노드가 연결되지 않았습니다")      # 둘이 동시에 명령하면 위험
         parts = list(parts or MIX_PARTS)
         if "pour" in parts and len(self.picked) != PICK_N:
-            print("[server] 부을 컵 두 개를 고르지 않아 시작 요청을 무시함", flush=True)
-            return
+            raise Refused(f"부을 컵 {PICK_N}개를 골라 주세요")
         self.steps = build_steps(parts)            # 닦기만 하면 닦기 한 칸, 아니면 혼합 단계
         self.current = -1
         self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
@@ -382,14 +446,14 @@ class Labper:
 
     def _reset(self):
         if self.state == "running":
-            return
+            raise Refused("동작 중에는 초기화할 수 없습니다")
         if self.state == "disconnected":
             self.connect_async()
             return
         st = self._runner_status()
         if st and st.get("state") == "running":
             self._set(self.state, "실행이 아직 끝나지 않았습니다")
-            return
+            raise Refused("실행이 아직 끝나지 않았습니다")
         if self.done >= len(self.steps) and not self._wipe_only():
             self.picked = []                   # 한 번 다 끝난 뒤의 초기화: 다음 작업의 컵은 다시 고른다
         self.steps = build_steps()             # 화면은 다시 혼합 단계로
@@ -397,23 +461,95 @@ class Labper:
         self._set("ready", "준비 완료")
 
 
+class SettingsBody(BaseModel):
+    """PUT /api/settings. 보낸 것만 바꾼다. 범위·개수는 sequence.check_goals·check_picked 가 본다."""
+    model_config = ConfigDict(extra="forbid")
+    goals: dict[str, float] | None = None
+    picked: list[str] | None = None
+
+
+class StartBody(BaseModel):
+    """POST /api/runs, /api/runs/restart. confirmed: 사람이 확인 창에서 본 컵마다의 양 {"a": 50, "b": 80}"""
+    model_config = ConfigDict(extra="forbid")
+    confirmed: dict[str, float] | None = None
+
+
+def same_origin(request: Request):
+    """다른 사이트의 페이지가 사용자의 브라우저로 로봇 명령을 보내지 못하게 한다. Origin 이 없으면(curl 등) 통과."""
+    origin = request.headers.get("origin")
+    if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
+        print("[server] 다른 사이트에서 온 명령을 거부함", flush=True)
+        raise Refused("허용되지 않은 요청입니다", 403)
+
+
+def command_routes(labper):
+    """화면의 명령. 받으면 202: 로봇이 일을 끝냈다는 뜻이 아니라 명령을 받았다는 뜻이고, 진행은 /ws 로 본다."""
+    api = APIRouter(prefix="/api", dependencies=[Depends(same_origin)])
+
+    def run(**cmd):
+        refused = labper.run_command(cmd)
+        if refused:
+            raise refused
+        return {"ok": True}
+
+    @api.put("/settings")
+    def settings(body: SettingsBody):
+        return run(type="set", **body.model_dump(exclude_none=True))
+
+    @api.post("/runs", status_code=202)
+    def start(body: StartBody):
+        return run(type="start", confirmed=body.confirmed)
+
+    @api.post("/runs/restart", status_code=202)
+    def restart(body: StartBody):
+        return run(type="restart", confirmed=body.confirmed)
+
+    @api.post("/runs/resume", status_code=202)
+    def resume():
+        return run(type="resume")
+
+    @api.post("/wipe", status_code=202)
+    def wipe():
+        return run(type="wipe")
+
+    @api.post("/reset", status_code=202)
+    def reset():
+        return run(type="reset")
+
+    @api.post("/estop", status_code=202)
+    async def estop():                         # async: 다른 요청이 쓰는 작업 스레드를 기다리지 않고 바로 처리한다
+        return run(type="estop")
+
+    return api
+
+
 def make_app(labper):
     app = FastAPI()
+
+    @app.exception_handler(Refused)
+    async def _refused(request, e):
+        return JSONResponse({"message": e.text}, status_code=e.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request, e):
+        print(f"[server] 요청 형식이 다름 ({request.url.path}): {e.errors()}", flush=True)
+        return JSONResponse({"message": "입력한 값을 확인해 주세요"}, status_code=422)
 
     @app.on_event("startup")
     async def _start():
         labper.loop = asyncio.get_running_loop()
         labper.connect_async()
         threading.Thread(target=labper.watch_connection, daemon=True).start()
-        threading.Thread(target=labper.stream_joints, daemon=True).start()
+        threading.Thread(target=labper.stream, daemon=True).start()
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         await websocket.accept()
         labper.listeners.add(websocket)
-        await websocket.send_text(json.dumps(labper.snapshot(), ensure_ascii=False))
+        for msg in reversed(split_snapshot(labper.snapshot())):       # 움직임 먼저: 상태를 처음 그릴 때 팔 자세도 있게
+            await websocket.send_text(json.dumps(msg, ensure_ascii=False))
         try:
             while True:
-                cmd = labper.parse_command(await websocket.receive_text())
+                cmd = labper.parse_command(await websocket.receive_text())      # 화면은 비상정지만 여기로도 보낸다. 나머지는 옛 화면 대비
                 if cmd is None:
                     continue
                 if cmd["type"] == "estop":                      # 비상정지는 다른 명령 뒤에 줄 서지 않게 바로
@@ -424,6 +560,12 @@ def make_app(labper):
             pass
         finally:
             labper.listeners.discard(websocket)
+
+    app.include_router(command_routes(labper))
+
+    @app.get("/api/state")
+    def state():
+        return labper.snapshot()
 
     @app.get("/api/grid")
     def grid():

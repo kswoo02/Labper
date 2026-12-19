@@ -1,6 +1,7 @@
 import { createBench } from "./scene.js";
 import { HAND_SUBS, handSub, needsHuman } from "./hand_steps.js";
-// 랩퍼 화면. 서버가 보내는 snapshot 전체로 매번 그린다.
+// 랩퍼 화면. 명령은 REST(/api/...)로 보내 답을 받고, 상태는 WebSocket(/ws)으로 받는다.
+// /ws 는 두 가지를 보낸다: state(바뀔 때와 1초마다, 화면 전체를 다시 그림) / motion(관절·그리퍼, 10Hz, 3D 만 움직임)
 
 const $ = (id) => document.getElementById(id);
 const CHIP = { connecting: "연결 중", disconnected: "연결 안 됨", ready: "준비 완료",
@@ -10,13 +11,49 @@ const bench = createBench($("bench"));
 let snap = null;
 let ws = null;
 
-function send(msg) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+let motion = { joints: null, gripper: null };
+
+// ---------- 명령 ----------
+const COMMAND_TIMEOUT_MS = 5000, NOTICE_MS = 6000;
+let noticeTimer = null;
+function notice(text) {                              // 명령이 거부되거나 안 갔을 때 잠깐 보이는 짧은 문구
+  clearTimeout(noticeTimer);
+  $("notice").textContent = text; $("notice").hidden = !text;
+  if (text) noticeTimer = setTimeout(() => notice(""), NOTICE_MS);
+}
+// 명령을 보내고 받아들여졌으면 true. 거부되면 서버가 준 짧은 이유를 보여 준다
+async function call(method, path, body) {
+  let text = "서버가 응답하지 않습니다";
+  try {
+    const r = await fetch("/api/" + path, { method, signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
+      ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+    if (r.ok) { notice(""); return true; }
+    text = (await r.json().catch(() => ({}))).message || "명령을 처리하지 못했습니다";
+  } catch { /* 연결 안 됨·시간 초과: 위의 문구 */ }
+  notice(text);
+  return false;
+}
+// 설정은 누른 순서대로 하나씩 보낸다 (두 요청이 앞뒤로 바뀌어 옛 값이 남지 않게)
+let settingsQueue = Promise.resolve();
+const saveSettings = (body) => { settingsQueue = settingsQueue.then(() => call("PUT", "settings", body)); };
+// 확인 창에 보인 컵과 양. 서버 값과 다르면 서버가 시작을 거부한다
+const confirmed = () => ({ confirmed: Object.fromEntries(snap.picked.map((k) => [k, snap.goals[k]])) });
+// 비상정지는 두 길(REST, WebSocket)로 같이 보낸다: 한쪽이 막혀도 가게. 서버는 같은 것이 두 번 와도 한 번만 처리한다
+async function estop() {
+  let sent = false;
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "estop" })); sent = true; }
+  if (!await call("POST", "estop") && !sent) notice("비상정지를 보내지 못했습니다 · 펜던트 비상정지를 누르세요");
+}
 
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onmessage = (e) => { snap = JSON.parse(e.data); render(); };
+  ws.onmessage = (e) => {
+    const { type, ...msg } = JSON.parse(e.data);
+    if (type === "motion") { motion = msg; if (snap) renderBench(); }
+    else if (type === "state") { snap = msg; render(); }
+  };
   ws.onclose = () => {
-    snap = null; ws = null;
+    snap = null; ws = null; motion = { joints: null, gripper: null };
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
     for (const id of ["start", "wipe", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
     for (const btn of PICK_BTNS) btn.disabled = true;
@@ -44,7 +81,7 @@ for (const [k, input] of Object.entries(GOAL_IN)) {
       input.value = snap.goals[k];
     } else {
       goalError = "";
-      send({ type: "set", goals: { [k]: g } });
+      saveSettings({ goals: { [k]: g } });
     }
     renderControls();
   };
@@ -60,7 +97,7 @@ for (const btn of PICK_BTNS) {
     if (!snap) return;
     if ([...pickOrder].sort().join() !== snap.picked.join()) pickOrder = [...snap.picked];
     pickOrder = pickOrder.includes(k) ? pickOrder.filter((x) => x !== k) : [...pickOrder, k].slice(-PICK_N);
-    send({ type: "set", picked: pickOrder });
+    saveSettings({ picked: pickOrder });
   };
 }
 const noCup = () => !!(snap.missing && snap.missing.web);      // 통 확인에서 없어서 기다리는 중 (충돌로 멈춘 것이 아님)
@@ -301,6 +338,8 @@ function renderResult() {
   $("result-box").hidden = !text;
 }
 
+function renderBench() { bench.update({ ...snap, ...motion, picked: snap.picked.map((k) => k.toUpperCase()) }); }
+
 function render() {
   renderAlarm();
   renderMissing();
@@ -309,35 +348,35 @@ function render() {
   renderControls();
   renderSteps();
   renderHand();                // 건네기 단계는 renderSteps 가 구하므로 그 뒤에
-  bench.update({ ...snap, picked: snap.picked.map((k) => k.toUpperCase()) });
+  renderBench();
 }
 
 // 부을 컵은 A·B·C 중 정확히 2개여야 한다: 아니면 알림창만 띄우고 시작하지 않는다
 const needTwo = () => needPick() > 0 && (alert(`부을 컵을 ${PICK_N}개 골라야 시작할 수 있습니다.\n지금 ${snap.picked.length}개 골랐습니다. A·B·C 중 ${PICK_N}개를 누르세요.`), true);
 $("start").onclick = () => {
   if (needTwo()) return;
-  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 통을 사람에게 건넵니다. 다 쓴 빈 통을 다시 건네면 받아서 책상에 둡니다.\n책상에 남은 빈 통은 먼저 치우세요.\n통 받을 사람은 (3,3) 칸 바깥 옆에 서 있다가, 화면에 \"지금 잡고 들어 올리세요\"가 나오면 잡아 들고 물러나세요.\n빈 통은 윗쪽 반을 쥐고 그리퍼 손가락 사이에 넣은 뒤 옆으로 툭 밀면 잡습니다. (1,3) 받침 바로 앞 (로봇 반대쪽, (0,3) 칸 쪽으로 10 cm) 은 빈 통을 세워 다시 잡는 자리라 비우세요.\n받는 통은 비워서 뚜껑을 닫아 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "start" });
+  if (confirm(`${pickedText((n, k) => `${n} 컵에서 ${snap.goals[k]} g`)} 을 붓고, 섞은 통을 사람에게 건넵니다. 다 쓴 빈 통을 다시 건네면 받아서 책상에 둡니다.\n책상에 남은 빈 통은 먼저 치우세요.\n통 받을 사람은 (3,3) 칸 바깥 옆에 서 있다가, 화면에 \"지금 잡고 들어 올리세요\"가 나오면 잡아 들고 물러나세요.\n빈 통은 윗쪽 반을 쥐고 그리퍼 손가락 사이에 넣은 뒤 옆으로 툭 밀면 잡습니다. (1,3) 받침 바로 앞 (로봇 반대쪽, (0,3) 칸 쪽으로 10 cm) 은 빈 통을 세워 다시 잡는 자리라 비우세요.\n받는 통은 비워서 뚜껑을 닫아 두세요.\n연 뚜껑을 (2,3) 칸 (받는 통과 로봇 사이) 에 내려놓으니 그 칸을 비우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) call("POST", "runs", confirmed());
 };
 $("wipe").onclick = () => {                           // 12-17 사용자: 바닥 닦기는 혼합과 따로, 눌러서 실행 (걸레 자리·닦는 범위는 그대로)
-  if (confirm("걸레로 바닥을 닦습니다. 걸레는 제자리에 두세요. 빈 통은 피해서 닦습니다.\n닦는 칸 위의 물건은 치우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?")) send({ type: "wipe" });
+  if (confirm("걸레로 바닥을 닦습니다. 걸레는 제자리에 두세요. 빈 통은 피해서 닦습니다.\n닦는 칸 위의 물건은 치우세요.\n\n확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?")) call("POST", "wipe");
 };
 $("restart").onclick = () => {
   const rest = snap.restart || [];
   if (!rest.length) return;
   if (rest.includes("pour") && needTwo()) return;
   const pour = rest.includes("pour") ? `\n붓기는 ${pickedText((n, k) => `${n} 컵 ${snap.goals[k]} g`)} 을 처음부터 붓습니다 (이미 부은 컵도 다시 붓습니다). 컵을 다시 재서 컵 무게를 고쳤는지 확인하세요.` : "";
-  if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) send({ type: "restart" });
+  if (confirm(`멈춘 곳부터 이어서 합니다: ${partNames(rest)}${pour}\n\n그리퍼에 물건을 든 채 멈췄다면 먼저 내려놓으세요. 확인을 누르면 로봇이 바로 움직입니다. 주변을 비우고 비상정지에 사람이 있습니까?`)) call("POST", "runs/restart", confirmed());
 };
 $("resume").onclick = () => {
   if (noCup()) {
-    if (confirm("컵과 통을 제자리에 넣고 손을 뺐습니까?\n\n누르면 로봇이 바로 움직여 없던 자리만 다시 확인하고, 모두 있으면 끝까지 이어서 합니다. 비상정지에 사람이 있습니까?")) send({ type: "resume" });
+    if (confirm("컵과 통을 제자리에 넣고 손을 뺐습니까?\n\n누르면 로봇이 바로 움직여 없던 자리만 다시 확인하고, 모두 있으면 끝까지 이어서 합니다. 비상정지에 사람이 있습니까?")) call("POST", "runs/resume");
     return;
   }
-  if (confirm("사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n누르면 로봇을 복구하고 멈춘 동작을 바로 이어서 합니다. (그리퍼는 잡은 채 그대로입니다)")) send({ type: "resume" });
+  if (confirm("사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n누르면 로봇을 복구하고 멈춘 동작을 바로 이어서 합니다. (그리퍼는 잡은 채 그대로입니다)")) call("POST", "runs/resume");
 };
-$("reset").onclick = () => send({ type: "reset" });
-$("estop").onclick = () => send({ type: "estop" });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") send({ type: "estop" }); });
+$("reset").onclick = () => call("POST", "reset");
+$("estop").onclick = estop;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") estop(); });
 
 setHero("connecting", "서버에 연결하는 중", "");
 connect();
