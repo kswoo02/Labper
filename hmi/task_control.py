@@ -12,7 +12,7 @@ PICK_N = 2                                          # 부을 컵은 A·B·C 중 
 
 import os
 import sys
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 설치본이 먼저 잡히면 새 파일(runner_status)을 못 찾는다 (backend 와 같은 방식)
 from labper.runner_status import ALIVE_S, part_of, restart_parts      # noqa: E402,F401  (웹 서버와 같은 해석)
 
 
@@ -20,7 +20,7 @@ def make_runner_client(node, log):
     """web_runner 에 명령을 보내는 것 (labper/runner_client.py, 웹 서버와 같이 씀)"""
     import os
     import sys
-    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 설치본이 먼저 잡히면 새 파일(runner_status)을 못 찾는다 (backend 와 같은 방식)
     from labper.runner_client import RunnerClient
     return RunnerClient(node, log)
 

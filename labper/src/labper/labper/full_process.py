@@ -316,7 +316,7 @@ def ask_cup_scale(goals):
             if cup_pour.CUP_G <= v <= cup_pour.CUP_TOP:      # 12-17: 적은 값도 받음 (전엔 말없이 다시 물었음: 안내 줄이 scale 화면에서 숨겨짐)
                 out[k] = v
                 if v < cup_pour.CUP_G + goals[k] + 10:
-                    print(f"   !! {k} 컵 {v:.0f} g: 자갈이 모자람 ({cup_pour.CUP_G + goals[k] + 10:.0f} g 이상 필요). 로봇이 재서 붓지 않을 것", flush=True)
+                    print(f"   !! {k} 컵 {v:.0f} g: 자갈이 모자람 ({cup_pour.CUP_G + goals[k] + 10:.0f} g 이상 필요). 그래도 붓기를 이어감", flush=True)
                 break
             print(f"   !! {cup_pour.CUP_G:.0f}~{cup_pour.CUP_TOP:.0f} g 사이로 (컵 포함)", flush=True)
     return out

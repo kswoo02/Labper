@@ -990,10 +990,8 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             if st.get("cup") is not None and st["cup"] + CUP_G > CUP_TOP:
                 st["cup"] = None
             low = None if st.get("cup") is None else cup_low(st["cup"] + CUP_G, goal)       # 손목 J4 를 못 썼으면 들자마자 잰 값으로 (예전처럼)
-            if low:
-                print(f"   !! {low}. 붓지 않고 제자리로", flush=True)
-                st["why"] = low
-                return
+            if low:                       # 12-19 사용자: 무게가 낮게 나와도 멈추지 않고 그대로 붓는다 (손목 무게가 틀릴 수 있음)
+                print(f"   !! {low}. 그래도 붓기를 이어감", flush=True)
         if "cup" in st and st["cup"] is None:             # 평소에는 들자마자 잰 값이 없음 -> 손목 값을 못 쓰면 짐작하지 않고 안 부음
             print("   !! 손목으로 컵 무게를 재지 못함. 붓지 않고 제자리로", flush=True)
             st["why"] = "컵 무게를 모름 (손목 J4 로 못 잼)"
