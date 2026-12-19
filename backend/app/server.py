@@ -41,6 +41,9 @@ FRONTEND = os.environ.get("LABPER_FRONTEND") or os.path.abspath(os.path.join(HER
 ROBOT_STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서보 꺼짐", 4: "티칭", 5: "보호 정지", 6: "비상정지", 7: "홈 이동",
                 8: "복구 모드", 9: "보호 정지(한계 위반)", 10: "서보 꺼짐(한계 위반)", 15: "준비 안 됨"}
 STOPPED_STATES = (3, 5, 6, 9, 10)
+RELEASABLE_STATES = (3, 5)          # 서보 켜기로 풀 수 있는 것. HMI 의 RELEASABLE(SAFE_OFF, SAFE_STOP)과 같다
+STANDBY = 1
+RELEASE_FIRST = "비상정지를 먼저 풀어 주세요"
 
 
 STATE_EVERY_S = 1.0          # 바뀐 게 없어도 상태를 다시 보내는 간격 (보내는 순서가 꼬이거나 빠져도 화면이 옛 상태로 남지 않게)
@@ -83,6 +86,7 @@ class Labper:
         self.acked = False                    # 실행 노드가 시작 명령을 받았는가
         self.estop_pending = False            # 비상정지를 보냈고 로봇이 멈췄는지 service 로 확인하는 중 (확인되면 state 를 estop 으로 바꿈)
         self.robot_state = None               # 컨트롤러에 service 로 물어 본 로봇 상태 번호 (비상정지 확인용), 모르면 None
+        self.releasing = False                # 비상정지를 푸는 중인가
         self.listeners = set()
         self.loop = None
         self.steps = build_steps()
@@ -98,7 +102,9 @@ class Labper:
             "picked": self.picked, "started_at": self.started_at,   # 웹에서 마지막으로 시작한 시각 (그 뒤에 나온 결과만 화면에 보임)
             "steps": self.steps, "current": self.current, "done": self.done,
             "robot": {"state": self.robot_state, "name": ROBOT_STATES.get(self.robot_state, ""), "stopped": self.robot_state in STOPPED_STATES}
-                     if self.state == "estop" and self.robot_state is not None else None,      # estop 일 때 로봇이 정말 멈췄는지 (service 로 확인)
+                     if self.robot_state is not None and (self.state == "estop" or self.robot_state in STOPPED_STATES) else None,   # 로봇이 멈춰 있을 때 (service 로 확인)
+            "can_release": self._can_release(),              # '비상정지 해제' 를 누를 수 있는가
+            "robot_ready": self.robot_state in (None, STANDBY),   # 대기 상태인가. 아니면 시작·이어서를 막는다 (HMI 와 같은 규칙). 아직 모르면 막지 않고 프로그램이 확인한다
             "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
             "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
@@ -190,16 +196,13 @@ class Labper:
         import time
         while True:
             time.sleep(3)
-            if self.state not in ("ready", "estop") or not self.lock.acquire(blocking=False):
+            if self.state not in ("ready", "estop", "error") or self.estop_pending or not self.lock.acquire(blocking=False):
                 continue
             try:
                 n = self.driver.robot_state()
             finally:
                 self.lock.release()
-            if self.state == "estop":                # 비상정지 뒤에는 로봇이 정말 멈췄는지 계속 본다
-                self._set_robot_state(n)
-            elif n is None and self.state == "ready":
-                self._set("disconnected", "로봇이 응답하지 않습니다")
+            self._saw_robot_state(n)
 
     # ---- 명령 ----
     @staticmethod
@@ -257,6 +260,8 @@ class Labper:
             self.driver.resume()
         elif t == "reset":
             self._reset()
+        elif t == "release":
+            self._release()
         else:
             raise Refused("알 수 없는 명령입니다", 422)
 
@@ -308,6 +313,8 @@ class Labper:
         st = self._runner_status()
         if self.signals.external() or not st or st.get("state") != "idle":
             raise Refused("다른 작업이 진행 중입니다" if st else "실행 노드가 연결되지 않았습니다")      # 둘이 동시에 명령하면 위험
+        if self.robot_state not in (None, STANDBY):
+            raise Refused(RELEASE_FIRST if self.robot_state in STOPPED_STATES else "로봇이 대기 상태가 아닙니다")
         parts = list(parts or MIX_PARTS)
         if "pour" in parts and len(self.picked) != PICK_N:
             raise Refused(f"부을 컵 {PICK_N}개를 골라 주세요")
@@ -316,6 +323,7 @@ class Labper:
         self.done = next((i for i, s in enumerate(self.steps) if s["action"] == parts[0]), 0)   # 이어 하면 앞 단계는 이미 한 것으로 본다
         self.run_id, self.started_at, self.acked = f"web-{time.time():.3f}", time.time(), False
         self.driver.start_process(self.run_id, parts, {k: self.goals[k] for k in self.picked})
+        self.robot_state = None                    # 작업 중에는 묻지 않으므로 끝난 뒤 새로 본다
         self._set("running", "동작 중")
 
     def follow_run(self):
@@ -441,12 +449,61 @@ class Labper:
             self.estop_pending = False
             self._set("error", f"비상정지를 보냈지만 로봇이 멈춘 것을 확인하지 못했습니다 ({what}). 펜던트 비상정지로 직접 멈추세요")
 
-    def _set_robot_state(self, n):
+    def _saw_robot_state(self, n):
+        """작업이 없을 때 3초마다 본 로봇 상태. 비상정지를 어디서(웹·HMI·펜던트) 걸고 풀었든 화면이 로봇을 따라가게 한다."""
         with self.state_lock:
-            if self.state != "estop" or n == self.robot_state:
+            if self.state not in ("ready", "estop", "error") or self.estop_pending or self.releasing:
+                return
+            if n is None and self.state == "ready":
+                self._set("disconnected", "로봇이 응답하지 않습니다")
+            elif self.state == "estop" and n == STANDBY and not self._runner_busy():      # HMI 나 펜던트에서 풀었음
+                self._ready()
+            elif n in STOPPED_STATES and self.state == "ready" or self.state == "estop" and n != self.robot_state:
+                self.robot_state = n
+                self._set("estop", "비상정지 상태" if n is None else f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
+            else:
+                self.robot_state = n
+
+    def _runner_busy(self):
+        return (self._runner_status() or {}).get("state") == "running"
+
+    def _can_release(self):
+        return (self.state in ("estop", "error") and self.robot_state in RELEASABLE_STATES
+                and not (self.estop_pending or self.releasing or self._runner_busy()))
+
+    def _release(self):
+        """비상정지 풀기 (서보 켜기). 로봇은 움직이지 않고, 이어 하려면 '이어서' 를 따로 눌러야 한다."""
+        if not self._can_release():
+            raise Refused("펜던트의 비상정지를 먼저 풀어 주세요" if self.robot_state in (6, 9, 10) else
+                          "실행이 아직 끝나지 않았습니다" if self._runner_busy() else "지금은 풀 수 없습니다")
+        self.releasing = True
+        self._set(self.state, "비상정지를 푸는 중")
+        threading.Thread(target=self._do_release, args=(self.robot_state,), daemon=True).start()
+
+    def _do_release(self, was, tries=12, gap=0.7):
+        n = was
+        try:
+            with self.lock:
+                if not self.estop_pending:               # 그 사이 비상정지를 다시 눌렀으면 풀지 않는다
+                    self.driver.release(was)
+            for _ in range(tries):
+                time.sleep(gap)
+                with self.lock:
+                    n = self.driver.robot_state()
+                if n == STANDBY or self.estop_pending:
+                    break
+        except Exception as e:
+            print(f"[server] 비상정지를 풀지 못함 ({type(e).__name__}): {e}", flush=True)
+        with self.state_lock:
+            self.releasing = False
+            if self.estop_pending or self.state not in ("estop", "error"):      # 비상정지를 다시 누름: 그쪽이 화면을 정한다
                 return
             self.robot_state = n
-            self._set("estop", "비상정지 상태" if n is None else f"비상정지 상태 · 로봇 {ROBOT_STATES.get(n, n)}")
+            if n == STANDBY:
+                self._ready()
+            else:
+                print(f"[server] 서보를 켰지만 로봇 상태가 {ROBOT_STATES.get(n, n)}", flush=True)
+                self._set("estop", "비상정지를 풀지 못했습니다")
 
     def _reset(self):
         if self.state == "running":
@@ -454,14 +511,20 @@ class Labper:
         if self.state == "disconnected":
             self.connect_async()
             return
-        st = self._runner_status()
-        if st and st.get("state") == "running":
+        if self._runner_busy():
             self._set(self.state, "실행이 아직 끝나지 않았습니다")
             raise Refused("실행이 아직 끝나지 않았습니다")
+        if self.robot_state in STOPPED_STATES:             # 서보가 꺼진 채 '준비 완료' 로 보이지 않게
+            raise Refused(RELEASE_FIRST)
+        self._ready()
+
+    def _ready(self):
+        """화면을 새 작업을 받을 수 있는 상태로. 이어 할 부분은 실행 노드가 기억한다."""
         if self.done >= len(self.steps) and not self._wipe_only():
             self.picked = []                   # 한 번 다 끝난 뒤의 초기화: 다음 작업의 컵은 다시 고른다
         self.steps = build_steps()             # 화면은 다시 혼합 단계로
         self.current, self.done = -1, 0
+        self.robot_state = None                # 멈춘 상태가 아닌 것을 보고 여기로 온다. 다음 번호는 watch_connection 이 본다
         self._set("ready", "준비 완료")
 
 
@@ -524,6 +587,10 @@ def command_routes(labper, access):
     @api.post("/reset", status_code=202)
     def reset():
         return run(type="reset")
+
+    @api.post("/estop/release", status_code=202)
+    def release():
+        return run(type="release")
 
     @api.get("/state")
     def state():

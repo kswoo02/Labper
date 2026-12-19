@@ -34,6 +34,11 @@ class Fake:
     def robot_state(self):
         return self.states.pop(0) if self.states else 1
 
+    released = ()
+
+    def release(self, state):
+        self.released = (*self.released, state)
+
     def resume(self):
         self.resumed += 1
 
@@ -263,7 +268,84 @@ def test_reset_waits_until_the_run_has_ended(app):
     app.handle({"type": "reset"})
     assert app.state == "estop"                       # 아직 도는 중이면 풀지 않는다
     report(app, "idle", result="중단")
-    app.handle({"type": "reset"})
+    assert app.handle({"type": "reset"}).text == server.RELEASE_FIRST      # 서보가 꺼진 채 '준비 완료' 로 보이지 않게 (12-19)
+    assert app.state == "estop"
+    release(app)
+    assert app.state == "ready"
+
+
+def release(app, states=(1,)):
+    """'비상정지 해제' 를 누르고 로봇 상태가 states 차례로 바뀐 것처럼 바로 돌린다"""
+    app.driver.states = list(states)
+    app._do_release = lambda was: None
+    refused = app.handle({"type": "release"})
+    del app._do_release
+    if not refused:
+        app._do_release(app.robot_state, tries=len(states), gap=0)
+    return refused
+
+
+def test_release_turns_the_servo_on_then_restart_is_a_separate_press(app):
+    app.handle({"type": "start"})
+    press_estop(app)
+    report(app, "idle", result="중단", phase="lid_3 이동")
+    assert app.snapshot()["can_release"] and app.snapshot()["robot"]["stopped"]
+    assert app.handle({"type": "restart"}) and len(app.driver.sent) == 1        # 풀기 전에는 이어서 안 됨
+    assert release(app, (3, 1)) is None
+    s = app.snapshot()
+    assert app.driver.released == (3,) and s["state"] == "ready" and s["restart"] == ["lid", "shake", "hand"] and not s["can_release"]
+    assert len(app.driver.sent) == 1                                            # 푸는 것만으로는 안 움직임
+    app.handle({"type": "restart"})
+    assert len(app.driver.sent) == 2
+
+
+def test_release_is_refused_while_the_job_runs_or_the_pendant_button_is_down(app):
+    app.handle({"type": "start"})
+    press_estop(app)
+    report(app, "running")
+    assert release(app).text == "실행이 아직 끝나지 않았습니다"
+    report(app, "idle", result="중단")
+    app._saw_robot_state(6)
+    assert "펜던트" in release(app).text and app.driver.released == ()
+
+
+def test_failed_release_stays_stopped(app):
+    press_estop(app)
+    release(app, (3, 3))
+    assert app.state == "estop" and "풀지 못했습니다" in app.message and app.snapshot()["can_release"]
+    app.driver.release = lambda state: 1 / 0
+    release(app, (3,))
+    assert app.state == "estop" and not app.releasing
+
+
+def test_estop_pressed_again_while_releasing_wins(app):
+    press_estop(app)
+    app._do_release = lambda was: None
+    app.handle({"type": "release"})
+    del app._do_release
+    app.estop_pending = True                                  # 풀기를 보내기 직전에 다시 누름
+    app._do_release(3, tries=1, gap=0)
+    assert app.driver.released == () and app.state == "estop" and not app.releasing
+
+
+def test_screen_follows_the_robot_when_stopped_or_released_elsewhere(app):
+    app._saw_robot_state(3)                                   # HMI·펜던트에서 서보가 꺼짐
+    assert app.state == "estop" and not app.snapshot()["robot_ready"]
+    assert app.handle({"type": "start"}) and app.driver.sent == []
+    app._saw_robot_state(1)                                   # HMI 에서 풂
+    assert app.state == "ready" and app.snapshot()["robot_ready"]
+    app._saw_robot_state(2)                                   # 다른 쪽에서 움직이는 중
+    assert "대기 상태" in app.handle({"type": "wipe"}).text and app.driver.sent == []
+    app._saw_robot_state(None)
+    assert app.state == "disconnected"
+
+
+def test_error_message_stays_and_release_is_offered_when_the_servo_is_off(app):
+    app._set("error", "작업이 오류로 멈췄습니다")
+    app._saw_robot_state(3)
+    s = app.snapshot()
+    assert s["state"] == "error" and s["message"] == "작업이 오류로 멈췄습니다" and s["can_release"] and not s["robot_ready"]
+    release(app)
     assert app.state == "ready"
 
 

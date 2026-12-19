@@ -23,6 +23,7 @@ class RobotError(Exception):
 # 컨트롤러 서비스는 dsr_controller2 를 통한다 (CLAUDE.md). 접두어 없는 motion/move_stop 은 컨트롤러가 받는 이름이 아니라 정지가 닿지 않았다 (12-15)
 CONTROLLER = "dsr_controller2/"
 STOP_SRV, SERVO_OFF_SRV = CONTROLLER + "motion/move_stop", CONTROLLER + "system/servo_off"
+CONTROL_SRV = CONTROLLER + "system/set_robot_control"
 
 
 class DsrDriver:
@@ -59,6 +60,8 @@ class DsrDriver:
             if not client.wait_for_service(timeout_sec=5.0):
                 raise RobotError(f"로봇 서비스에 연결되지 않습니다: {client.srv_name}")
         self._prepare(dsr, node)
+        from dsr_msgs2.srv import SetRobotControl
+        self._control_node, self._control_cli = node, node.create_client(SetRobotControl, CONTROL_SRV)
         self.connect_step = "정지·신호 통신 만들기"
         self._start_stop_channel()
         self.connect_step = ""
@@ -67,11 +70,11 @@ class DsrDriver:
 
     ASK_S, ASK_TRIES = 3.0, 3                   # 답이 사라지는 일이 있어(드라이버 로그 "failed to send response (timeout)") 이만큼 기다리고 다시 묻는다
 
-    def _ask(self, node, client, step, **fields):
+    def _ask(self, node, client, step, tries=ASK_TRIES, **fields):
         """연결할 때 쓰는 서비스 호출. DSR_ROBOT2 함수는 답이 사라지면 끝없이 기다려서 쓰지 않는다. 여기서 부르는 것은 다시 보내도 되는 것뿐이다."""
         import rclpy
         self.connect_step = step
-        for _ in range(self.ASK_TRIES):
+        for _ in range(tries):
             future = client.call_async(client.srv_type.Request(**fields))
             rclpy.spin_until_future_complete(node, future, timeout_sec=self.ASK_S)
             if future.done():
@@ -206,6 +209,12 @@ class DsrDriver:
             return None
         return None if n == -1 else n
 
+    def release(self, state):
+        """비상정지·보호 정지 풀기 = 서보 켜기. HMI 의 '비상정지 해제' 와 같은 서비스와 값이다. 로봇은 움직이지 않는다.
+        한 번만 보낸다: 다시 보내다가 그 사이 누른 비상정지를 풀어 버리지 않게. 풀렸는지는 robot_state() 로 본다."""
+        self._ask(self._control_node, self._control_cli, "서보 켜기", tries=1,
+                  robot_control=3 if state == 3 else 2)
+
     # ---- 실행 노드 ----
     def _on_runner(self, msg):
         try:
@@ -241,7 +250,7 @@ class DsrDriver:
 
     def estop(self):
         """비상정지: 프로그램을 끊고 지금 동작을 멈춘 뒤 서보도 꺼서, 화면의 비상정지와 로봇이 같은 상태(서보 꺼짐)가 되게 한다.
-        풀 때는 서보 켜기가 필요하다 (HMI 의 '비상정지 해제')."""
+        풀 때는 서보 켜기가 필요하다 (웹과 HMI 의 '비상정지 해제')."""
         self.stop()
         if self._connected and self._servo_off_cli.service_is_ready():
             req = self._ServoOff.Request()

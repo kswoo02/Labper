@@ -56,7 +56,7 @@ function connect() {
   ws.onclose = (e) => {
     snap = null; ws = null; motion = { joints: null, gripper: null };
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
-    for (const id of ["start", "wipe", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
+    for (const id of ["start", "wipe", "reset", "release", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
     for (const btn of PICK_BTNS) btn.disabled = true;
     if (e.code === 4401) { setHero("disconnected", "로그인이 필요합니다", ""); askLogin(); }
     else setTimeout(connect, 1500);
@@ -132,17 +132,21 @@ function renderControls() {
   for (const btn of PICK_BTNS) { btn.setAttribute("aria-pressed", String(snap.picked.includes(btn.dataset.bottle))); btn.disabled = !editable; }
   $("goal-hint").textContent = goalError || (needPick() > 0 ? `부을 컵을 ${needPick()}개 더 누르세요` : "") || `컵에서 쏟을 양 (${lo}~${hi} g)`;
   $("goal-hint").classList.toggle("bad", !!goalError);
-  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
+  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner || !snap.robot_ready;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요" : "";
   $("wipe").disabled = $("start").disabled;                                              // 바닥 닦기 (12-17): 시작과 같은 때만 누를 수 있다
   $("wipe").hidden = !!snap.waiting;
   const rest = snap.restart || [];                                                       // 중단·오류로 끝난 작업의 남은 부분
   $("restart").hidden = !rest.length || snap.state === "running";
-  $("restart").disabled = !!snap.external || !snap.runner || !(snap.state === "ready" || snap.state === "error") ; // 컵을 덜 골랐으면 누를 때 알림창이 뜸
+  $("restart").disabled = !!snap.external || !snap.runner || !snap.robot_ready || !(snap.state === "ready" || snap.state === "error") ; // 컵을 덜 골랐으면 누를 때 알림창이 뜸
   $("restart").title = rest.length ? `${partNames(rest)} 부분을 멈춘 곳의 처음부터 다시 합니다` : "";
   $("resume").textContent = noCup() ? "컵·통 넣음, 다시 확인" : "복구하고 이어서";
   $("start").hidden = !!snap.waiting;                                                      // 기다릴 때는 시작 자리에 이어서 버튼을 둬 비상정지가 아래로 밀리지 않게
   $("resume").hidden = !snap.waiting;                                                    // 충돌 등으로 멈춰 복구를 기다릴 때만
+  const stopped = !!snap.robot && snap.robot.stopped && (snap.state === "estop" || snap.state === "error");      // 서보가 꺼져 있음: 초기화 자리에 해제를 둔다
+  $("release").hidden = !stopped;
+  $("release").disabled = !snap.can_release;
+  $("reset").hidden = stopped;
   $("reset").disabled = snap.state === "running" || snap.state === "connecting";
   $("reset").lastChild.textContent = snap.state === "disconnected" ? "다시 연결" : "초기화";
   $("estop").disabled = false;
@@ -275,7 +279,7 @@ function renderHero() {
       const rb = snap.robot;                       // 백엔드가 service 로 물어 본 로봇 상태
       now = rb ? (rb.stopped ? "비상정지 · 로봇 멈춤 확인" : "비상정지 · 로봇이 아직 멈추지 않았습니다") : "비상정지 · 로봇 상태 확인 중";
       sub = (cur ? `“${cur.label}” 도중에 멈췄습니다. ` : "") + (rb ? `로봇 상태: ${rb.name}. ` : "") +
-        (rb && !rb.stopped ? "펜던트 비상정지로 직접 멈추세요" : "로봇 상태를 확인한 뒤 초기화를 눌러 해제하세요");
+        (rb && !rb.stopped ? "펜던트 비상정지로 직접 멈추세요" : !rb ? "" : snap.can_release ? "주변을 확인한 뒤 비상정지 해제를 누르세요" : [3, 5].includes(rb.state) ? snap.message : "펜던트의 비상정지를 먼저 푸세요");
       break;
     }
     default: now = "동작이 중단되었습니다"; sub = snap.message;
@@ -389,6 +393,9 @@ $("resume").onclick = () => {
   if (confirm("사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n누르면 로봇을 복구하고 멈춘 동작을 바로 이어서 합니다. (그리퍼는 잡은 채 그대로입니다)")) call("POST", "runs/resume");
 };
 $("reset").onclick = () => call("POST", "reset");
+$("release").onclick = () => {
+  if (confirm("사람과 물건이 로봇에서 떨어졌는지 확인하세요.\n\n누르면 로봇 서보가 켜집니다. 로봇은 움직이지 않고, 이어서 하려면 따로 눌러야 합니다.")) call("POST", "estop/release");
+};
 $("estop").onclick = estop;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") estop(); });
 
