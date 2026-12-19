@@ -12,7 +12,6 @@ import os
 import sqlite3
 import sys
 
-BOTTLES = (("a", "A 병"), ("b", "B 병"), ("recv", "받는 병"))
 
 COLUMNS = """
     run_id      TEXT PRIMARY KEY,   -- pour_move 의 실행ID (runs.csv 와 같음)
@@ -122,24 +121,6 @@ def db_path():
     return os.path.expanduser("~/ws_cobot_pjt/R_D2/backend/data/pour.db")
 
 
-def ask_weights(when, keys=("a", "b", "recv")):
-    """병 무게(g)를 물음 (keys: a, b, recv). 빈칸이면 None. Ctrl+C 는 그대로 올려 보냄"""
-    out = {}
-    print(f"\n[무게 입력: {when}] 단위 g, 모르면 그냥 Enter", flush=True)
-    for key, label in [b for b in BOTTLES if b[0] in keys]:
-        while True:
-            s = input(f"  {when} {label} 무게 (g): ").strip().replace(",", "")
-            if not s:
-                out[key] = None
-                break
-            try:
-                out[key] = float(s)
-                break
-            except ValueError:
-                print("  숫자로 입력하세요 (예: 523.5)", flush=True)
-    return out
-
-
 def _diff(a, b):
     return None if a is None or b is None else round(a - b, 2)
 
@@ -185,24 +166,6 @@ def save(run_id, started_at, auto, result, error, total_s, motion_s, before, aft
                        list(row.values()))
         _to_pg("send_run", row)
         return path, row
-    except (sqlite3.Error, OSError) as e:
-        return None, str(e)
-
-
-def save_step(run_id, step):
-    """pour_target 단계 1줄 저장 (step: STEP_COLUMNS 이름의 dict). 실패해도 로봇은 계속 -> (경로 또는 None, 오류)"""
-    row = {"run_id": run_id, "at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-    row.update({k: (None if v == "" else v) for k, v in step.items()})
-    path = db_path()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with sqlite3.connect(path, timeout=5) as db:
-            db.execute(f"CREATE TABLE IF NOT EXISTS pour_target_steps ({STEP_COLUMNS})")
-            names = ", ".join(row)
-            db.execute(f"INSERT OR REPLACE INTO pour_target_steps ({names}) VALUES ({', '.join('?' * len(row))})",
-                       list(row.values()))
-        _to_pg("send_step", row)
-        return path, None
     except (sqlite3.Error, OSError) as e:
         return None, str(e)
 

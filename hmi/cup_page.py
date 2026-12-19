@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView
 
 import cup_store
 from runs_page import Job
-from theme import AMBER, GREEN, INK, MUTED, RED
+from theme import GREEN, INK, MUTED, RED
 
 GOOD_G, WARN_G = 3.0, 6.0          # 오차 크기에 따른 색: 3 g 이하 초록, 6 g 이하 주황, 그보다 크면 빨강
 

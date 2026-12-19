@@ -34,7 +34,7 @@ HMI 는 시작할 때 `ROS_SUPER_CLIENT` 를 스스로 끈다. 슈퍼 클라이�
 | `main.py` | 화면 전체와 버튼 동작. 메뉴 5개(대시보드, 제어, 모니터링, 알람·로그, 설정) |
 | `ros_worker.py` | 로봇 워커(ROS2, QThread). 서비스 이름은 labper 가 쓰는 것을 따랐다. 모터 온도·진행률·그리퍼는 받지 못한다(파일 맨 위 설명) |
 | `theme.py` | 색, 로봇 상태 표(한글 이름, 띠 색), Qt 스타일시트 |
-| `widgets.py` | 직접 그리는 위젯: 관절 현황(`JointPanel`), 추이 그래프(`TrendPlot`), 표시등(`Led`) |
+| `widgets.py` | 직접 그리는 위젯: 추이 그래프(`TrendPlot`), 표시등(`Led`) |
 | `config.py` | 관절 가동 범위, 홈 자세, 속도 한계, 모드 규칙 등 상수 |
 
 구조: `View(main.py)` ⇄ signal/slot ⇄ `RobotWorker(QThread)` ⇄ M0609.

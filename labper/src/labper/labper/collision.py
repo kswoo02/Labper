@@ -107,7 +107,7 @@ def recover(node, dr, what):
         else:
             print(f"   !! 복구하지 못함 (상태: {STATES.get(st, st)}): 펜던트에서 복구한 뒤 다시 Enter", flush=True)
     count[0] += 1
-    print(f"   복구됨 (대기, 자동 모드). 이어서 함", flush=True)
+    print("   복구됨 (대기, 자동 모드). 이어서 함", flush=True)
 
 
 def check(node, dr, what):

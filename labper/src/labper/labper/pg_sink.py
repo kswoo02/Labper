@@ -11,7 +11,6 @@
        (건너뛴 것은 나중에 `ros2 run labper pg_import` 로 한꺼번에 올림. 같은 줄을 두 번 올려도 중복되지 않음).
 """
 import atexit
-import datetime
 import hashlib
 import json
 import os

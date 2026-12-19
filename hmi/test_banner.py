@@ -1,7 +1,6 @@
 """맨 위 에러 알람 줄이 원인이 풀리면 사라지는지 (화면 없이)."""
 import os
 import sys
-import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(__file__))

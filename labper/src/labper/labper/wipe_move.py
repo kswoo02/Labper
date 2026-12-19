@@ -550,7 +550,7 @@ def run(node, auto, log, groups, opt, out):
     from labper.pour_move import (ACC_J, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
                                  POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP, TCP, TCP_SIM,
                                  TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, append_csv, dsr_set_mode, dsr_set_tcp,
-                                 dsr_set_tool, pos_gap, r2, rot_gap)
+                                 dsr_set_tool, pos_gap, rot_gap)
     from labper.lid_close import PLACE_J, PLACE_X
     from labper import collision, link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)

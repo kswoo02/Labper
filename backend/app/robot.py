@@ -206,9 +206,6 @@ class DsrDriver:
             return None
         return None if n == -1 else n
 
-    def is_connected(self):
-        return self.robot_state() is not None
-
     # ---- 실행 노드 ----
     def _on_runner(self, msg):
         try:
