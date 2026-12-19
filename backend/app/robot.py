@@ -239,19 +239,20 @@ class DsrDriver:
         """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""
         self._send({"type": "resume", "id": (getattr(self, "_runner", None) or {}).get("id", "")})     # 다른 곳에서 시작한 작업일 수도 있어 지금 도는 번호로
 
-    def stop(self):
+    def stop(self, stop_mode=1):
+        """stop_mode: 1=DR_QSTOP (일반 중단), 0=DR_QSTOP_STO (비상정지, HMI 와 같음)"""
         if not self._connected:               # 연결 전에는 보낼 통로가 없다
             return
         self._send({"type": "stop"})          # 먼저 프로그램을 중단시키고(다음 동작을 안 보내게), 지금 동작도 끊는다
         if self._stop_cli.service_is_ready():
             req = self._MoveStop.Request()
-            req.stop_mode = 1   # DR_QSTOP
+            req.stop_mode = stop_mode
             self._stop_cli.call_async(req)
 
     def estop(self):
         """비상정지: 프로그램을 끊고 지금 동작을 멈춘 뒤 서보도 꺼서, 화면의 비상정지와 로봇이 같은 상태(서보 꺼짐)가 되게 한다.
         풀 때는 서보 켜기가 필요하다 (웹과 HMI 의 '비상정지 해제')."""
-        self.stop()
+        self.stop(stop_mode=0)                # 12-19: HMI 비상정지와 같은 DR_QSTOP_STO
         if self._connected and self._servo_off_cli.service_is_ready():
             req = self._ServoOff.Request()
             req.stop_type = 0   # STOP_TYPE_QUICK_STO

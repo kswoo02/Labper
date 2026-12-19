@@ -1,5 +1,4 @@
 """HMI 의 작업 시작·중단·이어서: 로봇 노트북 web_runner 의 상태를 보고 버튼과 문구를 정한다. ROS·Qt 를 모른다."""
-ALIVE_S = 3.5                                  # web_runner 는 1초마다 상태를 보낸다
 RUNNER_TOPIC = "/labper/runner"                # labper/web_runner.py 와 같은 이름
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
          ("hand", "건네기"), ("wipe", "닦기"))
@@ -9,6 +8,12 @@ WIPE_PARTS = PARTS[-1:]
 
 GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 50, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
 PICK_N = 2                                          # 부을 컵은 A·B·C 중 정확히 2개 (한 개만 이어 붓는 것은 이어서 하기에서만)
+
+
+import os
+import sys
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))
+from labper.runner_status import ALIVE_S, part_of, restart_parts      # noqa: E402,F401  (웹 서버와 같은 해석)
 
 
 def make_runner_client(node, log):
@@ -26,17 +31,6 @@ def start_command(rid, parts, grams, bottles="AB"):
     if "pour" in parts:
         cmd.update({k: grams[k] for k in ("a", "b", "c") if k.upper() in bottles})
     return cmd
-
-
-def part_of(phase):
-    """단계 이름 -> 부분 키. 시작 전(통 확인)이거나 알 수 없으면 None."""
-    head = (phase or "").split(" ")[0]
-    if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
-        return "pour"
-    if head == "handover":                          # 건네기는 'handover 설명' 으로 온다
-        return "hand"
-    key = head.split("_")[0]
-    return key if key in ("open", "lid", "shake", "wipe") else None
 
 
 class TaskState:
@@ -74,15 +68,8 @@ class TaskState:
         return self.running(now) and bool(self.status.get("waiting"))
 
     def restart_parts(self):
-        """중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 []."""
-        st = self.status or {}
-        if st.get("state") != "idle" or st.get("result") not in ("중단", "오류") or part_of(st.get("phase")) == "pour":      # 붓기는 이어 하면 두 번 붓게 됨
-            return []
-        keys = [k for k, _ in MIX_PARTS]
-        part = part_of(st.get("phase"))
-        if part == "wipe":                                      # 닦기는 따로 하는 일: 닦기만 다시
-            return ["wipe"]
-        return keys[keys.index(part):] if part else []
+        """중단·오류로 끝난 작업의 남은 부분. 규칙은 웹 서버와 같이 labper/runner_status.py 에 있다"""
+        return restart_parts(self.status)
 
     def buttons(self, now, unlocked, robot_state, parts):
         idle = self.alive(now) and not self.running(now)
