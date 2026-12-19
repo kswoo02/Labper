@@ -384,7 +384,7 @@ def test_table_put_goes_up_first_then_to_given_pose():
 
 
 def test_wipe_avoids_the_bottle_left_on_the_table():
-    pytest.importorskip("labper.full_test")
+    pytest.importorskip("labper.full_process")
     from labper import wipe_move
     assert wipe_move.BOTTLES[(0, 3)] == (PT["pick_x"], PT["pick_y"])      # 12-17 저녁: 책상에 안 두고 빈 통이 서 있던 2 cm 받침을 피함
 
@@ -712,7 +712,7 @@ def test_switch_pushed_on_table_backs_off_before_closing():
 
 
 # ------------------------------------------------------------
-# 고정 자리의 빈 통 집어 넣기 (fetch, 12-17 저녁 사용자: full_test 는 사람에게서 안 받음)
+# 고정 자리의 빈 통 집어 넣기 (fetch, 12-17 저녁 사용자: full_process 는 사람에게서 안 받음)
 # ------------------------------------------------------------
 def test_fetch_poses_user_values():
     fp = hb.fetch_poses(PT)
@@ -764,8 +764,8 @@ def test_fetch_options_checked():
         handover.options(["receive", "fetch"])
 
 
-def test_full_test_uses_fetch_not_receive():
-    ft = pytest.importorskip("labper.full_test")
+def test_full_process_uses_fetch_not_receive():
+    ft = pytest.importorskip("labper.full_process")
     import inspect
     src = inspect.getsource(ft)
     assert "fetch=fetch" in src and "receive=" not in src and "nofetch" in ft.WORDS

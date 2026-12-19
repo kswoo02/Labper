@@ -208,7 +208,7 @@ def test_failure_and_refusal_show_a_short_text(app):
 
 
 LONG = ("오류로 멈춤: 그리퍼가 무언가를 잡고 있음: 이대로 시작하면 벌리면서 떨어뜨림. 손으로 통을 받치고 key_move 로 그리퍼를 연 뒤, 통을 (1,3) 에 놓고 다시 실행 / "
-        "!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !! / 기록: full_runs.csv (전체 4.58 s) / 다시 할 때: ros2 run labper full_test part=hand / "
+        "!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !! / 기록: full_runs.csv (전체 4.58 s) / 다시 할 때: ros2 run labper full_process part=hand / "
         "기록: /home/ms-06/ws_cobot_pjt/R_D2/labper/run_logs/x.log / [ros2run]: Process exited with failure 1")
 
 

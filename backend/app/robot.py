@@ -1,6 +1,6 @@
 """랩퍼 로봇 연결. DsrDriver 는 실제 M0609: 관절값 구독, 정지, 로봇 노트북의 실행 노드(labper web_runner)에 시작/중단 전달.
 
-동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_test 가 한다).
+동작 자체는 여기서 하지 않는다 (로봇 노트북의 full_process 가 한다).
 DsrDriver 는 ROS2 환경(sod)이 적용된 터미널에서만 import 가 된다.
 """
 import json
@@ -147,7 +147,7 @@ class DsrDriver:
         a = getattr(self, "_alarm", None)
         return a if a and time.time() - a["id"] < self.ALARM_KEEP_S else None
 
-    MISSING_WORD = "통이 없음"                # full_test 가 컵·통을 기다릴 때 단계 이름에 넣는 말
+    MISSING_WORD = "통이 없음"                # full_process 가 컵·통을 기다릴 때 단계 이름에 넣는 말
     MISSING_KEEP_S = 4.0                      # 신호는 1초마다 온다. 이만큼 안 오면 기다리는 것으로 보지 않음
 
     def _on_run(self, msg):
@@ -200,7 +200,7 @@ class DsrDriver:
         self._runner_client.send(cmd)
 
     def start_process(self, rid, parts, goals):
-        """goals: 컵마다 쏟을 자갈 g (full_test a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_test 가 든 직후 로봇이 잰 값으로 시작함. 못 재면 안 부음)"""
+        """goals: 컵마다 쏟을 자갈 g (full_process a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_process 가 든 직후 로봇이 잰 값으로 시작함. 못 재면 안 부음)"""
         self._send({"type": "start", "id": rid, "parts": parts, **goals, "resume": True})   # 충돌로 멈추면 끝내지 않고 복구 답을 기다림
 
     def resume(self):

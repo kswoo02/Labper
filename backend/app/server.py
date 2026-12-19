@@ -75,7 +75,7 @@ class Labper:
         self.signal_lost = False              # 실행 중 신호가 끊겨 error 로 바꾼 상태인가 (다시 오면 되돌림)
         self.state = "connecting"             # connecting/disconnected/ready/running/estop/error
         self.message = "로봇에 연결하는 중"
-        self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_test a= b=)
+        self.goals = dict(DEFAULT_GOALS)      # 컵마다 쏟을 자갈 g (full_process a= b=)
         self.picked = list(DEFAULT_PICKED)    # 부을 컵 자리. 처음에는 비어 있고 두 개를 골라야 시작됨
         self.current = -1                     # 실행 중인 단계 인덱스
         self.done = 0                         # 끝난 단계 수

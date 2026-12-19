@@ -8,9 +8,9 @@
 #   옆으로 툭 치거나 위에서 누르면 받친 힘이 짧거나 음수라 안 놓음. 놓는 순간에는 이미 사람이 무게를 받치고 있음.
 #   timeout(30 초) 이 지나도 아무도 안 가져가면 알리고 계속 들고 기다림 (사용자 결정). Ctrl+C 로 끝냄.
 # [main 06af0ea 기준, 12-16] 컵 자리 A (0,0), B (0,1), C (0,2) 와 그리퍼(잡은 통 포함)가 CLEAR(30 mm) 이상 떨어지는지 출발 전에
-#   shake_move 의 그리퍼 모형으로 모든 길을 봄 (C 는 full_test 가 shake_move.BOTTLES 에 더하는 자리와 같음).
+#   shake_move 의 그리퍼 모형으로 모든 길을 봄 (C 는 full_process 가 shake_move.BOTTLES 에 더하는 자리와 같음).
 #   뚜껑 놓는 자리 (2,3) 은 이 길의 Z 520 아래. 섞기가 끝날 때는 뚜껑이 이미 닫혀 있어 비어 있음.
-#   공정에 붙일 곳은 full_test (full_process 는 main 에서 지워짐): 섞기 끝(to_home=False, 통 위 Z 520) 에서 from_high 로 부름
+#   공정에 붙일 곳은 full_process: 섞기 끝(to_home=False, 통 위 Z 520) 에서 from_high 로 부름
 # [힘 값] 실제 로봇: get_tool_force 를 dt(0.1 초) 마다 (서비스를 너무 자주 부르면 컨트롤러 응답이 막힘, CLAUDE.md)
 #         가상 로봇: 힘 값이 없어서 가짜 힘 (FakeForce). fake=key (키보드) / fake=auto (정해진 순서)
 # [길] 시작좌표 -> 위 Z 450 -> 관절 이동 통 위 높은 곳 Z 520 (섞기 끝난 자리) -> 사람 쪽 (x, y, z) 로 한 번에 직선
@@ -41,7 +41,7 @@
 #         넛지 (12-17 사용자): 통은 손가락 사이에 넣기만 하고 안쪽으로 밀지 않음, 옆(가로)으로 밂. 안쪽 힘·위아래 힘은 안 셈
 #         받기 옵션: nudge=tap|push|key nudge_dir=side|xy|all nudge_n=6 nudge_hold=0.3 nudge_max=1.5 take_s=2 open_w=100 grip_tries=3 let_go=3
 #                    approach=10 down_v=8 stop_n=8 soft=1 seat_n=15 in_min=20 retry=1 rehand=2 shift_x=0 put=table regrip=0 floor_x=664.67 floor_y=-221.91 (뜻은 handback.py 맨 위)
-#   fetch (12-17 사용자, full_test 가 씀): 놓고 물러난 뒤 고정 자리 (696, -241.8) 의 2 cm 받침 위에 선 빈 통을 TCP Z 123, 자세 (179, -89, -88) 로 잡아
+#   fetch (12-17 사용자, full_process 가 씀): 놓고 물러난 뒤 고정 자리 (696, -241.8) 의 2 cm 받침 위에 선 빈 통을 TCP Z 123, 자세 (179, -89, -88) 로 잡아
 #         (1,3) 받침에 넣음 (handback.fetch). 넣기는 receive 의 put=holder 와 같음 (힘·순응제어·못 넣으면 다시)
 #         ros2 run labper handover pick fetch fake=auto          가상
 #         ros2 run labper handover fetch                         건네기 없이 빈 통 집어 넣기만 (시작좌표에서 빈손으로 출발, 끝나면 시작좌표)
@@ -69,7 +69,7 @@ DEFAULTS = {"x": 568.0, "y": -255.0, "z": 450.0, "yaw": -50.0, "drop": 0.5, "hol
 #   y -550 -> -255: 건넬 때 책상 밖으로 나가지 않게. 그리퍼 방향(yaw)과 내미는 속도는 그대로
 #   x 268 -> 568: (268, -255) 는 손목이 로봇 중심에서 169 mm 라 팔꿈치가 다 접힘 (실제 로봇 11:37 경로 검사: 통 위 -> 건네는 자리
 #                 50 % 지점 J3 133.5° > 132°). (568, -255) 는 손목 451 mm, 가는 길 내내 412 mm 이상 (실제로 된 자세 337·413 mm)
-#   speed: 건네기(사람 쪽 이동) 말고는 full_test speed=100 과 같은 속도 (빈손 관절 90°/s, 직선 1000 mm/s,
+#   speed: 건네기(사람 쪽 이동) 말고는 full_process speed=100 과 같은 속도 (빈손 관절 90°/s, 직선 1000 mm/s,
 #          통 든 이동 1000, 자리 가까이 200, 들기 120). 1~100 = 원래 속도와 그 값 사이
 DESK_Y = -304.0                 # 책상 -Y 쪽 끝 (wipe_move 칸 (·,3) y -229 에서 칸 반 75 mm. 펜던트로 잰 값 아님, 확인 안 됨)
 DESK_REACH = 45.0               # 통(한 변 63.3 사각)이 TCP 에서 가로로 가장 멀리 나가는 거리 (대각선 반)
@@ -242,11 +242,11 @@ FETCH_TOP, FETCH_CLEAR = (580.0, 600.0), 40.0   # 빈 통을 넣은 뒤 시작�
 
 
 def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False, fetch=False):
-    """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_test 에서 이어 부를 때). 아니면 시작좌표에서 출발
+    """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_process 에서 이어 부를 때). 아니면 시작좌표에서 출발
     pick: 섞는 통 자리에 놓인 통을 잡는 것부터 함 (from_high 와 같이 쓰지 않음)
     receive: 놓은 뒤 그 자리에서 빈 통을 받아 책상 자리에 둠 (put=holder 면 (1,3) 받침에 끼움) (handback.receive, 12-17 사용자)
-    fetch: 놓고 물러난 뒤 고정 자리 (pick_x, pick_y, pick_z) 의 빈 통을 집어 (1,3) 받침에 넣음 (handback.fetch, 12-17 사용자: full_test 는 이것)
-    to_home: 끝나고 시작좌표로. False 면 (full_test 에서 다음이 걸레질) 시작좌표에 안 들르고 높은 곳에서 끝냄:
+    fetch: 놓고 물러난 뒤 고정 자리 (pick_x, pick_y, pick_z) 의 빈 통을 집어 (1,3) 받침에 넣음 (handback.fetch, 12-17 사용자: full_process 는 이것)
+    to_home: 끝나고 시작좌표로. False 면 (full_process 에서 다음이 걸레질) 시작좌표에 안 들르고 높은 곳에서 끝냄:
              받기를 했으면 받침의 통 위 Z HIGH_Z (섞기가 끝나는 자리와 같음), 아니면 물러난 위 Z HIGH_Z. 걸레질이 거기서 바로 걸레 위로 감"""
     # empty: 빈손으로 건네는 자리까지 가서 받기부터 (handover take. 건네기·힘 기다리기 없음)
     from labper import handback
@@ -261,7 +261,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                                   rot_gap, rot_zyz, dsr_set_mode, dsr_set_tcp, dsr_set_tool, at,
                                   LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
     from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
-    # 사람 쪽이 아닌 이동은 full_test speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
+    # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
     k_sp = P["speed"] / 100.0
     FREE_J, FREE_A = VEL_J + (FULL_J - VEL_J) * k_sp, ACC_J + (FULL_A - ACC_J) * k_sp
     FREE_LINE = CARRY = FAST + (FULL_LINE - FAST) * k_sp

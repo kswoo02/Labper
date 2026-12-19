@@ -6,7 +6,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "labper", "src", "labper"))
-full_test = pytest.importorskip("labper.full_test")
+full_process = pytest.importorskip("labper.full_process")
 
 
 @pytest.mark.parametrize("cups, chosen, want", [
@@ -21,8 +21,8 @@ def test_which_places_are_checked(monkeypatch, cups, chosen, want):
     def bottle(node, auto, log, check, **kw):
         seen.append("통")
         check["통"] = True
-    monkeypatch.setattr(full_test.pour_move, "run", cup)
-    monkeypatch.setattr(full_test.shake_move, "run", bottle)
-    monkeypatch.setattr(full_test, "RunLog", lambda *a, **k: None)
-    assert full_test.wait_bottles(None, True, chosen, {"A": 100.0}, cups) == ("통" in want)
+    monkeypatch.setattr(full_process.pour_move, "run", cup)
+    monkeypatch.setattr(full_process.shake_move, "run", bottle)
+    monkeypatch.setattr(full_process, "RunLog", lambda *a, **k: None)
+    assert full_process.wait_bottles(None, True, chosen, {"A": 100.0}, cups) == ("통" in want)
     assert seen == want

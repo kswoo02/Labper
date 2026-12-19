@@ -35,7 +35,8 @@ setup(
             "pour_move = labper.pour_move:main",
             "lid_close = labper.lid_close:main",
             "shake_move = labper.shake_move:main",
-            "full_test = labper.full_test:logged",
+            "full_process = labper.full_process:logged",
+            "full_test = labper.full_process:logged",      # 옛 이름 (12-19)
             "full_fast = labper.full_fast:logged",
             "web_runner = labper.web_runner:main",
             "wipe_move = labper.wipe_move:main",

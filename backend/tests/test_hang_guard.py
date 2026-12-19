@@ -110,8 +110,8 @@ def test_start_checks_also_limit_how_long_they_wait():
     """12-17 18:42 실제: 통합 실행의 첫 검사가 guard 앞이라 160 초 멈춤"""
     import inspect
 
-    from labper import cup_pour, full_test
-    for f, first in ((cup_pour.check_start, "dr.get_robot_system()"), (full_test.refuse_if_holding, "dr.get_robot_system()")):
+    from labper import cup_pour, full_process
+    for f, first in ((cup_pour.check_start, "dr.get_robot_system()"), (full_process.refuse_if_holding, "dr.get_robot_system()")):
         src = inspect.getsource(f)
         assert src.index("link.guard(node, dr)") < src.index(first)
 

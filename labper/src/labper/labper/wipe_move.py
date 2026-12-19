@@ -712,7 +712,7 @@ def run(node, auto, log, groups, opt, out):
     safe_j = solve(rag_safe, PLACE_J, "걸레 위")
     via_start = None                                       # from_here 인데 바로 못 가면 거치는 길: (시작좌표 위 관절값, 시작좌표 posx)
     if opt["from_here"]:
-        # full_test (12-15 사용자: 쓸데없는 궤적 빼기): 시작좌표에 안 들르고 지금 자리(섞기 끝이면 통 위 높은 곳, 아니면 시작좌표 등)에서 걸레 위로 관절 이동.
+        # full_process (12-15 사용자: 쓸데없는 궤적 빼기): 시작좌표에 안 들르고 지금 자리(섞기 끝이면 통 위 높은 곳, 아니면 시작좌표 등)에서 걸레 위로 관절 이동.
         # 관절 이동은 관절값을 고르게 바꾸며 가므로 중간 관절값을 fkin 해서 지나는 자세마다 병·받침 충돌과 높이를 봄
         here_j = [float(v) for v in dr.get_current_posj()]
         hit = joint_hit(here_j, safe_j, "지금 자리 -> 걸레 위")
@@ -1119,7 +1119,7 @@ USAGE = ("쓰는 법: wipe_move [plan|check|grab|dry] [auto] [press=10] [pitch=6
 
 
 def parse_opts(opts, flags=()):
-    """opts(dict, 문자열 값) -> opt. 잘못되면 ValueError(이유). full_test 도 이것을 씀"""
+    """opts(dict, 문자열 값) -> opt. 잘못되면 ValueError(이유). full_process 도 이것을 씀"""
     try:
         opt = {"press": float(opts.get("press", 10)), "pitch": float(opts.get("pitch", 60)), "clear": float(opts.get("clear", 45)), "tilt": float(opts.get("tilt", 20)),
                "edge": float(opts.get("edge", 15)), "vel": float(opts.get("vel", 70)), "open": float(opts.get("open", 60)),
@@ -1191,10 +1191,10 @@ def new_out():
 
 
 def run_full(node, auto, log, opt, from_here=False):
-    """full_test 의 걸레질: 계획 -> run. from_here 면 시작좌표에 안 들르고 지금 자리(섞기 끝, 통 위 높은 곳)에서 바로 걸레 위로.
-    끝나면(오류여도) wipe_runs.csv 에 1 줄 (full_test 의 write 가 log.wipe 로 씀)"""
+    """full_process 의 걸레질: 계획 -> run. from_here 면 시작좌표에 안 들르고 지금 자리(섞기 끝, 통 위 높은 곳)에서 바로 걸레 위로.
+    끝나면(오류여도) wipe_runs.csv 에 1 줄 (full_process 의 write 가 log.wipe 로 씀)"""
     opt = dict(opt, from_here=from_here)
-    groups = opt.get("groups") or plan(opt)                # full_test 가 시작할 때 계산해 둔 것 (계획에 약 6 초)
+    groups = opt.get("groups") or plan(opt)                # full_process 가 시작할 때 계산해 둔 것 (계획에 약 6 초)
     show_plan(groups, opt["info"])
     out = new_out()
     log.wipe = (opt, groups, out, datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))

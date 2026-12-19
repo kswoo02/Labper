@@ -2,7 +2,7 @@
 """붓기 실행 기록을 SQLite 파일에 남김: 실행 전후 병 무게(g)와 결과.
 
 파일: <저장소>/backend/data/pour.db  (환경변수 RD2_POUR_DB 로 바꿀 수 있음, backend/data/ 는 git 에 안 올라감)
-표:   pour_runs  실행 1번당 1줄, pour_target_steps  병 붓기 단계마다, cup_pours  컵 붓기 1번마다 (cup_pour, full_test)
+표:   pour_runs  실행 1번당 1줄, pour_target_steps  병 붓기 단계마다, cup_pours  컵 붓기 1번마다 (cup_pour, full_process)
 옛 컵 기록(logs/cup_pour*.csv) 넣기: python3 pour_db.py cups <logs 폴더>   (여러 번 해도 겹치지 않음)
 기록이 실패해도 로봇 동작에는 영향을 주지 않음 (오류를 밖으로 내보내지 않고 False 를 돌려줌).
 """
@@ -69,7 +69,7 @@ STEP_COLUMNS = """
 
 # 컵 붓기 1번마다 1줄 (2026-12-16 추가). HMI 의 J5 계산이 pour_target_steps 를 읽으므로 섞지 않고 따로 둠
 CUP_COLUMNS = """
-    run_id      TEXT,               -- cup_pour, full_test 붓기 부분의 실행ID (CSV 와 같음)
+    run_id      TEXT,               -- cup_pour, full_process 붓기 부분의 실행ID (CSV 와 같음)
     site        TEXT,               -- 컵 자리 A / B
     step        INTEGER,            -- 그 컵의 몇 번째 붓기
     at          TEXT,               -- 저장한 때 (CSV 에서 옮긴 옛 기록은 비어 있음)
@@ -238,7 +238,7 @@ def save_cup(csv_row, site, **more):
 
 
 def import_cups(logs):
-    """옛 cup_pour*.csv 를 cup_pours 에 넣음. 자리는 cup_steps.csv 로 알아내고, 거기 없는 실행(full_test)은 A 다음 B 순서로 봄 -> 줄 수"""
+    """옛 cup_pour*.csv 를 cup_pours 에 넣음. 자리는 cup_steps.csv 로 알아내고, 거기 없는 실행(full_process)은 A 다음 B 순서로 봄 -> 줄 수"""
     def rows(name):
         path = os.path.join(logs, name)
         if not os.path.exists(path):

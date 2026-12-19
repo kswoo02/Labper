@@ -3,22 +3,48 @@ import os
 import sys
 import time
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "labper", "src", "labper"))
 from labper.web_runner import Runner  # noqa: E402
 
-FAKE = """
-import sys, time
-print("args", *sys.argv[1:], flush=True)
-try:
-    if "part=lid" in sys.argv:
-        input("확인 - Enter")                       # 답할 터미널이 없으면 EOFError
-    for _ in range(int(__import__("os").environ.get("FAKE_TICKS", "3"))):
-        time.sleep(0.1)
-except KeyboardInterrupt:
-    print("정지 처리함", flush=True); sys.exit(1)
-except EOFError:
-    print("확인이 필요해 멈춤", flush=True); sys.exit(1)
+HEAD = """
+import os, sys, time
+sys.path.insert(0, %r)
+from labper import control, job_worker
+""" % os.path.abspath(sys.path[0])
+
+FAKE = HEAD + """
+def job():
+    print("args", *sys.argv[1:], "pid", os.getpid(), flush=True)
+    try:
+        if "part=lid" in sys.argv:
+            input("확인 - Enter")                       # 답할 터미널이 없으면 EOFError
+        if "part=shake" in sys.argv:                    # 중단을 듣지 않고 굳은 프로그램
+            while True:
+                try: time.sleep(60)
+                except KeyboardInterrupt: pass
+        if "part=wipe" in sys.argv:
+            os._exit(3)
+        for _ in range(int(os.environ.get("FAKE_TICKS", "3"))):
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        time.sleep(0.3); print("정지 처리함", flush=True); sys.exit(1)
+    except EOFError:
+        print("확인이 필요해 멈춤", flush=True); sys.exit(1)
+job_worker.serve(job)
 """
+
+
+@pytest.fixture(autouse=True)
+def close_runners(monkeypatch):
+    made = []
+    real = Runner.__init__
+    monkeypatch.setattr(Runner, "__init__", lambda self, *a: (real(self, *a), made.append(self))[0])
+    yield
+    for r in made:
+        r.close()
+        assert r.proc is None
 
 
 def make(tmp_path, ticks=3, monkeypatch=None):
@@ -58,7 +84,7 @@ def test_pour_needs_goals_in_range(tmp_path):
         assert r.status()["state"] == "idle" and r.status()["result"] == "거부"
     start(r, parts=("open", "shake"), rid="n", a=None)         # 붓기가 없으면 붓는 양이 필요 없음
     s = wait_idle(r)
-    assert s["result"] == "완료" and s["message"].endswith("args nonstop part=open,shake")
+    assert s["result"] == "완료" and "args nonstop part=open,shake pid" in s["message"]
 
 
 def test_stop_interrupts_so_program_can_stop_robot(tmp_path, monkeypatch):
@@ -106,19 +132,15 @@ def test_bad_parts_are_refused_and_phase_is_forwarded(tmp_path):
     wait_idle(r)
 
 
-FAKE_WAIT = """
-import os, sys
-sys.path.insert(0, %r)
-from labper import control
-if not os.environ.get(control.ENV):
-    print("복구 답을 받을 길 없음", flush=True); sys.exit(1)
-try:
+FAKE_WAIT = HEAD + """
+def job():
+    if not os.environ.get(control.ENV):
+        print("복구 답을 받을 길 없음", flush=True); sys.exit(1)
     for what in ("관절 이동", "붓기")[:int(os.environ.get("FAKE_WAITS", "1"))]:
         control.wait_resume(what)
         print("복구됨", flush=True)
-except KeyboardInterrupt:
-    sys.exit(1)
-""" % os.path.abspath(sys.path[0])
+job_worker.serve(job)
+"""
 
 
 def waiting_runner(tmp_path, resume=True):
@@ -222,4 +244,78 @@ def test_c_site_and_at_most_two_cups(tmp_path):
 
 def test_web_runs_the_fast_program_with_the_handover():
     from labper import web_runner as wr
-    assert wr.COMMAND[-1] == "full_fast" and wr.PARTS[-2:] == ("hand", "wipe")
+    from labper import job_worker
+    import inspect
+    assert wr.COMMAND[-1] == "labper.job_worker" and "serve(full_fast.logged" in inspect.getsource(job_worker.main) and wr.PARTS[-2:] == ("hand", "wipe")
+
+
+def pid(status):
+    return status["message"].split(" pid ")[1].split()[0]
+
+
+def test_one_program_stays_up_for_every_job(tmp_path, monkeypatch):
+    r = make(tmp_path)
+    start(r)
+    first = pid(wait_idle(r))
+    start(r, rid="b")
+    time.sleep(0.15)
+    r.stop()                                                # 중단한 뒤에도 같은 프로그램이 다음 작업을 함
+    assert wait_idle(r)["result"] == "중단"
+    start(r, rid="c")
+    s = wait_idle(r)
+    assert s["result"] == "완료" and pid(s) == first == str(r.proc.pid)
+
+
+def test_stop_sent_right_after_start_is_not_lost(tmp_path, monkeypatch):
+    """실행기가 켜지는 중이거나 작업을 막 받는 순간의 중단"""
+    r = make(tmp_path, 100, monkeypatch)
+    for n in range(8):
+        start(r, rid=f"r{n}")
+        time.sleep(0.002 * n)
+        r.stop()
+        assert wait_idle(r)["result"] == "중단"
+        if n == 0:
+            time.sleep(0.3)
+
+
+def test_late_stop_does_not_hit_the_idle_program_or_next_job(tmp_path):
+    import signal
+    r = make(tmp_path)
+    start(r)
+    first = pid(wait_idle(r))
+    r._send(type="stop", seq=r.seq)
+    os.kill(r.proc.pid, signal.SIGINT)
+    start(r, rid="b")
+    s = wait_idle(r)
+    assert s["result"] == "완료" and pid(s) == first
+
+
+def test_hung_program_is_killed_and_the_next_job_works(tmp_path, monkeypatch):
+    from labper import web_runner as wr
+    monkeypatch.setattr(wr, "STOP_S", 0.5)
+    r = make(tmp_path)
+    start(r, parts=("shake",))
+    time.sleep(0.6)
+    r.stop()
+    s = wait_idle(r)
+    assert s["result"] == "중단" and "강제로 끔" in s["message"]
+    start(r, rid="b")
+    assert wait_idle(r)["result"] == "완료"
+
+
+def test_program_that_dies_is_an_error_and_is_started_again(tmp_path):
+    r = make(tmp_path)
+    start(r, parts=("wipe",))
+    s = wait_idle(r)
+    assert s["result"] == "오류" and "꺼짐" in s["message"]
+    start(r, rid="b")
+    assert wait_idle(r)["result"] == "완료"
+
+
+def test_program_exits_when_the_runner_is_gone(tmp_path):
+    r = make(tmp_path)
+    start(r)
+    wait_idle(r)
+    proc = r.proc
+    r.link.sock.close()
+    assert proc.wait(timeout=3) == 0

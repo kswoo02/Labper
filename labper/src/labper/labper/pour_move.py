@@ -59,8 +59,8 @@ A_X = [717.55, 221.38, 104.70, 178.07, -90.82, -89.55]    # 격자 (0,0)
 A_J = [29.79, 43.12, 108.75, 35.43, -65.73, 74.41]
 A_DOWN = 0.0     # A 자리에서 이만큼 더 아래를 잡음 (mm). cup_pour site=a 만 40 으로 바꿔 씀 (A_X 는 TCP 확인에도 쓰여서 못 바꿈)
 B_X = [717.55, 71.38, 104.70, 178.07, -90.82, -89.55]     # 격자 (1,0) = A 에서 -Y 150mm
-C_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]    # 격자 (2,0) (걸레질·웹 표기로는 (0,2)). 12-15 사용자가 key_move 로 딴 값. 컵 통합(full_test)만 씀
-                                                           # (뚜껑 놓는 옛 자리와 같은 곳: full_test 는 뚜껑을 격자 (1,2) 에 놓음)
+C_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]    # 격자 (2,0) (걸레질·웹 표기로는 (0,2)). 12-15 사용자가 key_move 로 딴 값. 컵 통합(full_process)만 씀
+                                                           # (뚜껑 놓는 옛 자리와 같은 곳: full_process 는 뚜껑을 격자 (1,2) 에 놓음)
 # B·C 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
 PUT_X = {}                     # 부은 뒤 놓는 자리가 잡는 자리와 다를 때만: 이름 -> posx (cup_pour 가 C 컵에 씀). 없으면 잡은 자리에 그대로
 EMPTY_XY = [567.55, -228.62]   # 빈 병 = 격자 (3,1): 그 병을 A 와 같은 자세로 잡을 때의 TCP X, Y
@@ -107,7 +107,7 @@ RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
 VEL_J, ACC_J = 30, 30  # 관절 이동 (deg/s)  (이전 20)
 FAST, SLOW = 120, 50   # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때, 내려놓을 때  (이전 80, 30)
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
 NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위 (컵은 45 mm 위라 cup_pour 가 80 으로 바꿈)
@@ -123,7 +123,7 @@ SIM_POS_TOL, SIM_JOINT_TOL = 2.0, 1.0   # 가상 로봇만: 역산한 TCP 근사
 JUMP_LIMIT = 90.0             # 기준 관절값과 이보다 크게 다르면 팔 모양이 바뀐 것으로 보고 멈춤
 PATH_MM, PATH_DEG = 50.0, 10.0  # 직선 경로 검사 간격: 이동 거리 50mm 또는 회전 10° 마다 중간 지점 검사
 STEP_JUMP = 20.0              # 경로 검사에서 이웃한 중간 지점끼리 관절이 이보다 크게 바뀌면 (특이점/팔 모양 바뀜) 멈춤
-CHECK_JUMP = True               # 위 두 검사를 할지. full_test 가 C 컵을 부을 때만 끔 (12-16 사용자)
+CHECK_JUMP = True               # 위 두 검사를 할지. full_process 가 C 컵을 부을 때만 끔 (12-16 사용자)
 WRIST_MIN = 10.0              # |J5| 가 이보다 작으면 손목 특이점 근처로 보고 멈춤
 # 관절 한계 (deg, ±). URDF 는 J3 ±150 이지만 실제 로봇은 더 좁음:
 # J3 131.4° 는 통과, 134.8° 부터 NOT REACHABLE -> 여유를 두고 130° 로 검사
@@ -361,7 +361,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
                놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
     from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process, 열기 다음).
-    skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_test: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
+    skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_process: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
     to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process 닫기 앞).
     check: dict 를 주면 병이 있는지만 봄 (full_process 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
            (들지 않음) 올라옴. check[병] = 잡혔으면 True. 붓기와 같은 길 (lift_zero) 아래 옛 설명: 잡기 전에 빈손으로 그 자세에 갔다가
@@ -561,7 +561,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             log.cur["pos"], log.cur["rot"] = pos_gap(now, target), rot_gap(now, target)
 
     def drop(target):
-        """빈손으로 자리까지 똑바로 내려가기. full_test speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
+        """빈손으로 자리까지 똑바로 내려가기. full_process speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
         if FREE_LINE > FAST:
             line(at(target, 0, 0, NEAR_UP), FREE_LINE)
         line(target, SLOW)
@@ -573,7 +573,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         line(target, SLOW)
 
     def leave(low, top):
-        """빈손으로 자리에서 똑바로 올라가기. full_test speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
+        """빈손으로 자리에서 똑바로 올라가기. full_process speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
         if FREE_LINE > FAST:
             line(at(low, 0, 0, NEAR_UP), SLOW)
             line(top, FREE_LINE)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""web_runner 와 그것이 띄운 프로그램(full_test) 사이의 전용 통로 (유닉스 소켓, 한 줄에 JSON 하나).
+"""web_runner 와 그것이 띄운 프로그램(full_process) 사이의 전용 통로 (유닉스 소켓, 한 줄에 JSON 하나).
 전에는 화면에 낸 글([RESUME_WAIT])을 읽어 기다림을 알고 빈 파일로 답했음 (12-19 바꿈).
   프로그램 -> web_runner   {"event": "waiting", "what": 무엇 때문에}     연결해 있는 동안이 기다리는 동안
   web_runner -> 프로그램   {"type": "resume"}                            받으면 이어서 함

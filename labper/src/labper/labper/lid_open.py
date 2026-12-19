@@ -128,7 +128,7 @@ TURN_VEL = 20          # 돌리는 속도 (deg/s)
 VIA_BACK, VIA_UP = 150.0, 50.0   # 뚜껑 위로 가기 전에 거치는 곳: 로봇 쪽으로 이만큼, 위로 이만큼 (mm)
 VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
 FAST, SLOW = 60, 20    # 직선 이동 (mm/s). SLOW 는 내려가고 올라올 때
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 # 뚜껑을 잡고 돌릴 때의 직선 속도·가속도. full_fast 가 SLOW, ACC_J 를 올려도 돌리기는 그대로
 TURN_LINE, TURN_ACC = SLOW, ACC_J
@@ -168,7 +168,7 @@ def add_sim_tcp(node):
 
 
 def run(node, lid, auto, part, speed, go, short=False):
-    """short (full_test 만, 2026-12-15 사용자): 통 확인 다음 시작좌표 위(Z 450)에 있을 때 쓰는 짧은 길.
+    """short (full_process 만, 2026-12-15 사용자): 통 확인 다음 시작좌표 위(Z 450)에 있을 때 쓰는 짧은 길.
     시작좌표로 이동·그리퍼 벌리기·물러난 위쪽을 빼고 바로 뚜껑 위로, 뚜껑을 올린 뒤 물러나지 않고 바로 놓을 자리 앞으로"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx

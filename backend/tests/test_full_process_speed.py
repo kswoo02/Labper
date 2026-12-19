@@ -1,10 +1,10 @@
-"""full_test speed= : 이동은 빨라지고(든 이동도 full_fast 값까지), 무게 재기·붓기·돌리기·닿기 속도는 그대로여야 한다."""
+"""full_process speed= : 이동은 빨라지고(든 이동도 full_fast 값까지), 무게 재기·붓기·돌리기·닿기 속도는 그대로여야 한다."""
 import re
 from pathlib import Path
 
 import pytest
 
-full_test = pytest.importorskip("labper.full_test")
+full_process = pytest.importorskip("labper.full_process")
 from labper import lid_close, lid_open, pour_move, shake_move  # noqa: E402
 
 MODS = (lid_open, lid_close, pour_move, shake_move)
@@ -22,7 +22,7 @@ def restore():
     for m, v in vals:
         for n, x in v.items():
             setattr(m, n, x)
-    full_test.FAST_DONE = False
+    full_process.FAST_DONE = False
 
 
 def test_default_is_the_same_as_before():
@@ -32,27 +32,27 @@ def test_default_is_the_same_as_before():
 def test_speed_100_moves_fast_but_keeps_the_work_slow():
     work = ("WEIGH_J", "WEIGH_LINE", "POUR_SLOW", "POUR_DOWN", "TWIST_VEL", "DOWN_VEL", "TURN_VEL", "TURN_LINE", "TURN_ACC", "TAP_VEL")
     before = {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
-    full_test.set_speed("100")
+    full_process.set_speed("100")
     assert all((m.FREE_J, m.FREE_LINE) == (90.0, 1000.0) for m in MODS)
     assert pour_move.CARRY == 300 and pour_move.SLOW == 200 == shake_move.SLOW and shake_move.FAST == 1000 and lid_open.FAST == 1000
     assert before == {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
 
 
 def test_speed_is_not_raised_twice_under_full_fast():
-    full_test.FAST_DONE = True
-    full_test.set_speed("50")
+    full_process.FAST_DONE = True
+    full_process.set_speed("50")
     assert pour_move.CARRY == 120 and (pour_move.FREE_J, pour_move.FREE_LINE) == (45.0, 500.0)
 
 
 def test_never_slower_than_before():
-    full_test.set_speed("1")
+    full_process.set_speed("1")
     assert all((m.FREE_J, m.FREE_LINE) == (m.VEL_J, m.FAST) for m in MODS)
 
 
 @pytest.mark.parametrize("bad", ["0", "101", "abc", "nan", ""])
 def test_bad_values_stop(bad):
     with pytest.raises(SystemExit):
-        full_test.set_speed(bad)
+        full_process.set_speed(bad)
 
 
 def test_fast_values_are_not_used_while_holding():
@@ -90,7 +90,7 @@ def test_full_fast_keeps_pour_weigh_turn_and_touch():
 def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
     from labper import full_fast
     monkeypatch.setattr(full_fast, "apply", lambda k: None)
-    monkeypatch.setattr(full_test, "main", lambda: None)
+    monkeypatch.setattr(full_process, "main", lambda: None)
     monkeypatch.setattr("sys.argv", ["full_fast", *args])
     full_fast.main()
     import sys
@@ -98,17 +98,17 @@ def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
 
 
 def test_wipe_speed_is_350_unless_given():
-    src = Path(full_test.__file__).read_text(encoding="utf-8")
-    assert full_test.RUB == 350 and '    if "wipe" in chosen:\n        wkeys.setdefault("vel", f"{RUB:g}")' in src
+    src = Path(full_process.__file__).read_text(encoding="utf-8")
+    assert full_process.RUB == 350 and '    if "wipe" in chosen:\n        wkeys.setdefault("vel", f"{RUB:g}")' in src
 
 
 def test_scale_option_asks_cup_weights(monkeypatch):
     answers = iter(["abc", "5", "190", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
-    assert full_test.ask_cup_scale({"A": 50.0, "C": 50.0}) == {"A": 190.0, "C": None}
+    assert full_process.ask_cup_scale({"A": 50.0, "C": 50.0}) == {"A": 190.0, "C": None}
     answers2 = iter(["50"])                   # 12-17: 모자란 값도 받고 경고만 (전엔 말없이 다시 물었음)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers2))
-    assert full_test.ask_cup_scale({"A": 100.0}) == {"A": 50.0}
+    assert full_process.ask_cup_scale({"A": 100.0}) == {"A": 50.0}
 
 
 def test_scale_pours_ask_the_scale_instead_of_running_alone():
@@ -121,11 +121,11 @@ def test_scale_pours_ask_the_scale_instead_of_running_alone():
 @pytest.mark.parametrize("args", [["part=pour", "a=50"], ["part=lid"], ["part=shake"], ["part=pour", "a=50", "scale"]])
 def test_parts_without_wipe_start(monkeypatch, args):
     """12-16: 걸레 350 기본값을 넣으며 wipe 없는 part 가 '걸레질 옵션 vel' 오류로 시작도 못 했음"""
-    monkeypatch.setattr("sys.argv", ["full_test", *args, "nonstop"])
+    monkeypatch.setattr("sys.argv", ["full_process", *args, "nonstop"])
     monkeypatch.setattr("builtins.input", lambda prompt="": "")
-    monkeypatch.setattr(full_test.rclpy, "init", lambda **k: (_ for _ in ()).throw(SystemExit("여기까지 옴")))
+    monkeypatch.setattr(full_process.rclpy, "init", lambda **k: (_ for _ in ()).throw(SystemExit("여기까지 옴")))
     with pytest.raises(SystemExit) as e:
-        full_test.main()
+        full_process.main()
     assert str(e.value) == "여기까지 옴"
 
 
@@ -136,7 +136,7 @@ def test_brief_screen_shows_only_weight_lines_and_prompts(tmp_path, monkeypatch)
     screen = io.StringIO()
     monkeypatch.setattr("sys.stdout", screen)
     log = run_log.Log("t")
-    log.brief = full_test.SCALE_SHOW
+    log.brief = full_process.SCALE_SHOW
     print("[3/13] A 잡기")
     print("   비교 (병 포함): 저울 114 g | 관절 125 g")
     print("   │    1 │  86.5° │     8 g │           88 g │   85 │   -3 │")

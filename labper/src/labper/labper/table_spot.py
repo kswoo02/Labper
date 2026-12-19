@@ -148,7 +148,7 @@ def main():
         for f, ms in ARM_MESH.items():
             ms = [m for m in ms if not (mesh == "real" and m in REAL_SKIP)]
             body[f] = np.vstack([wipe_viz.dae_points(os.path.join(arm, m + ".dae")) for m in ms])
-        wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)                # full_test 와 같게 C 받침도 (걸레질 모형)
+        wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)                # full_process 와 같게 C 받침도 (걸레질 모형)
         obs = wipe_move.obstacles()
         obs.append(("받침(1,3) 실제 크기", (SEAT_XY[0], SEAT_XY[1], TABLE_TOP + 21.5), (37.5, 37.5, 21.5), 0.0))   # 사용자 12-17: 75 각, 높이 43
         sol = int(dr.get_solution_space(posj(A_J)))

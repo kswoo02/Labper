@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# full_test: full_process 시험본 (2026-12-15 사용자). 순서·옵션은 full_process 와 같고, 필요 없는 동선만 뺐음. 좌표 개선도 여기서.
+# full_process: 전체 과정을 차례로 하는 프로그램 (통 확인 -> 뚜껑 열기 -> 컵 붓기 -> 닫기 -> 섞기 -> 건네기 -> 걸레질).
+#   12-19 사용자: 이름을 full_test 에서 바꿈 (명령 full_test 도 그대로 됨). 12-15 에 병을 쓰던 옛 full_process 의 시험본으로 시작했고, 옛것은 지워짐.
+#   웹·HMI 는 상주 실행기(job_worker)가 full_fast 를 거쳐 이것을 부름
 #   컵 자리 (12-16 사용자): A (0,0), B (0,1), C (0,2) 중 두 개까지 골라 부음. 연 뚜껑은 (2,3) 에 놓음 (예전 자리 (0,2) 가 C 자리라 옮김).
 #   걸레질은 C 받침을 피하고 (0,2)·(0,3) 칸을 안 닦음. 통이 없으면 끝내지 않고 기다렸다가 Enter 에 없던 자리만 다시 확인함
 #   건네기 (12-16 사용자): 섞은 통을 내려놓지 않고 옆(3번 열 바깥)에 선 사람에게 팔을 뻗어 내밀고, 사람이 위로 들어 올리면 놓음 (handover). 그다음 걸레질. 웹은 아직 이 부분을 안 보냄
 #   빈 통 넣기 (12-17 저녁 사용자): 사람에게서 빈 통을 받지 않음. 건네고 물러난 뒤 고정 자리 (696, -241.8) 의 2 cm 받침 위에 선 빈 통을
 #     TCP Z 123, 자세 (179, -89, -88) 로 잡아 (1,3) 받침에 넣음 (handover fetch, handback.fetch). 그다음 걸레질.
-#     실행 전에 그 자리에 빈 통을 세워 둘 것. 넣기 없이 하려면 nofetch. (예전: 사람에게서 넛지로 받아 책상에 둠 -> full_test 에서 뺌)
-#   full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
+#     실행 전에 그 자리에 빈 통을 세워 둘 것. 넣기 없이 하려면 nofetch. (예전: 사람에게서 넛지로 받아 책상에 둠 -> full_process 에서 뺌)
+#   개별 프로그램은 예전 길 그대로. 짧은 길은 이 파일이 short / skip_open 을 줄 때만 씀
 #   뺀 것:
 #     A/B 확인 끝   : 시작좌표로 복귀 -> 없앰. 마지막 병 위에서 바로 통 위로
 #     통 확인       : 시작좌표, 벌리기, Z 450, Z 520(갈 때·올 때), 시작좌표로 내려오기 -> 없앰
@@ -19,32 +21,32 @@
 #   걸레질 (12-15 사용자): 맨 끝. 시작 전에 Enter 를 기다림 (나중에 웹 닦기 신호로 바꿀 자리, auto 여도 기다림. nonstop 이면 안 기다림, 12-16 사용자)
 #     (1,3) 병 여유는 wipe_move 기본 50 mm. 옵션: wipe_move 와 같은 이름 (press= vel= pitch= m13= 등)
 #   붓는 통 (12-16 사용자): A·B 자리에 병 대신 컵. 잡는 자리·붓는 자리·붓는 방법은 cup_pour 와 같음 (cup_pour.run_full), 관절 값으로만 판단.
-#     드는 높이만 40 mm 늘려서 자리 위 높이(Z 344.7)와 앞뒤 길은 병 때와 같음. 병으로 하려면 full_process
+#     드는 높이만 40 mm 늘려서 자리 위 높이(Z 344.7)와 앞뒤 길은 병 때와 같음.
 #   남긴 것: 병에서 똑바로 올라가기 (그대로 옆으로 가면 손가락이 병을 침), 시작좌표 위 Z 450 (통 위에서 뚜껑 위로 바로 가면 병과 7 mm),
 #            놓을 자리 앞 (뚜껑 위에서 바로 가면 든 뚜껑이 통에 부딪힘)  <- 12-15 가상 로봇 계산
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
-# [실행] full_process 와 같은 옵션. 속도: speed=100 (1~100) 을 붙이면 작업 말고 이동이 full_fast 처럼 빨라짐, 안 붙이면 원래 속도
-#   ros2 run labper full_test a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
-#   ros2 run labper full_test a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (2,3) 에 놓음: 그 칸을 비울 것 (lid=12 면 (1,2))
-#   ros2 run labper full_test a=50 b=50 auto           처음에 Enter 한 번
-#   ros2 run labper full_test a=50 b=50 nonstop        Enter 없이 바로 출발해 걸레질까지 끝까지 (컵 무게도 안 물음)
+# [실행] 속도: speed=100 (1~100) 을 붙이면 작업 말고 이동이 full_fast 처럼 빨라짐, 안 붙이면 원래 속도
+#   ros2 run labper full_process a=50 b=50                동작마다 Enter (처음에는 이걸로). a·b = 컵마다 쏟을 자갈 g (10~150)
+#   ros2 run labper full_process a=50 c=50                A·B·C 중 두 개 골라 붓기 (12-16 사용자). C 자리 = (0,2), 뚜껑은 (2,3) 에 놓음: 그 칸을 비울 것 (lid=12 면 (1,2))
+#   ros2 run labper full_process a=50 b=50 auto           처음에 Enter 한 번
+#   ros2 run labper full_process a=50 b=50 nonstop        Enter 없이 바로 출발해 걸레질까지 끝까지 (컵 무게도 안 물음)
 #                                                       충돌 복구, 뚜껑이 높은 곳에서 멈춤 같은 안전 확인은 그대로 Enter 를 기다림
 #                                                       컵 무게는 넣지 않음: 늘 로봇이 손목 관절로 잰 값을 씀 (못 재면 그 컵은 붓지 않고 제자리에 놓고 멈춤, 12-16 사용자)
-#   ros2 run labper full_test part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
-#   ros2 run labper full_test a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
-#   ros2 run labper full_test part=pour b=100 scale ref=1   컵 든 기준 재기 방법 비교 (ref=1 한 번=기본, wait 두 번 움직이고 첫 값만, 2 두 번 평균)
-#   ros2 run labper full_test part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
-#   ros2 run labper full_test part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 고정 자리의 빈 통을 (1,3) 에 넣고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
-#   ros2 run labper full_test a=50 c=50 nonstop nofetch   건네기만 하고 빈 통은 안 넣음
-#   빈 통 자리는 handback.DEFAULTS 의 pick_x·pick_y·pick_z·stand, 넣는 받침 TCP xy 는 in_x·in_y (full_test 옵션으로는 못 바꿈)
-#   ros2 run labper full_test part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
-#   ros2 run labper full_test part=open                통 확인 + 뚜껑 열기만
-#   ros2 run labper full_test part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
-#   ros2 run labper full_test a=50 c=50 nocup          시작 전 컵(A·B·C) 잡아 보기를 뺌 (받는 통만 봄). 기본은 컵도 봄 (12-18 사용자: 다시 켬. check 는 옛 옵션, 있어도 됨)
+#   ros2 run labper full_process part=pour c=50 nocheck nonstop hold   컵을 들고 붓는 위치까지만 가서 멈춤. Enter 를 누르면 붓지 않고 제자리에 놓음
+#   ros2 run labper full_process a=50 c=50 nonstop speed=50   빈손 이동만 최대의 50 % 로 (1~100). 물건 든 이동·내려놓기·무게 재기·붓기는 그대로
+#   ros2 run labper full_process part=pour b=100 scale ref=1   컵 든 기준 재기 방법 비교 (ref=1 한 번=기본, wait 두 번 움직이고 첫 값만, 2 두 번 평균)
+#   ros2 run labper full_process part=pour a=50 scale speed=100   저울 확인: 붓기 전 컵 무게, 기울일 때마다 받는 병 무게를 물어 로봇 값과 비교·기록 (측정 개선용)
+#   ros2 run labper full_process part=hand,wipe nonstop   (1,3) 에 놓인 통을 집어 사람에게 건네고, 고정 자리의 빈 통을 (1,3) 에 넣고, 걸레질 (load_g= 로 통 무게를 줄 수 있음)
+#   ros2 run labper full_process a=50 c=50 nonstop nofetch   건네기만 하고 빈 통은 안 넣음
+#   빈 통 자리는 handback.DEFAULTS 의 pick_x·pick_y·pick_z·stand, 넣는 받침 TCP xy 는 in_x·in_y (full_process 옵션으로는 못 바꿈)
+#   ros2 run labper full_process part=open,pour,lid,shake,wipe a=50 c=50 nonstop   건네기 없이 (섞은 통을 제자리에 내려놓음)
+#   ros2 run labper full_process part=open                통 확인 + 뚜껑 열기만
+#   ros2 run labper full_process part=wipe                걸레질만 (먼저 홈(시작좌표)으로 간 뒤 걸레 위로. 지금 자리에서 바로 가려면 here 를 붙임) (12-17 사용자)
+#   ros2 run labper full_process a=50 c=50 nocup          시작 전 컵(A·B·C) 잡아 보기를 뺌 (받는 통만 봄). 기본은 컵도 봄 (12-18 사용자: 다시 켬. check 는 옛 옵션, 있어도 됨)
 #   nocheck 를 주거나 열기를 안 하면 그 앞뒤는 예전 길로 감
 # [중단] Ctrl+C : 그 자리에서 멈추고 종료. 다시 할 때는 part= 로 남은 부분만
-# [기록] full_process 와 같은 곳 (full_runs.csv 등) + 화면 내용 run_logs/
+# [기록] labper/logs (full_runs.csv 등) + 화면 내용 run_logs/
 # ============================================================
 import datetime
 import builtins
@@ -279,7 +281,7 @@ FAST_DONE = False     # full_fast 가 이미 든 이동 속도를 올렸으면 T
 
 def set_speed(text):
     """speed=50 : 이동 속도를 원래와 최대 사이 50 % 로 (1~100). 안 쓰면 원래 속도.
-    12-16 17:50 사용자: full_test 에서도 speed=100 을 쓸 수 있게 -> 빈손 이동(최대 관절 150°/s, 직선 1000 mm/s)에 더해
+    12-16 17:50 사용자: full_process 에서도 speed=100 을 쓸 수 있게 -> 빈손 이동(최대 관절 150°/s, 직선 1000 mm/s)에 더해
     컵·통·뚜껑·걸레를 든 이동과 자리에 내리고 올리기도 full_fast 값까지 올림. 붓기·무게 재기·뚜껑 돌리기·닿기·걸레 문지르기·건네기는 그대로"""
     try:
         pct = float(text)
@@ -335,6 +337,24 @@ def skip_step_asks():
     return real_input
 
 
+resident_node = None     # 상주 실행기(job_worker)의 노드. 있으면 작업마다 만들고 지우지 않고 이것을 씀
+
+
+def open_node():
+    if resident_node is not None:
+        return resident_node
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = rclpy.create_node("full_process", namespace=ROBOT_ID)
+    DR_init.__dsr__node = node
+    return node
+
+
+def close_node(node):
+    if node is not resident_node:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
 def main():
     args = [{"non_stop": "nonstop", "non-stop": "nonstop"}.get(a.lower(), a.lower() if a.lower() in WORDS else a)
             for a in sys.argv[1:]]   # non_stop 처럼 써도 됨 (12-14 사용자가 non_stop 으로 쳐서 Enter 단계 실행이 됨)
@@ -368,7 +388,7 @@ def main():
             wopt = wipe_move.parse_opts(wkeys)
             wopt["groups"] = wipe_move.plan(wopt)          # 출발 전에 계획 (약 6 초). 걸레질 때 이것을 씀
         except (ValueError, RuntimeError) as e:
-            sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_test ... (걸레질 옵션)") + f"  ({e})")
+            sys.exit(wipe_move.USAGE.replace("wipe_move [plan|check|grab|dry] [auto]", "full_process ... (걸레질 옵션)") + f"  ({e})")
     elif wkeys:
         sys.exit(f"걸레질 옵션 {', '.join(wkeys)} 은 part 에 wipe 가 있을 때만")
     want_lid = opts.pop("lid", None)
@@ -381,7 +401,7 @@ def main():
         sys.exit("load_g= (건넬 통 무게 g) 는 part 에 hand 가 있을 때만")
     goals = {}
     if "pour" in chosen:
-        usage = ("쓰는 법: full_test a=50 b=50 [auto|nonstop] [part=...]  "
+        usage = ("쓰는 법: full_process a=50 b=50 [auto|nonstop] [part=...]  "
                  "(a·b·c 중 두 개까지 = 컵마다 쏟을 자갈 g, 하나만 주면 그 컵만. 컵 무게는 로봇이 재므로 넣지 않음)")
         try:
             for k in SITES.lower():
@@ -417,9 +437,7 @@ def main():
     # 촘촘히 보면 이어지는 길임 (계산). 도달·관절 한계·손목 특이점 검사는 그대로
     pour_move.CHECK_JUMP = "C" not in goals
 
-    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = rclpy.create_node("full_test", namespace=ROBOT_ID)
-    DR_init.__dsr__node = node
+    node = open_node()
     t0 = time.monotonic()
     run_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     done, times, result, error, code = [], {}, "오류", "", 1
@@ -437,11 +455,10 @@ def main():
                 input("Enter 를 누르면 시작 (Ctrl+C = 취소)")
         except (KeyboardInterrupt, EOFError):
             print("\n취소", flush=True)
-            node.destroy_node()
-            rclpy.shutdown()
+            close_node(node)
             sys.exit(1)
         skip_step_asks()
-    sig = run_signal.RunSignal("full_process").start()    # 통합 실행 전체를 한 번에 녹화. 관제 PC·HMI 가 통합 실행으로 알아보게 이름은 full_process (full_fast 와 같음)
+    sig = run_signal.RunSignal("full_process").start()    # 통합 실행 전체를 한 번에 녹화. full_fast 로 불러도 이름은 full_process
     try:
         if "pour" in chosen:
             cup_pour.check_start(node)                   # 그리퍼가 잠겼거나 자리에 내려가 있으면 시작하지 않음
@@ -531,13 +548,12 @@ def main():
         except OSError as e:
             print(f"기록 실패: {e}", flush=True)
         if left and result != "완료":
-            print(f"다시 할 때: ros2 run labper full_test part={','.join(left)}", flush=True)
-        node.destroy_node()
-        rclpy.shutdown()
+            print(f"다시 할 때: ros2 run labper full_process part={','.join(left)}", flush=True)
+        close_node(node)
     sys.exit(code)
 
 
-def logged(name="full_test", run=None):
+def logged(name="full_process", run=None):
     """화면 기록(run_logs)만 붙임. 실행 신호는 main 의 RunSignal 이 내므로 Log 쪽은 끔 (pour_test 와 같은 방식)"""
     old = os.environ.get("LABPER_RECORD")
     os.environ["LABPER_RECORD"] = "0"

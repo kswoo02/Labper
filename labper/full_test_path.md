@@ -1,5 +1,7 @@
 # full_test 동선 변경 기록
 
+> 12-19: 프로그램 이름이 `full_process` 로 바뀜. 아래 `full_test` 는 같은 것 (명령 `full_test` 도 됨).
+
 full_process(웹 시작 포함)와 개별 프로그램은 예전 길 그대로. 아래는 `full_test` 로 돌릴 때만 적용됨.
 좌표는 TCP 위치 X, Y, Z (mm). 단계 번호는 a= b= 를 둘 다 주고 처음부터 돌릴 때 기준.
 

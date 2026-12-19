@@ -56,7 +56,7 @@ START_UP_Z = 450.0     # 시작좌표에서 손목을 돌리기 전에 먼저 �
 TWIST_DEG = 160.0      # J6 을 돌리는 각도. 세운 자세에서 시계방향(+) 160 -> 세움 -> 반시계방향(-) 160 -> 세움
 TWIST_REPEAT = 2       # 위 동작을 몇 번 할지
 TWIST_VEL, TWIST_ACC = 220.0, 600.0   # J6 회전 속도 (deg/s, deg/s^2). M0609 J6 최대 225 deg/s (이전 150, 300)
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_test speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
+# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 LIFT_V = SLOW          # 통을 잡아 드는 속도 (mm/s). full_fast 만 올림
 QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
@@ -93,14 +93,14 @@ WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False, weigh=True):
     """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
     check["통"] = 잡혔으면 True
-    short: 통 확인(check)의 짧은 길 (full_test, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
+    short: 통 확인(check)의 짧은 길 (full_process, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
       {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
       {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
-    to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
-    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_test 에서 다음이 사람에게 건네기, 12-16 사용자)
+    to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
+    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 사람에게 건네기, 12-16 사용자)
     view: 잡는 위치 보기 (grip_view, 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
           view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
-    weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_test 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
+    weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_process 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
     nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 출발 전에 따로 셈)"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
@@ -364,7 +364,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         record(target)
 
     def drop(target):
-        """빈손으로 자리까지 똑바로 내려가기. full_test speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
+        """빈손으로 자리까지 똑바로 내려가기. full_process speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
         if FREE_LINE > FAST:
             line(target[:2] + [target[2] + NEAR_UP] + target[3:], FREE_LINE)
         line(target, SLOW)
@@ -376,7 +376,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         line(target, SLOW)
 
     def leave(low, top):
-        """빈손으로 자리에서 똑바로 올라가기. full_test speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
+        """빈손으로 자리에서 똑바로 올라가기. full_process speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
         if FREE_LINE > FAST:
             line(low[:2] + [low[2] + NEAR_UP] + low[3:], SLOW)
             line(top, FREE_LINE)

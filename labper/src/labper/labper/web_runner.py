@@ -1,40 +1,45 @@
 # -*- coding: utf-8 -*-
 # ============================================================
-# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_test(컵 붓기, 닦기까지)를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
+# web_runner: 웹 화면의 '혼합 시작/비상정지' 를 받아 full_process(컵 붓기, 닦기까지)를 실행/중단하는 노드. 로봇 노트북(유선)에서 켜 둔다.
 #   /labper/cmd    (받음, String JSON)  {"type":"start","id":..,"parts":["open","pour","lid","shake","wipe"],"a":50,"b":50,"resume":true} / {"type":"stop"} / {"type":"resume"}
-#                  붓기(pour)가 있으면 a·b(컵마다 쏟을 자갈 g, 10~150) 중 하나 이상 있어야 함 -> full_test a= b= 로 넘김
+#                  붓기(pour)가 있으면 a·b(컵마다 쏟을 자갈 g, 10~150) 중 하나 이상 있어야 함 -> full_process a= b= 로 넘김
 #                  c (C 자리) 도 됨. 셋 중 두 개까지
-#                  컵 무게는 받지 않음: full_test 가 든 직후 로봇이 잰 값을 씀
+#                  컵 무게는 받지 않음: full_process 가 든 직후 로봇이 잰 값을 씀
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
 #                  stop 에 "id" 가 있으면 그 번호는 나중에 닿아도 시작하지 않음
 #   /labper/run_process (액션 labper_msgs/RunProcess)   시작·진행·취소·결과. 시작은 "resume":true 와 같음
 #   /labper/resume_run  (서비스 labper_msgs/ResumeRun)  이어서. 지금 도는 작업의 id 여야 함
 #     위 /labper/cmd 는 중단과, 아직 옛 코드인 관제 PC 를 위해 그대로 받음. labper_msgs 가 없으면 토픽만 씀
 #   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
-# 실행은 `ros2 run labper full_fast nonstop part=.. a=.. b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
-# 중단은 Ctrl+C(SIGINT): full_test 가 로봇을 멈추고 끝낸다.
-# 터미널 입력을 닫아 두므로, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
+# 실행은 상주 실행기(job_worker.py)에 시킴: 이 노드를 켤 때 하나 띄워 두고, 작업마다 full_fast nonstop part=.. a=.. b=.. 를 부르게 함
+#   (12-19 사용자. 전에는 작업마다 ros2 run 으로 새로 띄웠음). 동작, 경로 검사, 기록은 원래 코드.
+# 중단은 SIGINT: 작업이 로봇을 멈추고 끝나며 실행기는 남음. 답이 없으면 강제로 끄고 실행기를 새로 켬.
+# 실행기에는 터미널이 없어서, 실행 중 확인 질문(뚜껑이 걸렸을 때 등)이 나오면 답하지 못해 그 자리에서 멈춘다.
 # !! 이 노드가 켜져 있으면 웹에서 로봇을 움직일 수 있다. 비상정지 버튼에 사람이 있을 때만 켤 것 !!
 #
-# [실행] (full_test 와 같은 준비. labper 도 source 할 것)
+# [실행] (full_process 와 같은 준비. labper 도 source 할 것)
 #   ros2 run labper web_runner
 # ============================================================
 import collections
 import json
 import os
 import signal
+import socket
 import subprocess
+import sys
 import threading
 import time
 
-from labper import control
+from labper import control, job_worker
 
-COMMAND = ["ros2", "run", "labper", "full_fast"]     # 12-16 사용자: 웹에서도 컵 통합 실행. 17:20 작업 말고 이동은 속도 100 -> full_fast (걸레 350)
+COMMAND = [sys.executable, "-u", "-m", "labper.job_worker"]     # 상주 실행기. 작업은 full_fast (12-16 사용자: 웹에서도 컵 통합 실행, 작업 말고 이동은 속도 100, 걸레 350)
 PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")   # hand = 사람에게 건네기 (12-16 사용자)
-GOAL_MIN, GOAL_MAX = 50, 150     # full_test 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자)
+GOAL_MIN, GOAL_MAX = 50, 150     # full_process 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 ACTION, RESUME_SRV = "/labper/run_process", "/labper/resume_run"    # labper/runner_client.py 와 같은 이름
 STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
+RESPAWN_S = 3.0          # 실행기가 자꾸 죽어도 이보다 자주 새로 켜지 않음
+KILLED = "!! 중단에 답이 없어 프로그램을 강제로 끔: 로봇이 멈췄는지 직접 볼 것"
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
 
 
@@ -43,12 +48,12 @@ class Runner:
 
     def __init__(self, command=COMMAND):
         self.command = list(command)
-        self.proc, self.reader = None, None
+        self.proc, self.link, self.reader = None, None, None   # 상주 실행기 (job_worker)
+        self.running, self.seq, self.next_spawn = False, 0, 0.0
         self.id = self.result = self.message = self.phase = ""
         self.stopping, self.stop_at, self.killed = False, 0.0, False
-        self.tail = collections.deque(maxlen=6)
         self.other = ("", 0.0)
-        self.control = None                              # 띄운 프로그램과의 통로 (resume 으로 시작했을 때만)
+        self.control = None                              # 작업이 이어서 하기를 기다리는 통로 (resume 으로 시작했을 때만)
         self.stopped_ids = collections.deque(maxlen=20)  # 중단된 작업 번호: 시작이 중단보다 늦게 닿아도 시작하지 않음
 
     def on_command(self, cmd):
@@ -63,8 +68,8 @@ class Runner:
             self.resume()
 
     def on_run(self, msg):
-        """/labper/run: 내가 띄운 실행이면 단계 이름을 전하고, 아니면 다른 프로그램이 도는 중으로 기억함."""
-        if self.proc:
+        """/labper/run: 내가 시킨 작업이면 단계 이름을 전하고, 아니면 다른 프로그램이 도는 중으로 기억함."""
+        if self.running:
             self.phase = msg.get("phase") or self.phase
         elif msg.get("event") == "end":
             self.other = ("", 0.0)
@@ -76,7 +81,7 @@ class Runner:
 
     def _start(self, cmd):
         rid, parts = str(cmd.get("id") or ""), cmd.get("parts")
-        if self.proc:
+        if self.running:
             return                                        # 실행 중에는 새 시작을 받지 않음
         if rid and rid in self.stopped_ids:
             return self._refuse(rid, "이미 중단한 작업입니다")
@@ -98,34 +103,59 @@ class Runner:
         name, at = self.other
         if name and time.monotonic() - at < OTHER_RUN_S:
             return self._refuse(rid, f"다른 작업({name})이 도는 중입니다")
-        self.tail.clear()
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-        env.pop(control.ENV, None)
         try:
+            self._worker()
             if cmd.get("resume") is True:
                 self.control = control.ControlServer()
-                env[control.ENV] = self.control.path
-            self.proc = subprocess.Popen(
-                self.command + ["nonstop", "part=" + ",".join(parts)] + goals, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT, text=True, errors="replace", env=env,
-                start_new_session=True,                   # 중단 신호를 ros2 run 과 그 아래 프로그램에 함께 보내려고
-                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+            self.seq += 1
+            self._send(type="run", seq=self.seq, args=["nonstop", "part=" + ",".join(parts)] + goals,
+                       control=self.control.path if self.control else None)
         except OSError as e:
             self._close_control()
             return self._refuse(rid, f"실행하지 못함: {e}")
         self.id, self.result, self.message, self.phase, self.stopping, self.killed = rid, "", "", "", False, False
+        self.running = True
+
+    def _worker(self):
+        """상주 실행기가 없으면 켬 (처음, 죽었을 때, 강제로 끈 뒤)"""
+        if self.proc and self.proc.poll() is None:
+            return
+        self._drop()
+        ours, theirs = socket.socketpair()
+        try:
+            self.proc = subprocess.Popen(
+                self.command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                env={**os.environ, "PYTHONUNBUFFERED": "1", job_worker.ENV_FD: str(theirs.fileno())}, pass_fds=(theirs.fileno(),),
+                start_new_session=True,                   # 터미널의 Ctrl+C 가 실행기에 바로 가지 않게 (web_runner 가 중단을 보냄)
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+        except OSError:
+            ours.close()
+            raise
+        finally:
+            theirs.close()
+        ours.settimeout(2.0)
+        self.link = job_worker.Link(ours)
+        self.next_spawn = time.monotonic() + RESPAWN_S
         self.reader = threading.Thread(target=self._read, args=(self.proc,), daemon=True)
         self.reader.start()
+
+    def _drop(self):
+        if self.link:
+            self.link.sock.close()
+        if self.proc:
+            self.reader.join(timeout=2.0)
+        self.proc, self.link = None, None
+
+    def _send(self, **msg):
+        self.link.sock.sendall((json.dumps(msg, ensure_ascii=False) + "\n").encode("utf-8"))
 
     def _read(self, proc):
         for line in proc.stdout:
             print(line, end="", flush=True)
-            if line.strip():
-                self.tail.append(line.strip())
 
     def resume(self):
         """답을 기다리는 중일 때만 답함. 보냈으면 True"""
-        return bool(self.proc and not self.stopping and self.control and self.control.resume())
+        return bool(self.running and not self.stopping and self.control and self.control.resume())
 
     def _close_control(self):
         if self.control:
@@ -133,50 +163,78 @@ class Runner:
             self.control = None
 
     def stop(self):
-        if not self.proc or self.stopping or not self._alive():
+        if not self.running or self.stopping or self.proc.poll() is not None:
             return
         self.stopping, self.stop_at = True, time.monotonic()
-        os.killpg(self.proc.pid, signal.SIGINT)
-
-    def _kill(self):
-        """중단에 답이 없는 프로그램을 강제로 끔. 정지 명령을 못 보냈을 수 있으니 사람이 로봇을 봐야 함"""
-        self.killed = True
         try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
+            self._send(type="stop", seq=self.seq)         # 아직 시작 전이면 이것으로, 도는 중이면 SIGINT 로 멈춤
+        except OSError as e:
+            print(f"중단을 소켓으로 못 보냄: {e}", flush=True)
+        self._signal(signal.SIGINT)
+
+    def _signal(self, sig):
+        try:
+            os.killpg(self.proc.pid, sig)
         except ProcessLookupError:
             pass
-        text = "!! 중단에 답이 없어 프로그램을 강제로 끔: 로봇이 멈췄는지 직접 볼 것"
-        self.tail.append(text)
-        print(text, flush=True)
 
-    def poll(self):
-        """끝났으면 결과를 정함. 끝난 순간 True."""
-        if not self.proc:
-            return False
-        if self._alive():
-            if self.stopping and not self.killed and time.monotonic() - self.stop_at > STOP_S:
-                self._kill()
-            return False
-        self.reader.join(timeout=2.0)
-        self.result = "중단" if self.stopping else "완료" if self.proc.returncode == 0 else "오류"
-        self.message = " / ".join(self.tail)
-        self.proc = None
+    def _end(self, code, tail):
+        self.result = "중단" if self.stopping else "완료" if code == 0 else "오류"
+        self.message = " / ".join(tail)
+        self.running = False
         self._close_control()
         return True
 
-    def _alive(self):
-        """ros2 run 이 먼저 끝나고 그 아래 프로그램만 남는 일이 있어(12-15) 묶음 전체가 끝났는지 봄"""
-        if self.proc.poll() is None:
-            return True
-        try:
-            os.killpg(self.proc.pid, 0)
-            return True
-        except ProcessLookupError:
+    def poll(self):
+        """실행기를 살펴봄. 작업이 끝난 순간 True."""
+        if self.proc is None:
+            if time.monotonic() >= self.next_spawn:
+                self.next_spawn = time.monotonic() + RESPAWN_S
+                try:
+                    self._worker()
+                except OSError as e:
+                    print(f"실행기를 켜지 못함: {e}", flush=True)
             return False
+        dead = self.proc.poll() is not None               # 먼저 봄: 끝났으면 남긴 말을 마저 읽은 뒤 판단
+        try:
+            while (m := self.link.read(False)) is not None:
+                if m.get("event") == "end" and self.running and m.get("seq") == self.seq:
+                    return self._end(m.get("code"), m.get("tail") or [])
+        except (EOFError, OSError, ValueError):
+            pass                                          # 실행기가 꺼짐: 아래에서 봄
+        if dead:
+            code, running = self.proc.returncode, self.running
+            self._drop()
+            if not running:
+                return False
+            text = KILLED if self.killed else f"!! 실행기가 작업 중에 꺼짐 ({code}): 로봇이 멈췄는지 직접 볼 것"
+            print(text, flush=True)
+            return self._end(1, [text])
+        if self.running and self.stopping and not self.killed and time.monotonic() - self.stop_at > STOP_S:
+            self.killed = True                            # 정지 명령을 못 보냈을 수 있으니 사람이 로봇을 봐야 함
+            self._signal(signal.SIGKILL)
+        return False
+
+    def close(self):
+        """web_runner 를 끌 때: 도는 작업을 멈추고 실행기도 끔"""
+        self.stop()
+        end = time.monotonic() + STOP_S + 3.0             # STOP_S 안에 안 끝나면 poll 이 강제로 끔
+        while self.running and not self.poll() and time.monotonic() < end:
+            time.sleep(0.1)
+        if self.running:
+            print("실행이 아직 안 끝남. 로봇 상태를 확인할 것", flush=True)
+        if self.proc:
+            self.link.sock.close()                        # 소켓이 끊기면 쉬던 실행기는 스스로 끝남
+            try:
+                self.proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                self._signal(signal.SIGKILL)
+                self.proc.wait(timeout=2.0)
+            self._drop()
 
     def status(self):
-        what = self.control.waiting if self.proc and self.control else None
-        return {"state": "running" if self.proc else "idle", "id": self.id, "result": self.result,
+        what = self.control.waiting if self.running and self.control else None
+        return {"state": "running" if self.running else "idle", "id": self.id, "result": self.result,
                 "message": self.message, "phase": self.phase,
                 "waiting": what is not None, "wait_what": what or ""}
 
@@ -198,9 +256,9 @@ class ActionFront:
         """시작해 보고 됐을 때만 받아들임. 거부한 이유는 /labper/runner 에 나옴 (액션의 거부에는 이유 칸이 없음)"""
         ok = False
         try:
-            if self.runner.proc is None and len(g.cups) == len(g.grams) and all(c in ("a", "b", "c") for c in g.cups):
+            if not self.runner.running and len(g.cups) == len(g.grams) and all(c in ("a", "b", "c") for c in g.cups):
                 self.runner.on_command({"type": "start", "id": g.id, "parts": list(g.parts), "resume": True, **dict(zip(g.cups, g.grams))})
-                ok = self.runner.proc is not None
+                ok = self.runner.running
         except Exception as e:                            # 잘못된 요청에 노드가 죽지 않게
             print(f"시작 요청 처리 실패: {e}", flush=True)
         self.publish()
@@ -301,12 +359,7 @@ def main():
             log.error(e)
         raise
     finally:
-        runner.stop()                                     # 노드를 끄면 실행 중인 동작도 중단
-        end = time.monotonic() + STOP_S + 3.0              # STOP_S 안에 안 끝나면 poll 이 강제로 끔
-        while runner.proc and not runner.poll() and time.monotonic() < end:
-            time.sleep(0.1)
-        if runner.proc:
-            print("실행이 아직 안 끝남. 로봇 상태를 확인할 것", flush=True)
+        runner.close()                                    # 노드를 끄면 실행 중인 동작도 중단
         if log:
             log.close(result)
         node.destroy_node()

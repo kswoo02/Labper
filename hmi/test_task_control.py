@@ -96,9 +96,12 @@ def test_start_command_is_accepted_by_web_runner():
     from task_control import PARTS, start_command
     every = [k for k, _ in PARTS]
     for parts, bottles in ((every, "AB"), (every[1:], "B"), (["lid", "shake"], "")):
-        r = Runner(command=["true"])
+        r = Runner(command=["sleep", "5"])
         r.on_command(start_command("t", parts, {"a": 100, "b": 150, "c": 20}, bottles))
-        assert r.status()["result"] != "거부", r.status()["message"]
+        try:
+            assert r.status()["result"] != "거부", r.status()["message"]
+        finally:
+            r.proc.kill()
     cmd = start_command("t", every[1:], {"a": 100, "b": 150}, "B")
     assert "a" not in cmd and cmd["b"] == 150 and cmd["resume"] is True
 

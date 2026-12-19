@@ -1,14 +1,14 @@
 """웹 '혼합 시작' 의 단계와 붓는 양. 로봇/웹과 무관한 순수 로직이라 단독으로 테스트할 수 있다.
 
-full_test 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 고른 두 컵, 목표량) -> 뚜껑 닫기 -> 흔들어 섞기 -> 바닥 닦기 가 다 들어 있다 (12-16: 병 full_process -> 컵 full_test)
+full_process 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 고른 두 컵, 목표량) -> 뚜껑 닫기 -> 흔들어 섞기 -> 바닥 닦기 가 다 들어 있다 (12-16: 병 full_process -> 컵 full_process)
 (12-14: 붓기만/섞기 고르기 없음). 세부 동작은 그 프로그램이 안다.
 """
-PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_test 의 part= 이름 (실행 노드에 보내는 것)
+PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_process 의 part= 이름 (실행 노드에 보내는 것)
 MIX_PARTS = PARTS[:-1]                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
-WIPE_PARTS = ("wipe",)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_test 그대로)
+WIPE_PARTS = ("wipe",)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_process 그대로)
 STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
          ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
-GOAL_MIN, GOAL_MAX = 50, 150                       # full_test 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
+GOAL_MIN, GOAL_MAX = 50, 150                       # full_process 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
 PICK_N = 2                                         # 붓기를 시작하려면 골라야 하는 컵 수
@@ -16,7 +16,7 @@ DEFAULT_GOALS = {"a": 50, "b": 50, "c": 50}
 
 
 def part_of(phase):
-    """실행 노드의 단계 이름 -> full_test 부분 이름. 시작 전(통 확인)이거나 알 수 없으면 None.
+    """실행 노드의 단계 이름 -> full_process 부분 이름. 시작 전(통 확인)이거나 알 수 없으면 None.
     붓기 단계는 '9 ..' 또는 '3/10 ..' 처럼 숫자로 시작하고, 나머지는 open ..., lid_3 ..., shake_2 ... (HMI task_control.part_of 와 같은 규칙)"""
     head = (phase or "").split(" ")[0]
     if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
@@ -38,7 +38,7 @@ def restart_parts(status):
 
 
 def build_steps(parts=MIX_PARTS):
-    """화면 단계. action 은 full_test 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님).
+    """화면 단계. action 은 full_process 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님).
     혼합(기본)이면 통 확인 + 혼합 부분, 바닥 닦기만 하면 닦기 한 칸"""
     keys = ["wipe"] if list(parts) == list(WIPE_PARTS) else ["check", *MIX_PARTS]
     return [{"id": n, "action": key, "label": label} for n, (key, label) in enumerate([x for x in STEPS if x[0] in keys], start=1)]
