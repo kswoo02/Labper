@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDi
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from access import COOKIE, Access, same_origin
 from history import History, HistoryError
@@ -463,21 +463,18 @@ class Labper:
         self._set("ready", "준비 완료")
 
 
-class SettingsBody(BaseModel):
+class SettingsBody(BaseModel, extra="forbid"):       # 관제 PC 의 pydantic 1 과 2 에서 모두 되는 꼴
     """PUT /api/settings. 보낸 것만 바꾼다. 범위·개수는 sequence.check_goals·check_picked 가 본다."""
-    model_config = ConfigDict(extra="forbid")
     goals: dict[str, float] | None = None
     picked: list[str] | None = None
 
 
-class StartBody(BaseModel):
+class StartBody(BaseModel, extra="forbid"):
     """POST /api/runs, /api/runs/restart. confirmed: 사람이 확인 창에서 본 컵마다의 양 {"a": 50, "b": 80}"""
-    model_config = ConfigDict(extra="forbid")
     confirmed: dict[str, float] | None = None
 
 
-class LoginBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class LoginBody(BaseModel, extra="forbid"):
     password: str
 
 
@@ -504,7 +501,7 @@ def command_routes(labper, access):
 
     @api.put("/settings")
     def settings(body: SettingsBody):
-        return run(type="set", **body.model_dump(exclude_none=True))
+        return run(type="set", **{k: v for k, v in (("goals", body.goals), ("picked", body.picked)) if v is not None})
 
     @api.post("/runs", status_code=202)
     def start(body: StartBody):
