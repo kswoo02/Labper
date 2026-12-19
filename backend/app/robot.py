@@ -38,6 +38,8 @@ class DsrDriver:
         self._gripper = (None, 0.0)             # 연결 전에 화면이 먼저 물어도 오류가 나지 않게 여기서 만든다
         self.connect_step = ""                  # 연결하다 멈춘 곳을 서버 로그에 남기려고 지금 단계를 적어 둔다
 
+    TOOL, TCP = "Tool Weight", "GripperDA_v1"    # 펜던트에 등록된 이름
+
     # ---- 연결 ----
     def connect(self):
         import rclpy
@@ -56,22 +58,46 @@ class DsrDriver:
         for client in (dsr._ros2_set_current_tool, dsr._ros2_set_current_tcp):
             if not client.wait_for_service(timeout_sec=5.0):
                 raise RobotError(f"로봇 서비스에 연결되지 않습니다: {client.srv_name}")
-        self.connect_step = "로봇 상태 묻기 (get_robot_state)"
-        if dsr.get_robot_state() == -1:
-            raise RobotError("로봇이 응답하지 않습니다 (get_robot_state = -1)")
-        # 툴/TCP 는 수동 모드에서만 설정된다. 설정 뒤 자동 모드로 복귀.
-        self.connect_step = "수동 모드로 바꾸기 (set_robot_mode 0)"
-        dsr.set_robot_mode(0)
-        self.connect_step = "툴·TCP 설정 (set_tool, set_tcp)"
-        ok = dsr.set_tool("Tool Weight") == 0 and dsr.set_tcp("GripperDA_v1") == 0
-        self.connect_step = "자동 모드로 되돌리기 (set_robot_mode 1)"
-        if not (dsr.set_robot_mode(1) == 0 and ok):
-            raise RobotError("툴/TCP 설정 실패 (펜던트에 Tool Weight, GripperDA_v1 등록 필요)")
+        self._prepare(dsr, node)
         self.connect_step = "정지·신호 통신 만들기"
         self._start_stop_channel()
         self.connect_step = ""
         self._connected = True
         return True
+
+    ASK_S, ASK_TRIES = 3.0, 3                   # 답이 사라지는 일이 있어(드라이버 로그 "failed to send response (timeout)") 이만큼 기다리고 다시 묻는다
+
+    def _ask(self, node, client, step, **fields):
+        """연결할 때 쓰는 서비스 호출. DSR_ROBOT2 함수는 답이 사라지면 끝없이 기다려서 쓰지 않는다. 여기서 부르는 것은 다시 보내도 되는 것뿐이다."""
+        import rclpy
+        self.connect_step = step
+        for _ in range(self.ASK_TRIES):
+            future = client.call_async(client.srv_type.Request(**fields))
+            rclpy.spin_until_future_complete(node, future, timeout_sec=self.ASK_S)
+            if future.done():
+                return future.result()
+            client.remove_pending_request(future)
+            print(f"[robot] {step}: {self.ASK_S:g}초 동안 답이 없어 다시 물음", flush=True)
+        raise RobotError(f"로봇이 응답하지 않습니다 ({step})")
+
+    def _prepare(self, dsr, node):
+        """툴·TCP 를 확인하고 다를 때만 설정한다. 설정은 수동 모드에서만 되는데, 모드를 바꾸면 도는 작업에 영향을 준다 (12-19 cup_pour 도중 수동 모드로 바뀜)."""
+        state = self._ask(node, dsr._ros2_get_robot_state, "로봇 상태 묻기")
+        tool = self._ask(node, dsr._ros2_get_current_tool, "툴 묻기").info
+        tcp = self._ask(node, dsr._ros2_get_current_tcp, "TCP 묻기").info
+        if (tool, tcp) == (self.TOOL, self.TCP):
+            return
+        if state.robot_state == 2:
+            raise RobotError("로봇이 움직이는 중이라 툴·TCP 를 설정하지 않음")
+        print(f"[robot] 툴·TCP 가 달라 설정함: {tool!r}, {tcp!r}", flush=True)
+        try:
+            self._ask(node, dsr._ros2_set_robot_mode, "수동 모드로 바꾸기", robot_mode=0)
+            ok = (self._ask(node, dsr._ros2_set_current_tool, "툴 설정", name=self.TOOL).success
+                  and self._ask(node, dsr._ros2_set_current_tcp, "TCP 설정", name=self.TCP).success)
+        finally:
+            auto = self._ask(node, dsr._ros2_set_robot_mode, "자동 모드로 되돌리기", robot_mode=1).success
+        if not (ok and auto):
+            raise RobotError("툴/TCP 설정 실패 (펜던트에 Tool Weight, GripperDA_v1 등록 필요)")
 
     def _start_stop_channel(self):
         """정지·관절값·실행 노드 통신용 노드. 따로 도는 스레드라 다른 호출을 기다리는 중에도 정지를 보낼 수 있다."""
