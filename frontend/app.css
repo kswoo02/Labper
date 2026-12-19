@@ -320,6 +320,8 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 .goal input { width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; text-align: right;
   font: 800 24px var(--ui); color: #0a1736; font-variant-numeric: tabular-nums; }
 .goal input:disabled { color: #8a96b0; }
+.goal.bad { border-color: #c4001d; background: #fff4f5; }
+.goal.bad input { color: #c4001d; }
 .goal[hidden] { display: none; }
 .pick { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 12px; border: 1.5px solid #b8c6e4; border-radius: 10px; background: #fff; }
 .pick span { flex: 1; font-size: 16px; font-weight: 700; color: #51607f; }

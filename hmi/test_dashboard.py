@@ -33,7 +33,7 @@ def test_band_names_the_process_and_card_does_not_repeat_it():
 
 def test_strip_runs_from_check_to_done():
     w = window()
-    assert list(w.step_chips) == ["check", "open", "pour", "lid", "shake", "hand", "done"]
+    assert list(w.step_chips) == ["check", "open", "pour", "lid", "shake", "hand", "done"]   # 닦기는 따로 (웹과 같게)
     w._update_job({"cur": None, "last": {"name": "full_process", "result": "완료", "at": time.time()}})
     assert w.step_strip.isVisible() and all(c.text().startswith("✓") for c in w.step_chips.values())
     w._update_job({"cur": None, "last": {"name": "slot_move", "result": "완료", "at": time.time()}})

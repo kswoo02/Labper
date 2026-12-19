@@ -3,7 +3,8 @@ ALIVE_S = 3.5                                  # web_runner 는 1초마다 상�
 RUNNER_TOPIC = "/labper/runner"                # labper/web_runner.py 와 같은 이름
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
          ("hand", "건네기"), ("wipe", "닦기"))
-MIX_PARTS = PARTS[:-1]        # HMI 시작이 하는 부분: 건네기에서 끝 (12-18 사용자: 사람에게 건네기하고 끝. 웹 '혼합 시작' 과 같게 닦기는 뺌)
+MIX_PARTS = PARTS[:-1]          # '작업 시작' 이 하는 부분. 12-18 사용자: 웹처럼 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
+WIPE_PARTS = PARTS[-1:]
 
 
 GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 50, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
@@ -77,16 +78,17 @@ class TaskState:
         st = self.status or {}
         if st.get("state") != "idle" or st.get("result") not in ("중단", "오류") or part_of(st.get("phase")) == "pour":      # 붓기는 이어 하면 두 번 붓게 됨
             return []
-        part = part_of(st.get("phase"))
-        if part == "wipe":                          # 닦기는 따로 하는 일 (웹·터미널에서 시작한 것): 닦기만 다시
-            return ["wipe"]
         keys = [k for k, _ in MIX_PARTS]
+        part = part_of(st.get("phase"))
+        if part == "wipe":                                      # 닦기는 따로 하는 일: 닦기만 다시
+            return ["wipe"]
         return keys[keys.index(part):] if part else []
 
     def buttons(self, now, unlocked, robot_state, parts):
         idle = self.alive(now) and not self.running(now)
         ready = bool(unlocked and idle and robot_state == "STANDBY")
         return {"start": bool(ready and parts),
+                "wipe": ready,                                    # 닦기는 컵이 필요 없다
                 "restart": bool(ready and self.restart_parts()),
                 "stop": self.running(now),                        # 멈추는 것은 잠겨 있어도 됨
                 "resume": bool(unlocked and self.waiting(now))}

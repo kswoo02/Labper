@@ -45,7 +45,7 @@ from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, MIX_PARTS, PARTS, PIC
 import alarm_text
 
 BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
-STRIP = (("check", "통 확인"),) + MIX_PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료)
+STRIP = (("check", "통 확인"),) + MIX_PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료). 닦기는 따로라 없음
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
 LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 웹 서버에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
@@ -375,19 +375,21 @@ class MainWindow(QMainWindow):
         self.lbl_pick_sum = label("", "cap"); self.lbl_pick_sum.hide(); lay.addWidget(self.lbl_pick_sum)
         lay.addSpacing(6); lay.addWidget(h_rule()); lay.addSpacing(4)
         self.btn_task_start = button("작업 시작", "go", tip="잠금을 풀고 로봇이 대기 상태일 때 누를 수 있습니다")
+        self.btn_task_wipe = button("바닥 닦기", "outline", tip="걸레로 바닥만 닦습니다 (컵을 고르지 않아도 됩니다)")
         self.btn_task_resume = button("복구하고 이어서", "warn", tip="충돌 등으로 멈춘 작업을 이어서 합니다")
         self.btn_task_restart = button("남은 부분 이어서", "warn", tip="중단·오류로 끝난 작업을 멈춘 부분의 처음부터 다시 합니다")
         self.btn_task_stop = button("작업 중단", "outline", tip="도는 작업을 멈추고 끝냅니다 (잠금과 무관)")
         self.btn_task_restart.clicked.connect(self._task_restart)
         self.btn_task_start.clicked.connect(self._task_start)
+        self.btn_task_wipe.clicked.connect(self._task_wipe)
         self.btn_task_resume.clicked.connect(self._task_resume)
         self.btn_task_stop.clicked.connect(self._task_stop)
-        for b in (self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
+        for b in (self.btn_task_start, self.btn_task_wipe, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
             b.setMinimumHeight(44); lay.addWidget(b)            # 좁은 칸이라 세로로 쌓는다 (칸 너비를 꽉 채움)
         self.lbl_task = label("", "cap", wrap=True); self.lbl_task.setMinimumHeight(22); lay.addWidget(self.lbl_task)      # 못 누르는 이유 (버튼 아래)
 
     def _parts(self):
-        return [k for k, _ in MIX_PARTS]      # 늘 전체 과정 (통 확인 ~ 건네기). 닦기는 빼고 (12-18 사용자: 건네기하고 끝)
+        return [k for k, _ in MIX_PARTS]      # 혼합 과정 (닦기는 '바닥 닦기' 버튼으로 따로, 웹과 같게 12-18 사용자)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -395,7 +397,7 @@ class MainWindow(QMainWindow):
         if compact != getattr(self, "_compact", None):
             self._compact = compact
             slim = "min-height: 38px; padding: 0 16px;" if compact else ""             # 작업·컵 버튼 높이도 줄인다
-            for b in (*self.pick_btn.values(), self.btn_task_start, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
+            for b in (*self.pick_btn.values(), self.btn_task_start, self.btn_task_wipe, self.btn_task_resume, self.btn_task_restart, self.btn_task_stop):
                 b.setStyleSheet(slim)
 
     def _task_buttons(self):
@@ -404,6 +406,7 @@ class MainWindow(QMainWindow):
     def _update_task(self):
         b = self._task_buttons()
         self.btn_task_start.setEnabled(b["start"])
+        self.btn_task_wipe.setEnabled(b["wipe"])
         self.btn_task_resume.setEnabled(b["resume"])
         self.btn_task_restart.setEnabled(b["restart"])
         self.btn_task_stop.setEnabled(b["stop"])
@@ -443,6 +446,17 @@ class MainWindow(QMainWindow):
             return
         self.add_log("INFO", f"작업 시작: {names}", "command")
         cmd = start_command(uuid.uuid4().hex, parts, self._grams(), bottles)
+        self._command(lambda: self.req_task.emit(cmd))
+
+    def _task_wipe(self):
+        if not self._confirm("바닥 닦기", "걸레로 바닥을 닦습니다.\n\n확인을 누르면 로봇과 그리퍼가 바로 움직이기 시작해 끝까지 갑니다.\n"
+                             "걸레 자리와 닦는 범위가 비었는지 확인하고 비상정지 버튼에 손을 두세요.", "시작"):
+            return
+        if not self._task_buttons()["wipe"]:                     # 확인 창이 떠 있는 동안 상태가 바뀜
+            self.add_log("WARN", "지금은 바닥을 닦을 수 없습니다")
+            return
+        self.add_log("INFO", "작업 시작: 바닥 닦기", "command")
+        cmd = start_command(uuid.uuid4().hex, ["wipe"], {}, "")
         self._command(lambda: self.req_task.emit(cmd))
 
     def _grams(self):

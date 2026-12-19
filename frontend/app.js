@@ -86,12 +86,15 @@ function setHero(state, now, sub) {
 // 붓는 양(병에서 덜어 낼 g): 고치는 중(포커스)에는 서버 값으로 덮지 않는다. 범위 밖이면 되돌리고 이유를 보여 준다
 const GOAL_IN = { a: $("goal-a"), b: $("goal-b"), c: $("goal-c") };
 let goalError = "";
+// 범위 밖(50 g 미만 등)이거나 빈 값이면 true. 타이핑 중에도 바로 경고하고 시작을 막는다 (12-18 사용자: 50 g 미만은 경고 + 입력 불가)
+const goalBad = (input) => { const g = Number(input.value), [lo, hi] = snap.goal_range; return input.value === "" || !(g >= lo && g <= hi); };
 for (const [k, input] of Object.entries(GOAL_IN)) {
+  input.oninput = () => { if (snap) { goalError = goalBad(input) ? `${k.toUpperCase()} 컵은 ${snap.goal_range[0]}~${snap.goal_range[1]} g 로 정하세요` : ""; renderControls(); } };
   input.onchange = () => {
     if (!snap) return;
     const g = Number(input.value), [lo, hi] = snap.goal_range;
-    if (input.value === "" || !(g >= lo && g <= hi)) {
-      goalError = `${k.toUpperCase()} 컵: ${input.value || "빈 값"} 은 넣을 수 없어 ${snap.goals[k]} g 으로 되돌렸습니다 (${lo}~${hi} g)`;
+    if (goalBad(input)) {
+      goalError = `${k.toUpperCase()} 컵은 ${lo}~${hi} g 로 정하세요 (${snap.goals[k]} g 으로 되돌림)`;
       input.value = snap.goals[k];
     } else {
       goalError = "";
@@ -128,11 +131,13 @@ function renderControls() {
   for (const [k, input] of Object.entries(GOAL_IN)) {
     input.min = lo; input.max = hi; input.disabled = !editable; input.parentElement.hidden = !snap.picked.includes(k);
     if (document.activeElement !== input) input.value = snap.goals[k];
+    input.parentElement.classList.toggle("bad", !input.parentElement.hidden && goalBad(input));
   }
+  const goalInvalid = Object.values(GOAL_IN).some((i) => !i.parentElement.hidden && goalBad(i));
   for (const btn of PICK_BTNS) { btn.setAttribute("aria-pressed", String(snap.picked.includes(btn.dataset.bottle))); btn.disabled = !editable; }
   $("goal-hint").textContent = goalError || (needPick() > 0 ? `부을 컵을 ${needPick()}개 더 누르세요` : "") || `컵에서 쏟을 양 (${lo}~${hi} g)`;
   $("goal-hint").classList.toggle("bad", !!goalError);
-  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner || !snap.robot_ready;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
+  $("start").disabled = snap.state !== "ready" || !!snap.external || !!snap.missing || !snap.runner || !snap.robot_ready || goalInvalid;      // 다른 작업 중이거나 실행 노드가 없으면 시작할 수 없다
   $("start").title = snap.external ? "다른 작업이 로봇을 움직이는 중입니다. 끝난 뒤에 시작하세요" : "";
   $("wipe").disabled = $("start").disabled;                                              // 바닥 닦기 (12-17): 시작과 같은 때만 누를 수 있다
   $("wipe").hidden = !!snap.waiting;

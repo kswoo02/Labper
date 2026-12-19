@@ -18,7 +18,7 @@ def state(status, now=100.0):
 
 def test_nothing_enabled_without_runner():
     t = TaskState()
-    assert t.buttons(100.0, True, "STANDBY", ["pour"]) == {"start": False, "stop": False, "resume": False, "restart": False}
+    assert t.buttons(100.0, True, "STANDBY", ["pour"]) == {"start": False, "wipe": False, "stop": False, "resume": False, "restart": False}
     assert "실행 노드" in t.line(100.0)
     assert not any(state(RUN).buttons(200.0, True, "STANDBY", ["pour"]).values())   # 상태가 끊기면 다시 끔
 
@@ -108,7 +108,7 @@ def test_start_command_is_accepted_by_web_runner():
 
 def test_restart_parts_start_from_the_part_that_ended():
     ended = lambda phase, result="중단": state(dict(IDLE, result=result, phase=phase)).restart_parts()
-    assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake", "hand"]
+    assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake", "hand"]      # 닦기는 따로 (웹과 같게, 12-18 사용자)
     assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == []      # 이어 하면 두 번 붓게 됨 (12-19)
     assert ended("lid_10 통 위로 이동") == ["lid", "shake", "hand"]
     assert ended("shake_3 올라가기") == ["shake", "hand"]
@@ -164,3 +164,18 @@ def test_run_tracker_logs_start_each_step_and_end_with_reason():
 def test_stopped_while_pouring_tells_to_start_over():
     assert "통을 비우고 새로 시작" in state(dict(IDLE, result="오류", phase="9 붓기")).line(100.0)
     assert "지난 결과: 중단" in state(dict(IDLE, result="중단", phase="lid_2 x")).line(100.0)
+
+
+def test_wipe_button_needs_no_cups_but_the_same_other_conditions():
+    """바닥 닦기는 혼합 시작과 따로: 컵(부분 목록)이 없어도 되고, 잠금·대기 상태·작업 없음은 같다"""
+    t = state(IDLE)
+    assert t.buttons(100.0, True, "STANDBY", [])["wipe"]
+    assert not t.buttons(100.0, False, "STANDBY", [])["wipe"]
+    assert not t.buttons(100.0, True, "SAFE_STOP", [])["wipe"]
+    assert not state(RUN).buttons(100.0, True, "STANDBY", [])["wipe"]
+
+
+def test_mix_and_wipe_parts_are_separate():
+    from task_control import MIX_PARTS, WIPE_PARTS
+    assert [k for k, _ in MIX_PARTS] == ["open", "pour", "lid", "shake", "hand"]
+    assert [k for k, _ in WIPE_PARTS] == ["wipe"]
