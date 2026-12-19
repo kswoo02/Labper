@@ -319,3 +319,52 @@ def test_program_exits_when_the_runner_is_gone(tmp_path):
     proc = r.proc
     r.link.sock.close()
     assert proc.wait(timeout=3) == 0
+
+
+def remembered(tmp_path, r):
+    return Runner(r.command, str(tmp_path / "last.json"))
+
+
+def test_last_job_is_remembered_after_the_runner_is_restarted(tmp_path, monkeypatch):
+    r = make(tmp_path, 100, monkeypatch)
+    r.memory = str(tmp_path / "last.json")
+    start(r)
+    r.on_run({"run": "q", "event": "alive", "phase": "lid_3 이동"})
+    crashed = remembered(tmp_path, r).status()                          # 작업 중에 web_runner 가 죽었다 켜짐
+    assert (crashed["state"], crashed["id"], crashed["result"], crashed["phase"]) == ("idle", "a", "오류", "lid_3 이동")
+    r.stop()
+    wait_idle(r)
+    assert remembered(tmp_path, r).status()["result"] == "중단"
+    import json
+    old = json.loads((tmp_path / "last.json").read_text())
+    (tmp_path / "last.json").write_text(json.dumps({**old, "at": time.time() - 7200}))
+    assert remembered(tmp_path, r).status()["result"] == ""              # 오래된 것은 잊음
+    for bad in ("", "[]", "{}"):
+        (tmp_path / "last.json").write_text(bad)
+        assert remembered(tmp_path, r).status()["phase"] == ""           # 깨진 파일에도 켜짐
+
+
+def test_job_stops_the_robot_when_the_runner_dies(tmp_path, monkeypatch):
+    """web_runner 가 강제로 꺼진 것처럼 소켓만 끊음"""
+    log = tmp_path / "out.txt"
+    monkeypatch.setenv("FAKE_TICKS", "100")
+    r = make(tmp_path)
+    script = tmp_path / "fake.py"
+    script.write_text(script.read_text(encoding="utf-8").replace('print("정지 처리함", flush=True)', 'open(%r, "w").write("stop")' % str(log)), encoding="utf-8")
+    start(r)
+    time.sleep(0.6)
+    proc = r.proc
+    t = time.time()
+    r.link.sock.shutdown(2)
+    proc.wait(timeout=4)
+    assert log.read_text() == "stop" and time.time() - t < 2
+
+
+def test_hung_job_ends_itself_when_the_runner_dies(tmp_path, monkeypatch):
+    r = make(tmp_path)
+    script = tmp_path / "fake.py"
+    script.write_text(script.read_text(encoding="utf-8").replace("job_worker.serve(job)", "job_worker.LOST_S = 0.4; job_worker.serve(job)"), encoding="utf-8")
+    start(r, parts=("shake",))
+    time.sleep(0.6)
+    r.link.sock.shutdown(2)
+    assert r.proc.wait(timeout=4) == 1

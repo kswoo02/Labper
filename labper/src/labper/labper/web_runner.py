@@ -38,6 +38,7 @@ GOAL_MIN, GOAL_MAX = 50, 150     # full_process 가 받는 컵마다 쏟는 양 
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
 ACTION, RESUME_SRV = "/labper/run_process", "/labper/resume_run"    # labper/runner_client.py 와 같은 이름
 STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
+MEMORY_S = 3600.0        # 껐다 켰을 때 이만큼 지난 작업까지만 이어 하게 함
 RESPAWN_S = 3.0          # 실행기가 자꾸 죽어도 이보다 자주 새로 켜지 않음
 KILLED = "!! 중단에 답이 없어 프로그램을 강제로 끔: 로봇이 멈췄는지 직접 볼 것"
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
@@ -46,8 +47,9 @@ OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 �
 class Runner:
     """ROS 를 모르는 실행 관리. on_command / on_run / poll 을 부르고 status() 를 읽는다."""
 
-    def __init__(self, command=COMMAND):
-        self.command = list(command)
+    def __init__(self, command=COMMAND, memory=None):
+        """memory: 마지막 작업을 적어 두는 파일. 이 노드를 껐다 켜도 남은 부분을 이어 할 수 있게 함"""
+        self.command, self.memory = list(command), memory
         self.proc, self.link, self.reader = None, None, None   # 상주 실행기 (job_worker)
         self.running, self.seq, self.next_spawn = False, 0, 0.0
         self.id = self.result = self.message = self.phase = ""
@@ -55,6 +57,33 @@ class Runner:
         self.other = ("", 0.0)
         self.control = None                              # 작업이 이어서 하기를 기다리는 통로 (resume 으로 시작했을 때만)
         self.stopped_ids = collections.deque(maxlen=20)  # 중단된 작업 번호: 시작이 중단보다 늦게 닿아도 시작하지 않음
+        self._recall()
+
+    def _remember(self):
+        if not self.memory:
+            return
+        try:
+            with open(self.memory + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"at": time.time(), "running": self.running, "id": self.id, "result": self.result, "message": self.message,
+                           "phase": self.phase}, f, ensure_ascii=False)
+            os.replace(self.memory + ".tmp", self.memory)
+        except OSError as e:
+            print(f"마지막 작업을 적지 못함: {e}", flush=True)
+
+    def _recall(self):
+        """지난번에 켜져 있을 때의 마지막 작업. 오래됐으면 그 사이 책상이 바뀌었을 수 있어 잊음"""
+        try:
+            with open(self.memory or "", encoding="utf-8") as f:
+                m = json.load(f)
+            if not 0 <= time.time() - m["at"] <= MEMORY_S:
+                return
+            self.id, self.result, self.message, self.phase = (str(m[k]) for k in ("id", "result", "message", "phase"))
+            if m["running"]:                              # 작업 중에 이 노드가 꺼졌음
+                self.result, self.message = "오류", "작업 중에 실행 노드가 꺼짐"
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"마지막 작업을 읽지 못함: {e}", flush=True)
 
     def on_command(self, cmd):
         t = cmd.get("type")
@@ -70,7 +99,10 @@ class Runner:
     def on_run(self, msg):
         """/labper/run: 내가 시킨 작업이면 단계 이름을 전하고, 아니면 다른 프로그램이 도는 중으로 기억함."""
         if self.running:
-            self.phase = msg.get("phase") or self.phase
+            phase = msg.get("phase") or self.phase
+            if phase != self.phase:
+                self.phase = phase
+                self._remember()
         elif msg.get("event") == "end":
             self.other = ("", 0.0)
         else:
@@ -115,6 +147,7 @@ class Runner:
             return self._refuse(rid, f"실행하지 못함: {e}")
         self.id, self.result, self.message, self.phase, self.stopping, self.killed = rid, "", "", "", False, False
         self.running = True
+        self._remember()
 
     def _worker(self):
         """상주 실행기가 없으면 켬 (처음, 죽었을 때, 강제로 끈 뒤)"""
@@ -183,6 +216,7 @@ class Runner:
         self.message = " / ".join(tail)
         self.running = False
         self._close_control()
+        self._remember()
         return True
 
     def poll(self):
@@ -318,7 +352,9 @@ def main():
     node = rclpy.create_node("labper_web_runner")
     log = open_log()
     result = "오류"
-    runner = Runner()
+    from labper import run_log
+    os.makedirs(run_log.LOG_DIR, exist_ok=True)
+    runner = Runner(memory=os.path.join(run_log.LOG_DIR, "last_run.json"))
     pub = node.create_publisher(String, STATE_TOPIC, 10)
 
     def publish():

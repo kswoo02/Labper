@@ -6,7 +6,7 @@ web_runner 와는 켤 때 물려받은 소켓으로 말함 (한 줄에 JSON 하�
   받음  {"type": "run", "seq": 번호, "args": ["nonstop", "part=open", ..], "control": 이어서 하기 통로 또는 null}
         {"type": "stop", "seq": 번호}     시작하기 전에 온 중단을 놓치지 않으려고. 도는 중의 중단은 SIGINT
   보냄  {"event": "ready"}   {"event": "end", "seq": 번호, "code": 0 이면 완료, "tail": [마지막 화면 글]}
-소켓이 끊기면(web_runner 가 꺼짐) 하던 작업을 마친 뒤 끝남.
+소켓이 끊기면(web_runner 가 꺼짐) 하던 작업을 중단해 로봇을 멈추고 끝남 (12-19 사용자. 멈춰 줄 쪽이 없는 채로 움직이지 않게).
 
 작업이 끝날 때마다 바뀐 설정을 처음 값으로 되돌림 (State): 새로 띄운 것과 같은 상태에서 다음 작업을 시작하려는 것."""
 import builtins
@@ -18,9 +18,11 @@ import select
 import signal
 import socket
 import sys
+import threading
 import traceback
 
 ENV_FD = "LABPER_JOB_FD"
+LOST_S = 15.0                   # web_runner 가 꺼진 뒤 이만큼 지나도 작업이 안 멈추면 프로그램을 끔 (web_runner 의 STOP_S 와 같음)
 TAIL = 6                        # 결과에 붙이는 마지막 화면 글 줄 수
 PLAIN = (bool, int, float, str, bytes, type(None))
 PARTS = ("collision", "cup_pour", "cup_shape", "full_fast", "full_process", "handback", "handover", "lid_close", "lid_open", "link",
@@ -148,6 +150,21 @@ class Link:
         return False
 
 
+def watch(sock, done):
+    """작업 중에 소켓이 끊기면 주 스레드에 중단(SIGINT)을 냄. done: 작업이 끝나면 켜지는 Event"""
+    p = select.poll()
+    p.register(sock, select.POLLRDHUP)                   # 글이 온 것으로는 깨지 않음
+    while not done.is_set():
+        if not p.poll(200):
+            continue
+        print("!! web_runner 가 꺼짐: 작업을 중단하고 로봇을 멈춤", flush=True)
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        if not done.wait(LOST_S):
+            print("!! 중단에 답이 없어 프로그램을 끔: 로봇이 멈췄는지 직접 볼 것", flush=True)
+            os._exit(1)
+        return
+
+
 def run_job(job, args, stopper, stopped):
     """작업 하나. 반환: (끝난 값, 마지막 화면 글). 작업이 낸 어떤 오류에도 실행기는 살아 있음"""
     keep = sys.argv, sys.stdout, builtins.input
@@ -191,7 +208,15 @@ def serve(job, restore=lambda: None, healthy=lambda: True):
         os.environ.pop(control.ENV, None)
         if msg.get("control"):
             os.environ[control.ENV] = msg["control"]
-        code, tail = run_job(job, msg["args"], stopper, lambda: link.stopped(msg["seq"]))
+        done = threading.Event()
+
+        def stopped():                                   # 시작 직전에 불림: 이때부터 끊김을 지켜봄
+            threading.Thread(target=watch, args=(link.sock, done), name="watch", daemon=True).start()
+            return link.stopped(msg["seq"])
+        try:
+            code, tail = run_job(job, msg["args"], stopper, stopped)
+        finally:
+            done.set()
         os.environ.pop(control.ENV, None)
         ok = healthy()
         try:

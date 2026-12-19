@@ -27,7 +27,7 @@ from history import History, HistoryError
 from run_status import PART_LABEL, describe
 from signals import Signals
 from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
-                      restart_parts)
+                      part_of, restart_parts)
 from robot import DsrDriver
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -366,7 +366,7 @@ class Labper:
                 self._set("error", self._refusal_text(detail))
             else:
                 print(f"[server] 실행 노드의 작업이 {result}으로 끝남: {detail}", flush=True)      # 긴 출력은 서버 로그에만
-                self._set("error", self._failure_text(result, detail))
+                self._set("error", self._failure_text(result, detail, part_of(st.get("phase"))))
 
     def _adopt_other_run(self):
         """HMI·터미널처럼 웹이 아닌 곳에서 시작한 실행이 돌면 웹도 '동작 중' 으로 따라간다 (실행 노드 id 가 우리 것이 아닐 때).
@@ -384,11 +384,13 @@ class Labper:
     SHORT_RESULT = {"중단": "작업을 중단했습니다", "오류": "작업이 오류로 멈췄습니다"}
 
     @staticmethod
-    def _failure_text(result, detail):
+    def _failure_text(result, detail, part=None):
         """중단·오류로 끝났을 때 화면에 보일 짧은 문구. 실행 노드가 보낸 마지막 출력 줄(detail)은 길고 내부 말이 섞여 있어 화면에 안 쓴다.
         로봇이 멈췄는지 확인하지 못했다는 말만은 안전과 관계되니 '비상정지를 누르세요' 로 꼭 알린다."""
         head = "그리퍼가 물건을 잡고 있습니다" if "그리퍼가 무언가를 잡고" in detail else Labper.SHORT_RESULT.get(result, "작업이 멈췄습니다")
-        return f"{head} · 비상정지를 누르세요" if "정지를 확인하지 못함" in detail else head
+        if "정지를 확인하지 못함" in detail:
+            return f"{head} · 비상정지를 누르세요"
+        return f"{head} · 통을 비우고 새로 시작하세요" if part == "pour" else head       # 이어 하면 두 번 붓게 된다
 
     @staticmethod
     def _refusal_text(detail):

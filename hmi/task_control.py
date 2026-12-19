@@ -75,7 +75,7 @@ class TaskState:
     def restart_parts(self):
         """중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 []."""
         st = self.status or {}
-        if st.get("state") != "idle" or st.get("result") not in ("중단", "오류"):
+        if st.get("state") != "idle" or st.get("result") not in ("중단", "오류") or part_of(st.get("phase")) == "pour":      # 붓기는 이어 하면 두 번 붓게 됨
             return []
         part = part_of(st.get("phase"))
         if part == "wipe":                          # 닦기는 따로 하는 일 (웹·터미널에서 시작한 것): 닦기만 다시
@@ -98,4 +98,7 @@ class TaskState:
             return f"멈춤 · 복구를 기다림: {self.status.get('wait_what', '')}"
         if self.running(now):
             return "작업 실행 중"
-        return "시작할 수 있음" + (f" · 지난 결과: {self.status['result']}" if self.status.get("result") else "")
+        st = self.status
+        if st.get("result") in ("중단", "오류") and part_of(st.get("phase")) == "pour":
+            return f"붓기에서 {st['result']} · 통을 비우고 새로 시작하세요"
+        return "시작할 수 있음" + (f" · 지난 결과: {st['result']}" if st.get("result") else "")

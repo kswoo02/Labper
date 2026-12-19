@@ -109,7 +109,7 @@ def test_start_command_is_accepted_by_web_runner():
 def test_restart_parts_start_from_the_part_that_ended():
     ended = lambda phase, result="중단": state(dict(IDLE, result=result, phase=phase)).restart_parts()
     assert ended("open 뚜껑 열고 내려놓기") == ["open", "pour", "lid", "shake", "hand"]
-    assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == ["pour", "lid", "shake", "hand"]
+    assert ended("7 그 자리에서 240 mm 들기, 무게 재기", "오류") == []      # 이어 하면 두 번 붓게 됨 (12-19)
     assert ended("lid_10 통 위로 이동") == ["lid", "shake", "hand"]
     assert ended("shake_3 올라가기") == ["shake", "hand"]
     assert ended("handover 건네는 자리로 내밀기") == ["hand"]
@@ -159,3 +159,8 @@ def test_run_tracker_logs_start_each_step_and_end_with_reason():
     r.on_message(json.dumps({"run": "r3", "event": "alive", "name": "full_process", "phase": "2 뚜껑"}), now=1.0)
     r.take_events(); r.snapshot(now=100.0)
     assert r.take_events()[0][0] == "WARN"                                         # 신호가 끊기면 경고
+
+
+def test_stopped_while_pouring_tells_to_start_over():
+    assert "통을 비우고 새로 시작" in state(dict(IDLE, result="오류", phase="9 붓기")).line(100.0)
+    assert "지난 결과: 중단" in state(dict(IDLE, result="중단", phase="lid_2 x")).line(100.0)

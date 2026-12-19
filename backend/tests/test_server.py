@@ -342,9 +342,18 @@ def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
     assert app.driver.sent == [] and app.state == "ready"
 
 
-def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
-    app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
-    assert app.snapshot()["restart"] == ["pour", "lid", "shake", "hand"]
+def test_restart_is_not_offered_after_pour_because_it_would_pour_twice(app):
+    app.handle({"type": "start"})
+    app.driver.runner = {"state": "idle", "id": app.run_id, "result": "중단", "phase": "9 붓기 위치로", "message": ""}
+    app.follow_run()
+    assert app.snapshot()["restart"] == [] and "통을 비우고 새로 시작" in app.snapshot()["message"]
+    app.handle({"type": "restart"})
+    assert len(app.driver.sent) == 1
+
+
+def test_restart_needs_the_runner_idle(app, monkeypatch):
+    app.driver.runner = {"state": "idle", "result": "오류", "phase": "lid_3 이동"}
+    assert app.snapshot()["restart"] == ["lid", "shake", "hand"]
     monkeypatch.setattr(app.signals, "external", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
     assert app.snapshot()["restart"] == []
 

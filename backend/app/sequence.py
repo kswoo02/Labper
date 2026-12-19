@@ -28,10 +28,13 @@ def part_of(phase):
 
 
 def restart_parts(status):
-    """실행 노드 상태 -> 중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 []."""
+    """실행 노드 상태 -> 중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 [].
+    붓기에서 끝났으면 []: 이미 부은 양을 몰라 목표량을 또 붓게 된다 (12-19 사용자). 통을 비우고 새로 시작해야 한다."""
     if not status or status.get("state") != "idle" or status.get("result") not in ("중단", "오류"):
         return []
     part = part_of(status.get("phase"))
+    if part == "pour":
+        return []
     if part == "wipe":                              # 닦기는 따로 하는 일: 닦기만 다시
         return list(WIPE_PARTS)
     return list(MIX_PARTS[MIX_PARTS.index(part):]) if part else []
