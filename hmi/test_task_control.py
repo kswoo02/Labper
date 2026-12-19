@@ -62,15 +62,13 @@ def test_first_status_reports_waiting_but_not_old_result():
 
 
 class Store:
-    enabled, cfg = True, {"bucket": "rd2-runs"}
-
     def __init__(self, fail=False):
         self.calls, self.fail = [], fail
 
-    def _call(self, *args, timeout=30):
+    def put_log(self, path, timeout=30):
         if self.fail:
             raise RuntimeError("접속 실패")
-        self.calls.append(args)
+        self.calls.append(path)
 
 
 def test_log_file_appends_and_uploads_only_when_changed(tmp_path):
@@ -80,7 +78,7 @@ def test_log_file_appends_and_uploads_only_when_changed(tmp_path):
     f.write("WARN", "command", "서보 켜기", when=datetime(2026, 12, 14, 9, 1, 2))
     assert open(f.path, encoding="utf-8").read() == "2026-12-14 09:01:02\tWARN\tcommand\t서보 켜기\n"
     assert f.upload(s) is True
-    assert s.calls == [("cp", "--quiet", f.path, "rd2/rd2-runs/hmi_logs/hmi_20261214_090000.log")]
+    assert s.calls == [f.path] and os.path.basename(f.path) == "hmi_20261214_090000.log"
     assert f.upload(s) is False and len(s.calls) == 1
 
 

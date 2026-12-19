@@ -1,15 +1,16 @@
 """컵으로 붓기(cup_pour) 기록을 읽는다. 읽기 전용이고 Qt 를 쓰지 않는다(시험하기 쉽게).
 
-데이터: PostgreSQL csv_rows 표(RD2_PG_URL 이 있고 psycopg2 가 있을 때, 모든 PC 의 기록)를 먼저 보고,
+데이터: 웹 서버(GET /api/cup-pours, 모든 PC 의 기록)를 먼저 보고,
         안 되면 이 PC 의 labper/logs/cup_pour*.csv 를 읽는다. 어느 쪽이든 실패해도 빈 결과를 돌려준다 (화면이 죽으면 안 됨).
 CSV 는 시기마다 칸이 조금 달라서(cup_pour.csv ~ cup_pour6.csv) 이름을 맞춰 한 모양으로 바꾼다.
 """
 import csv
 import glob
-import json
 import os
 import re
 import socket
+
+from runs_store import RunStore, RunStoreError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -59,53 +60,30 @@ def _from_csv():
     return steps
 
 
-def _from_pg():
-    """PostgreSQL csv_rows 에서. 접속 주소·드라이버가 없거나 안 붙으면 None"""
-    url = os.environ.get("RD2_PG_URL")
-    if url is None:                                       # 환경변수가 아예 없을 때만 .env 를 봄 (빈 값 = 일부러 끔)
-        try:
-            for line in open(os.path.join(REPO, ".env"), encoding="utf-8"):
-                m = re.match(r"\s*(?:export\s+)?RD2_PG_URL\s*=\s*(.*?)\s*$", line)
-                if m:
-                    url = m.group(1).strip("'\"")
-        except OSError:
-            pass
-    if not url:
-        return None
+def _from_server():
+    """웹 서버가 모아 둔 모든 PC 의 기록. 서버가 꺼졌거나 데이터베이스가 안 되면 None"""
     try:
-        try:
-            import psycopg2 as drv
-        except ImportError:
-            import psycopg as drv
-        con = drv.connect(url, connect_timeout=3)
-    except Exception:
+        out = []
+        for r in RunStore().json("/api/cup-pours")["rows"]:
+            s = normalize(r["row"])
+            if s:
+                s.update(pc=r["pc"], file=r["file"] + ".csv")
+                out.append(s)
+        return out
+    except (RunStoreError, KeyError, TypeError, AttributeError):
         return None
-    try:
-        with con.cursor() as cur:
-            cur.execute("select pc, file, row from csv_rows where file ~ '^cup_pour[0-9]*$' order by pc, file, saved_at")
-            out = []
-            for pc, file, row in cur.fetchall():
-                s = normalize(row if isinstance(row, dict) else json.loads(row))
-                if s:
-                    s.update(pc=pc, file=file + ".csv")
-                    out.append(s)
-            return out
-    except Exception:
-        return None
-    finally:
-        con.close()
 
 
 def load_steps():
-    """(단계 목록, 출처 글). PostgreSQL 이 되면 거기서 읽고, 거기에 아직 없는 실행(아직 못 올라간 최근 것)은 이 PC 의 CSV 로 채운다.
-    PostgreSQL 이 안 되면 이 PC 의 CSV 만"""
-    pg = _from_pg()
+    """(단계 목록, 출처 글). 웹 서버가 되면 거기서 읽고, 거기에 아직 없는 실행(아직 못 올라간 최근 것)은 이 PC 의 CSV 로 채운다.
+    서버가 안 되면 이 PC 의 CSV 만"""
+    remote = _from_server()
     local = _from_csv()
-    if pg is None:
+    if remote is None:
         return local, "이 PC 의 CSV"
-    have = {s["run_id"] for s in pg}
+    have = {s["run_id"] for s in remote}
     extra = [s for s in local if s["run_id"] not in have]
-    return _dedupe(pg + extra), "PostgreSQL" + (" + 이 PC 의 CSV" if extra else "")
+    return _dedupe(remote + extra), "서버" + (" + 이 PC 의 CSV" if extra else "")
 
 
 def _dedupe(steps):

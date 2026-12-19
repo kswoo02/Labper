@@ -108,9 +108,6 @@ class RunsPage(QFrame):
 
     # ---- 목록 ----
     def refresh(self):
-        if not self.store.enabled:
-            self.status.setText("MinIO 접속 정보가 없습니다 (.env 의 RD2_S3_* 를 확인하세요)"); self.status.setStyleSheet(f"color:{RED}")
-            return
         self.btn.setEnabled(False); self.status.setText("불러오는 중..."); self.status.setStyleSheet(f"color:{MUTED}")
         self._start(self.store.list_runs, self._listed, self._list_failed)
 

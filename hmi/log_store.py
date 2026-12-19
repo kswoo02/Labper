@@ -1,10 +1,9 @@
-"""HMI 알람·로그를 파일에 남기고 MinIO 의 hmi_logs/ 에 올린다. Qt 를 모른다."""
+"""HMI 알람·로그를 파일에 남기고 웹 서버에 올린다 (서버가 저장소 hmi_logs/ 에 넣음). Qt 를 모른다."""
 import os
 import threading
 from datetime import datetime
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
-PREFIX = "hmi_logs"
 
 
 class LogFile:
@@ -29,11 +28,10 @@ class LogFile:
         """새 줄이 있을 때만 파일 전체를 올린다. 올렸으면 True."""
         with self._lock:
             n = self._lines
-            if n == self._sent or not store.enabled:
+            if n == self._sent:
                 return False
             try:
-                store._call("cp", "--quiet", self.path,
-                            f"rd2/{store.cfg['bucket']}/{PREFIX}/{os.path.basename(self.path)}", timeout=timeout)
+                store.put_log(self.path, timeout=timeout)
             except Exception as e:                   # noqa: BLE001  (RunStoreError 등: 다음에 다시)
                 self.error = f"로그 업로드 실패: {e}"
                 return False

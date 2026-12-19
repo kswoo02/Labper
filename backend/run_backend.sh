@@ -5,6 +5,7 @@ set -o pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source /opt/ros/jazzy/setup.bash
 [ -f .envrc ] && { source ./.envrc >/dev/null 2>&1 || true; }
+set -a; [ -f .env ] && . ./.env; set +a      # 지난 기록 조회에 쓰는 접속 정보 (RD2_S3_*, RD2_PG_URL). 없으면 조회만 안 됨
 unset ROS_SUPER_CLIENT                      # 이 모드에서는 서비스를 호출해도 응답을 못 받는다 (조회용 CLI 전용)
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-60}" PYTHONUNBUFFERED=1
 exec python3 backend/app/server.py --host "${LABPER_HOST:-0.0.0.0}" "$@"   # 같은 네트워크의 다른 컴퓨터도 접속. 이 PC 만 쓰려면 LABPER_HOST=127.0.0.1

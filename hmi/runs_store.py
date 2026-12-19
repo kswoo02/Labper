@@ -1,24 +1,22 @@
-"""MinIO(R_D2 전용 서버)에 올라간 실행 녹화를 읽는다. 읽기 전용이다 — 올리거나 지우지 않는다.
+"""지난 실행 녹화를 웹 서버(backend)에 물어 읽는다. 저장소(MinIO)에 직접 붙지 않는다 (12-19 바꿈: 접속 정보는 서버만 앎).
 
-백엔드 업로더(backend/app/uploader.py)와 같은 방식으로 mcli 를 부른다.
-  버킷 안 위치: runs/<YYYYMMDD>/<실행id>_<이름>_<결과>.jsonl
-  한 줄: {"t": 유닉스 시각, "joints": [rad x6], "phase": 단계(없을 수도 있음)}
-접속 정보는 환경변수 또는 저장소 .env 의 RD2_S3_ENDPOINT / BUCKET / ACCESS_KEY / SECRET_KEY.
-비밀값은 명령줄에 싣지 않고 mcli 환경변수(MC_HOST_<별칭>)로만 넘기며, 오류 문구에도 넣지 않는다.
+  GET /api/runs          저장된 실행 목록
+  GET /api/runs/<이름>   한 줄: {"t": 유닉스 시각, "joints": [rad x6], "phase": 단계(없을 수도 있음)}
+서버 주소는 환경변수 또는 저장소 .env 의 RD2_API_URL (기본 http://127.0.0.1:8000).
 이 파일은 Qt 를 쓰지 않는다(시험하기 쉽게).
 """
 import json
 import math
 import os
 import re
-import subprocess
 import threading
+import urllib.error
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
-MCLI = os.environ.get("RD2_MCLI") or os.path.expanduser("~/.cn7/minio/current/mcli")
 ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
-KEYS = ("RD2_S3_ENDPOINT", "RD2_S3_BUCKET", "RD2_S3_ACCESS_KEY", "RD2_S3_SECRET_KEY")
+DEFAULT_URL = "http://127.0.0.1:8000"
 FETCH_AT_ONCE = 6                     # 여러 실행을 받을 때 동시에 받는 수 (하나씩이면 30건에 12초, 12-16)
 KEEP_TEXTS = 60                       # 받은 기록을 이만큼 기억해 새로고침 때 다시 받지 않는다 (30건에 약 18 MB)
 _texts, _texts_lock = {}, threading.Lock()
@@ -46,24 +44,18 @@ def read_env_file(path=ENV_FILE):
     return out
 
 
-def load_config(environ=None, env_file=ENV_FILE):
-    """환경변수가 우선, 없으면 .env. 하나라도 없으면 None."""
+def setting(name, default="", environ=None, env_file=ENV_FILE):
+    """환경변수가 우선, 없으면 .env, 그것도 없으면 default."""
     environ = os.environ if environ is None else environ
-    file_vals = read_env_file(env_file)
-    vals = [environ.get(k) or file_vals.get(k) for k in KEYS]
-    return dict(zip(("endpoint", "bucket", "access", "secret"), vals)) if all(vals) else None
+    return environ.get(name) or read_env_file(env_file).get(name) or default
 
 
-def parse_ls(text):
-    """`mcli ls --recursive --json` 출력 -> 최근 것이 먼저인 실행 목록."""
+def parse_runs(entries):
+    """서버가 준 목록 [{"key","size","modified"}] -> 최근 것이 먼저인 실행 목록."""
     runs = []
-    for line in text.splitlines():
-        try:
-            o = json.loads(line)
-        except ValueError:
-            continue
+    for o in entries:
         key = o.get("key", "")
-        if o.get("type") != "file" or not key.endswith(".jsonl"):
+        if not key.endswith(".jsonl"):
             continue
         name = key.rsplit("/", 1)[-1]
         stem = name[:-6]
@@ -76,7 +68,7 @@ def parse_ls(text):
         runs.append({"key": key, "name": name, "stem": stem, "size": int(o.get("size", 0)),
                      "day": m.group(1) if m else "",
                      "result": result if result in RESULTS else "진행 중/미완료",
-                     "modified": o.get("lastModified", "")})
+                     "modified": o.get("modified", "")})
     runs.sort(key=lambda r: (r["day"], r["name"]), reverse=True)
     return runs
 
@@ -207,43 +199,46 @@ def progress_percent(profile, num, phase_elapsed):
 
 
 class RunStore:
-    def __init__(self, cfg=None, runner=subprocess.run):
-        self.cfg, self.runner = cfg if cfg is not None else load_config(), runner
+    def __init__(self, url=None, opener=urllib.request.urlopen):
+        self.url, self.opener = (url or setting("RD2_API_URL", DEFAULT_URL)).rstrip("/"), opener
 
-    @property
-    def enabled(self):
-        return bool(self.cfg)
-
-    def _call(self, *args, timeout=30):
-        if not self.cfg:
-            raise RunStoreError("MinIO 접속 정보가 없습니다 (.env 의 RD2_S3_* 를 확인하세요)")
-        if not os.path.exists(MCLI):
-            raise RunStoreError("mcli 를 찾지 못했습니다 (RD2_MCLI 또는 ~/.cn7/minio/current/mcli)")
-        u = urlsplit(self.cfg["endpoint"])
-        env = dict(os.environ)
-        env["MC_HOST_rd2"] = f"{u.scheme}://{quote(self.cfg['access'], safe='')}:{quote(self.cfg['secret'], safe='')}@{u.netloc}"
+    def request(self, path, body=None, timeout=35):
+        """서버에 묻는다. body 가 있으면 PUT. 본문(bytes)을 돌려주고, 안 되면 RunStoreError(짧은 문구)."""
+        req = urllib.request.Request(self.url + path, data=body, method="GET" if body is None else "PUT")
         try:
-            r = self.runner([MCLI, *args], env=env, capture_output=True, text=True, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise RunStoreError("MinIO 응답이 없습니다 (시간 초과)")
-        except OSError as e:
-            raise RunStoreError(f"mcli 실행 실패: {e.strerror or e}")
-        if r.returncode != 0:
-            raise RunStoreError("MinIO 에 접속하지 못했습니다 (서버·접속 정보를 확인하세요)")
-        return r.stdout
+            with self.opener(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            try:
+                text = json.loads(e.read())["message"]
+            except (ValueError, KeyError, TypeError):
+                text = f"서버가 거부했습니다 ({e.code})"
+            raise RunStoreError(text) from None
+        except OSError:                                  # 연결 안 됨·시간 초과
+            raise RunStoreError("서버에 연결하지 못했습니다") from None
+
+    def json(self, path):
+        try:
+            return json.loads(self.request(path))
+        except ValueError:
+            raise RunStoreError("서버 답을 읽지 못했습니다") from None
 
     def list_runs(self):
-        return parse_ls(self._call("ls", "--recursive", "--json", f"rd2/{self.cfg['bucket']}"))   # 키는 버킷 기준(runs/...)
+        return parse_runs(self.json("/api/runs").get("runs", []))
+
+    def put_log(self, path, timeout=20):
+        with open(path, "rb") as f:
+            self.request("/api/hmi-logs/" + quote(os.path.basename(path)), body=f.read(), timeout=timeout)
 
     def fetch_text(self, run):
         if run.get("size", 0) > MAX_BYTES:
             raise RunStoreError(f"파일이 너무 큽니다 ({run['size'] // 1024 // 1024} MB)")
-        tag = (self.cfg and self.cfg["endpoint"], run["key"], run.get("size"), run.get("modified"))     # 파일이 바뀌면 다시 받는다
+        tag = (self.url, run["key"], run.get("size"), run.get("modified"))     # 파일이 바뀌면 다시 받는다
         with _texts_lock:
             if run.get("modified") and tag in _texts:
                 _texts[tag] = _texts.pop(tag)            # 방금 쓴 것을 맨 뒤로
                 return _texts[tag]
-        text = self._call("cat", f"rd2/{self.cfg['bucket']}/{run['key']}", timeout=60)
+        text = self.request("/api/runs/" + quote(run["key"].rsplit("/", 1)[-1]), timeout=65).decode("utf-8", "replace")
         if run.get("modified"):
             with _texts_lock:
                 _texts[tag] = text
@@ -263,7 +258,7 @@ class RunStore:
 
 
 def build_profile(store, name, n=3):
-    """MinIO 의 같은 프로그램 완료 기록 최근 n 개로 단계별 평균 시간을 만든다 (느리다: 스레드에서 부를 것)."""
+    """같은 프로그램 완료 기록 최근 n 개로 단계별 평균 시간을 만든다 (느리다: 스레드에서 부를 것)."""
     runs = [r for r in store.list_runs() if r["result"] == "완료" and f"_{name}_" in r["stem"] + "_"][:n]
     return average_profile([phase_segments(store.fetch(r)) for r in runs])
 

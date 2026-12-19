@@ -13,14 +13,16 @@ import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
+from history import History, HistoryError
 from run_status import PART_LABEL, describe
 from signals import Signals
 from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
@@ -522,7 +524,38 @@ def command_routes(labper):
     return api
 
 
-def make_app(labper):
+def history_routes(history):
+    """지난 기록 조회 (HMI 가 씀). 느릴 수 있어 (파일 하나에 최대 60초) 명령이 쓰는 스레드와 다른 스레드에서 돈다."""
+    api = APIRouter(prefix="/api", dependencies=[Depends(same_origin)])
+    pool = ThreadPoolExecutor(6, thread_name_prefix="history")
+
+    async def work(fn, *args):
+        try:
+            return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+        except HistoryError as e:
+            raise Refused(str(e), e.status) from None
+
+    @api.get("/runs")
+    async def runs():
+        return {"runs": await work(history.runs)}
+
+    @api.get("/runs/{name}")
+    async def run(name: str):
+        return Response(await work(history.run, name), media_type="application/x-ndjson")
+
+    @api.get("/cup-pours")
+    async def cup_pours():
+        return {"rows": await work(history.cup_rows)}
+
+    @api.put("/hmi-logs/{name}")
+    async def hmi_log(name: str, request: Request):
+        await work(history.save_log, name, await request.body())
+        return {"ok": True}
+
+    return api
+
+
+def make_app(labper, history=None):
     app = FastAPI()
 
     @app.exception_handler(Refused)
@@ -561,6 +594,7 @@ def make_app(labper):
             labper.listeners.discard(websocket)
 
     app.include_router(command_routes(labper))
+    app.include_router(history_routes(history or History()))
 
     @app.get("/api/state")
     def state():

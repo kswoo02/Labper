@@ -1,7 +1,8 @@
-"""runs_store 시험 (MinIO 없이). 실행: cd hmi && python3 -m pytest test_runs_store.py"""
+"""runs_store 시험 (서버 없이). 실행: cd hmi && python3 -m pytest test_runs_store.py"""
 import math
 import json
-import subprocess
+import io
+import urllib.error
 
 import runs_store as rs
 
@@ -13,8 +14,21 @@ LS = "\n".join(json.dumps(o) for o in [
 ]) + "\nnot json\n"
 
 
+def parse(text):
+    """저장소 목록 글 -> 서버가 하듯 파일만 골라 parse_runs 로"""
+    out = []
+    for line in text.splitlines():
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if o.get("type") == "file":
+            out.append({"key": o["key"], "size": o.get("size", 0), "modified": o.get("lastModified", "")})
+    return rs.parse_runs(out)
+
+
 def test_parse_ls_newest_first_and_filters():
-    runs = rs.parse_ls(LS)
+    runs = parse(LS)
     assert [r["day"] for r in runs] == ["20261211", "20261210"]
     assert runs[0]["result"] == "완료" and runs[1]["result"] == "오류"
     assert runs[0]["key"].startswith("runs/")
@@ -33,28 +47,36 @@ def test_summarize():
     assert rs.summarize([])["rows"] == 0
 
 
-def test_config_missing_and_present(tmp_path):
-    assert rs.load_config({}, str(tmp_path / "none")) is None
-    env = {k: "v" for k in rs.KEYS}
-    assert rs.load_config(env, str(tmp_path / "none"))["bucket"] == "v"
+def test_setting_from_env_then_file_then_default(tmp_path):
+    f = tmp_path / "env"
+    f.write_text("RD2_API_URL='http://file:1'\n")
+    get = lambda env, path: rs.setting("RD2_API_URL", "http://default", env, str(path))
+    assert get({"RD2_API_URL": "http://env"}, f) == "http://env"
+    assert get({}, f) == "http://file:1" and get({}, tmp_path / "none") == "http://default"
 
 
-def test_secret_not_in_error_and_not_in_args(monkeypatch):
-    cfg = {"endpoint": "http://127.0.0.1:9100", "bucket": "b", "access": "AK", "secret": "TOPSECRET"}
-    seen = {}
+def test_server_errors_become_short_messages():
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 503, "x", {}, io.BytesIO('{"message": "기록을 읽지 못했습니다"}'.encode()))
 
-    def runner(cmd, env, **kw):
-        seen["cmd"], seen["env"] = cmd, env
-        return subprocess.CompletedProcess(cmd, 1, "", "TOPSECRET leaked")
-    monkeypatch.setattr(rs.os.path, "exists", lambda p: True)
-    store = rs.RunStore(cfg, runner)
-    try:
-        store.list_runs()
-        assert False
-    except rs.RunStoreError as e:
-        assert "TOPSECRET" not in str(e)
-    assert all("TOPSECRET" not in a for a in seen["cmd"])
-    assert "TOPSECRET" in seen["env"]["MC_HOST_rd2"]
+    def down(req, timeout):
+        raise urllib.error.URLError("connection refused 127.0.0.1")
+    for opener, text in ((refuse, "기록을 읽지 못했습니다"), (down, "서버에 연결하지 못했습니다")):
+        try:
+            rs.RunStore("http://x", opener).list_runs()
+            assert False
+        except rs.RunStoreError as e:
+            assert str(e) == text
+
+
+def test_run_name_is_escaped_in_the_address():
+    seen = []
+
+    def opener(req, timeout):
+        seen.append(req.full_url)
+        return io.BytesIO(b"")
+    rs.RunStore("http://x/", opener).fetch({"key": "runs/20261215/20261215_1_통 없음.jsonl"})
+    assert seen[0].startswith("http://x/api/runs/20261215_1_%") and " " not in seen[0]
 
 
 def test_parse_ls_hides_test_runs():
@@ -62,7 +84,7 @@ def test_parse_ls_hides_test_runs():
         '{"status":"success","type":"file","size":1,"key":"runs/99990101/99990101_000000_테스트_완료.jsonl"}',
         '{"status":"success","type":"file","size":1,"key":"runs/20261211/20261211_212938_67915_sig_test_완료.jsonl"}',
         '{"status":"success","type":"file","size":1,"key":"runs/20261212/20261212_101500_slot_move_완료.jsonl"}'])
-    assert [r["name"] for r in rs.parse_ls(text)] == ["20261212_101500_slot_move_완료.jsonl"]
+    assert [r["name"] for r in parse(text)] == ["20261212_101500_slot_move_완료.jsonl"]
 
 
 def test_phase_segments():
@@ -83,7 +105,7 @@ def test_parse_ls_hides_aborted_pour_and_key_move():
         '{"type":"file","size":1,"key":"runs/20261212/20261212_100100_2_pour_move_완료.jsonl"}',
         '{"type":"file","size":1,"key":"runs/20261212/20261212_100200_3_lid_open_중단.jsonl"}',
         '{"type":"file","size":1,"key":"runs/20261212/20261212_100300_4_key_move_오류.jsonl"}'])
-    assert sorted(r["name"] for r in rs.parse_ls(text)) == ["20261212_100100_2_pour_move_완료.jsonl", "20261212_100200_3_lid_open_중단.jsonl"]
+    assert sorted(r["name"] for r in parse(text)) == ["20261212_100100_2_pour_move_완료.jsonl", "20261212_100200_3_lid_open_중단.jsonl"]
 
 
 def test_run_tracker():
@@ -222,7 +244,7 @@ def test_full_process_only_keeps_full_runs_including_no_container():
         "20261215_123335_811988_full_process_통 없음", "20261215_124510_816930_full_process_중단",
         "20261212_160602_237402_full_process2_완료", "20261215_102719_765487_hyst_test_끊김",
         "20261212_131211_1234_pour_unit_완료"))
-    got = rs.full_process_only(rs.parse_ls(ls))
+    got = rs.full_process_only(parse(ls))
     assert sorted(rs.program_key(r) for r in got) == ["full_process", "full_process"]      # 없어진 full_process2 기록은 뺀다
     assert [r["result"] for r in got if "통 없음" in r["key"]] == ["통 없음"]
 
@@ -230,12 +252,12 @@ def test_full_process_only_keeps_full_runs_including_no_container():
 def test_fetch_many_gets_all_and_remembers(monkeypatch):
     calls = []
 
-    def fake(self, *args, timeout=30):
-        calls.append(args[-1])
-        return '{"t": 1, "joints": [0, 0, 0, 0, 0, 0]}'
-    monkeypatch.setattr(rs.RunStore, "_call", fake)
+    def fake(self, path, body=None, timeout=30):
+        calls.append(path)
+        return b'{"t": 1, "joints": [0, 0, 0, 0, 0, 0]}'
+    monkeypatch.setattr(rs.RunStore, "request", fake)
     monkeypatch.setattr(rs, "_texts", {})
-    s = rs.RunStore(cfg={"endpoint": "http://x", "bucket": "b", "access": "a", "secret": "s"})
+    s = rs.RunStore("http://x")
     runs = [{"key": f"runs/{i}.jsonl", "size": 1, "modified": "m"} for i in range(9)]
     assert list(s.fetch_many(runs)) == [r["key"] for r in runs] and len(calls) == 9
     s.fetch_many(runs)

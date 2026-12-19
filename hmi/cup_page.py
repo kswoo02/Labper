@@ -1,5 +1,5 @@
 """'컵 붓기' 화면: 컵으로 붓기(cup_pour)를 한 실행들과 단계별 기록을 본다. 읽기 전용이다.
-데이터: cup_store.py (PostgreSQL 이 되면 모든 PC 의 기록, 아니면 이 PC 의 CSV). 읽는 일은 느릴 수 있어 별도 스레드에서 한다."""
+데이터: cup_store.py (웹 서버가 되면 모든 PC 의 기록, 아니면 이 PC 의 CSV). 읽는 일은 느릴 수 있어 별도 스레드에서 한다."""
 from PyQt5.QtCore import Qt
 from PyQt5.QtCore import QPointF, QRectF
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen

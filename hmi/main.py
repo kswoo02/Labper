@@ -47,7 +47,7 @@ import alarm_text
 BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
 STRIP = (("check", "통 확인"),) + MIX_PARTS + (("done", "완료"),)      # 진행 목록 칸: 웹의 과정 목록과 같게 (통 확인 ~ 완료)
 PAGE_ALARM = 3             # 알람·로그 화면. 안 읽은 알람이 쌓이면 이 메뉴에 빨간 숫자가 붙는다
-LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 MinIO 에 올리는 간격 (닫을 때도 올린다)
+LOG_UPLOAD_MS = 5 * 60 * 1000   # HMI 로그를 웹 서버에 올리는 간격 (닫을 때도 올린다)
 FILTERS = ["전체", "진행 과정", "명령 이력", "정보", "경고", "오류"]
 LEVEL_KO = {"INFO": "정보", "WARN": "경고", "ERROR": "오류"}      # 화면에는 한글, 저장 파일에는 원래 영문 등급
 LOG_COLOR = {"INFO": INK, "WARN": "#8A5A00", "ERROR": RED}
@@ -347,7 +347,7 @@ class MainWindow(QMainWindow):
         self.readout = f
         col.addWidget(f)
 
-        # 최근 실행 (MinIO 에 올라간 기록 중 최근 3개)
+        # 최근 실행 (웹 서버가 가진 기록 중 최근 3개)
         f, g, st, h = card()
         head(g, st, "최근 실행")
         self.lbl_recent = label("불러오는 중...", "cap", wrap=True); self.lbl_recent.setTextFormat(Qt.RichText)
@@ -513,8 +513,6 @@ class MainWindow(QMainWindow):
         """작업이 시작되면 같은 프로그램의 지난 완료 기록 3개로 단계별 평균 시간을 만든다 (남은 시간 추정용, 스레드)."""
         self._eta_name, self._eta_profile = name, {}
         st = self._store()
-        if not st.enabled:
-            return
         job = Job(lambda: build_profile(st, name), self)
         job.done.connect(lambda prof, n=name: setattr(self, "_eta_profile", prof) if self._eta_name == n else None)
         job.failed.connect(lambda _msg: None)
@@ -522,11 +520,9 @@ class MainWindow(QMainWindow):
         self._recent_jobs.append(job); job.start()
 
     def _load_recent(self):
-        """MinIO 의 최근 실행 3개를 따로 읽어 와서 '최근 실행' 칸을 채운다 (화면을 막지 않게 스레드에서)."""
+        """웹 서버의 최근 실행 3개를 따로 읽어 와서 '최근 실행' 칸을 채운다 (화면을 막지 않게 스레드에서)."""
         if self._recent_busy:
             return
-        if not self._store().enabled:
-            self.lbl_recent.setText("기록 저장소 접속 정보가 없습니다"); return
         self._recent_busy = True
         job = Job(self._store().list_runs, self)
         def done(runs):

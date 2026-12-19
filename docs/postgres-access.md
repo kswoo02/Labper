@@ -24,4 +24,4 @@ psql "postgresql://rokey@172.24.1.217:5433/rd2" -c "select count(*) from csv_row
 
 - 파이썬 드라이버가 필요하다: `pip install --user psycopg2-binary`
 - 이미 쌓인 기록을 올리기: `ros2 run labper pg_import --check` (개수만 셈), `ros2 run labper pg_import`
-- HMI 분석 탭은 이 주소가 있으면 PostgreSQL 을 먼저 읽고, 안 되면 이 PC 의 CSV 를 읽는다.
+- HMI 분석 탭은 웹 서버(`GET /api/cup-pours`)에 물어 읽고, 안 되면 이 PC 의 CSV 를 읽는다. HMI PC 에는 이 주소가 필요 없다 (웹 서버 PC 에만). 서버가 다른 PC 면 `RD2_API_URL` 을 준다.

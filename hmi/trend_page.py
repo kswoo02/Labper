@@ -51,9 +51,6 @@ class TrendPage(QFrame):
         self.jobs.append(job); job.start()
 
     def refresh(self):
-        if not self.store.enabled:
-            self.status.setText("MinIO 접속 정보가 없습니다 (.env 의 RD2_S3_* 를 확인하세요)"); self.status.setStyleSheet(f"color:{RED}")
-            return
         self.status.setText("불러오는 중..."); self.status.setStyleSheet(f"color:{MUTED}")
         self.cache = {}
         self._start(self.store.list_runs, self._listed, self._failed)

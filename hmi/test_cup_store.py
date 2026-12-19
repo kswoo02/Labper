@@ -32,18 +32,23 @@ class CupStoreTest(unittest.TestCase):
         self.assertEqual(r1["steps"][0]["cup0"], 170.0)                  # 옛 칸 '들 때 컵(g)'
 
     def test_pg_off_falls_back_to_csv(self):
-        steps, src = cup_store.load_steps()
+        orig = cup_store._from_server
+        cup_store._from_server = lambda: None
+        try:
+            steps, src = cup_store.load_steps()
+        finally:
+            cup_store._from_server = orig
         self.assertEqual(src, "이 PC 의 CSV")
 
     def test_pg_missing_recent_run_is_filled_from_csv(self):
         pg = [{"run_id": "R1", "pc": "x", "n": 1}]
-        orig = cup_store._from_pg
-        cup_store._from_pg = lambda: pg
+        orig = cup_store._from_server
+        cup_store._from_server = lambda: pg
         try:
             steps, src = cup_store.load_steps()
         finally:
-            cup_store._from_pg = orig
-        self.assertEqual(sorted({s["run_id"] for s in steps}), ["R1", "R2"])      # R1 은 PG, R2 는 CSV 에서
+            cup_store._from_server = orig
+        self.assertEqual(sorted({s["run_id"] for s in steps}), ["R1", "R2"])      # R1 은 서버, R2 는 CSV 에서
         self.assertEqual(len([s for s in steps if s["run_id"] == "R1"]), 1)      # CSV 의 R1 은 겹쳐 넣지 않음
         self.assertIn("CSV", src)
 
@@ -51,12 +56,12 @@ class CupStoreTest(unittest.TestCase):
         a = {"run_id": "R1", "pc": "ms-06", "file": "cup_pour6.csv", "n": 1, "deg": 90.0, "est": 5.0, "poured": 7.0, "scale_g": 100.0}
         b = dict(a, pc="rokey-pc")                                     # 같은 기록이 다른 PC 이름으로도 올라감
         c = dict(a, n=2)                                              # 다른 단계는 따로
-        orig = cup_store._from_pg
-        cup_store._from_pg = lambda: [a, b, c]
+        orig = cup_store._from_server
+        cup_store._from_server = lambda: [a, b, c]
         try:
             steps, _ = cup_store.load_steps()
         finally:
-            cup_store._from_pg = orig
+            cup_store._from_server = orig
         self.assertEqual([(s["run_id"], s["n"]) for s in steps if s["run_id"] == "R1"], [("R1", 1), ("R1", 2)])
 
 
