@@ -107,19 +107,18 @@ def test_bad_parts_are_refused_and_phase_is_forwarded(tmp_path):
 
 
 FAKE_WAIT = """
-import os, sys, time
-path = os.environ.get("LABPER_RESUME_FILE")
-if not path:
+import os, sys
+sys.path.insert(0, %r)
+from labper import control
+if not os.environ.get(control.ENV):
     print("복구 답을 받을 길 없음", flush=True); sys.exit(1)
 try:
-    print("[RESUME_WAIT] 관절 이동", flush=True)
-    while not os.path.exists(path):
-        time.sleep(0.05)
-    os.remove(path)
-    print("복구됨", flush=True)
+    for what in ("관절 이동", "붓기")[:int(os.environ.get("FAKE_WAITS", "1"))]:
+        control.wait_resume(what)
+        print("복구됨", flush=True)
 except KeyboardInterrupt:
     sys.exit(1)
-"""
+""" % os.path.abspath(sys.path[0])
 
 
 def waiting_runner(tmp_path, resume=True):
@@ -148,6 +147,42 @@ def test_resume_answers_a_waiting_program(tmp_path):
     assert wait_idle(r)["result"] == "완료"
 
 
+def test_each_wait_needs_its_own_answer(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_WAITS", "2")
+    r = waiting_runner(tmp_path)
+    folder = os.path.dirname(r.control.path)
+    wait_waiting(r)
+    assert r.resume() and not r.resume()                   # 두 번 눌러도 다음 멈춤을 풀지 않음
+    assert wait_waiting(r)["wait_what"] == "붓기"
+    assert r.resume() and wait_idle(r)["result"] == "완료"
+    assert not os.path.exists(folder)                      # 임시 폴더를 남기지 않음
+
+
+def test_stop_that_arrives_before_the_start_wins(tmp_path):
+    """시작은 액션, 중단은 토픽이라 순서가 바뀌어 올 수 있다."""
+    r = make(tmp_path)
+    r.on_command({"type": "stop", "id": "late"})
+    start(r, rid="late")
+    assert r.status()["state"] == "idle" and r.status()["result"] == "거부"
+    start(r, rid="next")
+    assert wait_idle(r)["result"] == "완료"
+
+
+def test_commands_from_the_old_web_server_still_work(tmp_path):
+    """관제 PC 가 아직 main 코드일 때 보내는 그대로 (backend/app/robot.py, hmi/task_control.py)"""
+    script = tmp_path / "wait.py"
+    script.write_text(FAKE_WAIT, encoding="utf-8")
+    r = Runner([sys.executable, "-u", str(script)])
+    r.on_command({"type": "start", "id": "web-1.0", "parts": ["open", "pour", "lid", "shake", "hand"], "a": 50, "b": 80, "resume": True})
+    assert set(wait_waiting(r)) == {"state", "id", "result", "message", "phase", "waiting", "wait_what"}
+    r.on_command({"type": "resume"})
+    assert wait_idle(r)["result"] == "완료"
+    r.on_command({"type": "start", "id": "web-2.0", "parts": ["pour"], "a": 50, "resume": True})
+    wait_waiting(r)
+    r.on_command({"type": "stop"})
+    assert wait_idle(r)["result"] == "중단"
+
+
 def test_stop_while_waiting(tmp_path):
     r = waiting_runner(tmp_path)
     wait_waiting(r)
@@ -157,7 +192,7 @@ def test_stop_while_waiting(tmp_path):
 
 
 def test_start_without_resume_keeps_old_behaviour(tmp_path, monkeypatch):
-    monkeypatch.delenv("LABPER_RESUME_FILE", raising=False)
+    monkeypatch.delenv("LABPER_CONTROL", raising=False)
     r = waiting_runner(tmp_path, resume=False)
     assert wait_idle(r)["result"] == "오류"
 
@@ -166,7 +201,6 @@ def test_resume_ignored_when_not_waiting(tmp_path, monkeypatch):
     r = make(tmp_path, ticks=5, monkeypatch=monkeypatch)
     start(r)
     r.on_command({"type": "resume"})
-    assert not r.resume_path or not os.path.exists(r.resume_path)
     assert wait_idle(r)["result"] == "완료"
 
 

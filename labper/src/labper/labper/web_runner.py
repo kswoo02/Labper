@@ -6,6 +6,10 @@
 #                  c (C 자리) 도 됨. 셋 중 두 개까지
 #                  컵 무게는 받지 않음: full_test 가 든 직후 로봇이 잰 값을 씀
 #                  "resume":true 로 시작하면(HMI) 충돌 때 끝내지 않고 {"type":"resume"} 을 기다림. 없으면(웹) 예전처럼 중단
+#                  stop 에 "id" 가 있으면 그 번호는 나중에 닿아도 시작하지 않음
+#   /labper/run_process (액션 labper_msgs/RunProcess)   시작·진행·취소·결과. 시작은 "resume":true 와 같음
+#   /labper/resume_run  (서비스 labper_msgs/ResumeRun)  이어서. 지금 도는 작업의 id 여야 함
+#     위 /labper/cmd 는 중단과, 아직 옛 코드인 관제 PC 를 위해 그대로 받음. labper_msgs 가 없으면 토픽만 씀
 #   /labper/runner (보냄, String JSON)  {"state":"idle"|"running","id","result","message","phase"}  1초마다와 바뀔 때
 # 실행은 `ros2 run labper full_fast nonstop part=.. a=.. b=..` 를 그대로 부른다 (동작, 경로 검사, 기록은 원래 코드).
 # 중단은 Ctrl+C(SIGINT): full_test 가 로봇을 멈추고 끝낸다.
@@ -20,15 +24,16 @@ import json
 import os
 import signal
 import subprocess
-import tempfile
 import threading
 import time
+
+from labper import control
 
 COMMAND = ["ros2", "run", "labper", "full_fast"]     # 12-16 사용자: 웹에서도 컵 통합 실행. 17:20 작업 말고 이동은 속도 100 -> full_fast (걸레 350)
 PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")   # hand = 사람에게 건네기 (12-16 사용자)
 GOAL_MIN, GOAL_MAX = 50, 150     # full_test 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자)
 CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
-WAIT_MARK = "[RESUME_WAIT]"      # collision.wait_answer 가 내는 줄
+ACTION, RESUME_SRV = "/labper/run_process", "/labper/resume_run"    # labper/runner_client.py 와 같은 이름
 STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
 OTHER_RUN_S = 3.0        # 다른 프로그램의 진행 신호를 이 시간 안에 받았으면 시작하지 않음
 
@@ -43,13 +48,16 @@ class Runner:
         self.stopping, self.stop_at, self.killed = False, 0.0, False
         self.tail = collections.deque(maxlen=6)
         self.other = ("", 0.0)
-        self.resume_path, self.wait_what = "", None      # wait_what 이 None 이 아니면 답을 기다리는 중
+        self.control = None                              # 띄운 프로그램과의 통로 (resume 으로 시작했을 때만)
+        self.stopped_ids = collections.deque(maxlen=20)  # 중단된 작업 번호: 시작이 중단보다 늦게 닿아도 시작하지 않음
 
     def on_command(self, cmd):
         t = cmd.get("type")
         if t == "start":
             self._start(cmd)
         elif t == "stop":
+            if cmd.get("id"):
+                self.stopped_ids.append(str(cmd["id"]))
             self.stop()
         elif t == "resume":
             self.resume()
@@ -70,6 +78,8 @@ class Runner:
         rid, parts = str(cmd.get("id") or ""), cmd.get("parts")
         if self.proc:
             return                                        # 실행 중에는 새 시작을 받지 않음
+        if rid and rid in self.stopped_ids:
+            return self._refuse(rid, "이미 중단한 작업입니다")
         if not isinstance(parts, list) or not parts or any(p not in PARTS for p in parts):
             return self._refuse(rid, f"알 수 없는 부분: {parts}")
         goals = []
@@ -90,17 +100,18 @@ class Runner:
             return self._refuse(rid, f"다른 작업({name})이 도는 중입니다")
         self.tail.clear()
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-        env.pop("LABPER_RESUME_FILE", None)
-        self.resume_path, self.wait_what = "", None
-        if cmd.get("resume") is True:
-            self.resume_path = env["LABPER_RESUME_FILE"] = os.path.join(tempfile.mkdtemp(prefix="labper_"), "resume")
+        env.pop(control.ENV, None)
         try:
+            if cmd.get("resume") is True:
+                self.control = control.ControlServer()
+                env[control.ENV] = self.control.path
             self.proc = subprocess.Popen(
                 self.command + ["nonstop", "part=" + ",".join(parts)] + goals, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, errors="replace", env=env,
                 start_new_session=True,                   # 중단 신호를 ros2 run 과 그 아래 프로그램에 함께 보내려고
                 preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         except OSError as e:
+            self._close_control()
             return self._refuse(rid, f"실행하지 못함: {e}")
         self.id, self.result, self.message, self.phase, self.stopping, self.killed = rid, "", "", "", False, False
         self.reader = threading.Thread(target=self._read, args=(self.proc,), daemon=True)
@@ -109,21 +120,17 @@ class Runner:
     def _read(self, proc):
         for line in proc.stdout:
             print(line, end="", flush=True)
-            if WAIT_MARK in line:
-                self.wait_what = line.split(WAIT_MARK, 1)[1].strip()
-            elif line.strip():
+            if line.strip():
                 self.tail.append(line.strip())
 
     def resume(self):
-        """답을 기다리는 중일 때만 답함 (미리 눌러 둔 것이 다음 멈춤을 풀지 않게)"""
-        if not self.proc or self.stopping or self.wait_what is None:
-            return
-        self.wait_what = None
-        try:
-            with open(self.resume_path, "w"):
-                pass
-        except OSError as e:
-            print(f"이어서 하기 실패: {e}", flush=True)
+        """답을 기다리는 중일 때만 답함. 보냈으면 True"""
+        return bool(self.proc and not self.stopping and self.control and self.control.resume())
+
+    def _close_control(self):
+        if self.control:
+            self.control.close()
+            self.control = None
 
     def stop(self):
         if not self.proc or self.stopping or not self._alive():
@@ -153,7 +160,8 @@ class Runner:
         self.reader.join(timeout=2.0)
         self.result = "중단" if self.stopping else "완료" if self.proc.returncode == 0 else "오류"
         self.message = " / ".join(self.tail)
-        self.proc, self.wait_what = None, None
+        self.proc = None
+        self._close_control()
         return True
 
     def _alive(self):
@@ -167,9 +175,69 @@ class Runner:
             return False
 
     def status(self):
+        what = self.control.waiting if self.proc and self.control else None
         return {"state": "running" if self.proc else "idle", "id": self.id, "result": self.result,
                 "message": self.message, "phase": self.phase,
-                "waiting": self.wait_what is not None, "wait_what": self.wait_what or ""}
+                "waiting": what is not None, "wait_what": what or ""}
+
+
+class ActionFront:
+    """액션 /labper/run_process 와 서비스 /labper/resume_run 을 Runner 에 이어 줌. 모두 main 의 한 스레드에서 불림"""
+
+    def __init__(self, node, runner, publish):
+        from labper_msgs.action import RunProcess
+        from labper_msgs.srv import ResumeRun
+        from rclpy.action import ActionServer, CancelResponse, GoalResponse
+        self.runner, self.publish, self.goal, self.sent = runner, publish, None, None
+        self._Action, self._Cancel, self._Goal = RunProcess, CancelResponse, GoalResponse
+        self.server = ActionServer(node, RunProcess, ACTION, execute_callback=lambda g: RunProcess.Result(), goal_callback=self._ask,
+                                   handle_accepted_callback=self._accepted, cancel_callback=self._cancel)
+        node.create_service(ResumeRun, RESUME_SRV, self._resume)
+
+    def _ask(self, g):
+        """시작해 보고 됐을 때만 받아들임. 거부한 이유는 /labper/runner 에 나옴 (액션의 거부에는 이유 칸이 없음)"""
+        ok = False
+        try:
+            if self.runner.proc is None and len(g.cups) == len(g.grams) and all(c in ("a", "b", "c") for c in g.cups):
+                self.runner.on_command({"type": "start", "id": g.id, "parts": list(g.parts), "resume": True, **dict(zip(g.cups, g.grams))})
+                ok = self.runner.proc is not None
+        except Exception as e:                            # 잘못된 요청에 노드가 죽지 않게
+            print(f"시작 요청 처리 실패: {e}", flush=True)
+        self.publish()
+        return self._Goal.ACCEPT if ok else self._Goal.REJECT
+
+    def _accepted(self, handle):
+        self.goal, self.sent = handle, None
+        handle.executing()
+
+    def _cancel(self, handle):
+        if handle is not self.goal:
+            return self._Cancel.REJECT
+        self.runner.stop()
+        return self._Cancel.ACCEPT
+
+    def _resume(self, req, res):
+        if req.id != self.runner.id or not self.runner.resume():
+            res.success, res.message = False, "기다리는 작업이 없습니다"
+        else:
+            res.success = True
+        self.publish()
+        return res
+
+    def tick(self, finished):
+        """단계가 바뀌면 진행을, 끝났으면 결과를 보냄"""
+        if self.goal is None:
+            return
+        st = self.runner.status()
+        if finished:
+            goal, self.goal = self.goal, None
+            end = goal.canceled if goal.is_cancel_requested else goal.succeed if st["result"] == "완료" else goal.abort
+            end(self._Action.Result(result=st["result"], message=st["message"]))
+            return
+        now = (st["phase"], st["waiting"], st["wait_what"])
+        if now != self.sent:
+            self.sent = now
+            self.goal.publish_feedback(self._Action.Feedback(phase=now[0], waiting=now[1], wait_what=now[2]))
 
 
 def open_log():
@@ -209,12 +277,20 @@ def main():
     node.create_subscription(String, CMD_TOPIC, lambda m: handle(runner.on_command, m), 10)
     node.create_subscription(String, RUN_TOPIC, lambda m: handle(runner.on_run, m), QoSProfile(
         depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE))
+    try:
+        front = ActionFront(node, runner, publish)
+    except ImportError:
+        front = None
+        node.get_logger().warning("labper_msgs 가 없어 액션 없이 토픽으로만 받음 (labper 를 다시 빌드할 것)")
     node.get_logger().warning("웹에서 로봇을 움직일 수 있습니다. 비상정지 버튼에 손을 두세요. (Ctrl+C = 끄기, 실행 중이면 중단)")
     next_pub = 0.0
     try:
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0.1)
-            if runner.poll() or time.monotonic() >= next_pub:
+            finished = runner.poll()
+            if front:
+                front.tick(finished)
+            if finished or time.monotonic() >= next_pub:
                 next_pub = time.monotonic() + 1.0
                 publish()
         result = "완료"

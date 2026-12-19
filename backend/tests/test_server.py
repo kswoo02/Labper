@@ -318,8 +318,9 @@ def test_web_start_lets_the_runner_wait_for_recovery_instead_of_ending(monkeypat
     d = server.DsrDriver.__new__(server.DsrDriver)
     d._send = sent.append
     d.start_process("r1", ["open"], {"a": 100})
+    d._runner = {"state": "running", "id": "r1"}
     d.resume()
-    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "resume": True}, {"type": "resume"}]
+    assert sent == [{"type": "start", "id": "r1", "parts": ["open"], "a": 100, "resume": True}, {"type": "resume", "id": "r1"}]
 
 
 def test_restart_continues_from_the_part_where_the_last_run_stopped(app):

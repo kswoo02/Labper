@@ -17,6 +17,8 @@ import time
 
 import rclpy
 
+from labper import control
+
 STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서보 꺼짐", 4: "자유모드(티칭)", 5: "안전 정지",
           6: "비상정지", 7: "홈 이동 중", 8: "복구 모드", 9: "안전 정지(한계 위반)", 10: "서보 꺼짐(한계 위반)",
           15: "준비 안 됨"}
@@ -31,21 +33,15 @@ count = [0]   # 이번 실행에서 복구한 횟수
 
 
 def wait_answer(what, ask=ASK):
-    """계속하라는 답을 기다림. 터미널에서는 Enter (ask 를 보여 줌). 화면(web_runner)에서 시작했으면 LABPER_RESUME_FILE 이 생길 때까지"""
-    path = os.environ.get("LABPER_RESUME_FILE")
-    if not path:
-        try:
-            termios.tcflush(sys.stdin, termios.TCIFLUSH)      # 기다리기 전에 눌린 Enter 는 답으로 치지 않음 (12-16: 1 초도 안 돼 복구된 적이 있음)
-        except (termios.error, OSError, ValueError):
-            pass                                              # 터미널이 아님
-        input(ask)
-        return
-    if os.path.exists(path):
-        os.remove(path)                  # 기다리기 전에 남아 있던 답은 치지 않음
-    print(f"[RESUME_WAIT] {what}", flush=True)
-    while not os.path.exists(path):
-        time.sleep(0.2)
-    os.remove(path)
+    """계속하라는 답을 기다림. 터미널에서는 Enter (ask 를 보여 줌). 화면(web_runner)에서 시작했으면 전용 통로(control.py)로 묻고 기다림"""
+    if os.environ.get(control.ENV):
+        print(f"   화면의 답을 기다림: {what}", flush=True)
+        return control.wait_resume(what)
+    try:
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)      # 기다리기 전에 눌린 Enter 는 답으로 치지 않음 (12-16: 1 초도 안 돼 복구된 적이 있음)
+    except (termios.error, OSError, ValueError):
+        pass                                              # 터미널이 아님
+    input(ask)
 
 
 def _call(node, cli, req, timeout=3.0):

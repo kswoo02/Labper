@@ -1,0 +1,5 @@
+# 멈춰서 기다리는 작업에 '이어서' 를 보냄 (web_runner 의 /labper/resume_run). 로봇이 바로 움직일 수 있다
+string id             # 이어서 할 작업 번호. 지금 도는 작업과 다르면 거부
+---
+bool success
+string message

@@ -34,7 +34,7 @@ import alarm_text
 from gripper_topic import reading as gripper_reading
 from record_text import PourLog
 from run_tracker import RunTracker
-from task_control import CMD_TOPIC, RUNNER_TOPIC
+from task_control import RUNNER_TOPIC, make_runner_client
 from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, MOVE_REQUIRES_AUTO
 
 ROBOT_ID = "dsr01"
@@ -178,7 +178,8 @@ class RosWorker(QObject):
         self._node.create_subscription(String, "/labper/record", self._on_record, QoSProfile(
             depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE))
         self._pour_log = PourLog()
-        self._cmd_pub = self._node.create_publisher(String, CMD_TOPIC, 10)
+        self._runner_client = make_runner_client(self._node, lambda t: self._log("WARN", t))
+        self._runner_id = ""                                  # 지금 도는 작업 번호 (이어서 하기에 씀)
         self._node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         self._make_clients()
         self._timer = QTimer(self)
@@ -264,6 +265,7 @@ class RosWorker(QObject):
         except ValueError:
             return
         if isinstance(status, dict):
+            self._runner_id = status.get("id", "")
             self.task_status.emit(status)
 
     @pyqtSlot(dict)
@@ -271,7 +273,7 @@ class RosWorker(QObject):
         """작업 시작·중단·이어서를 web_runner 에 보낸다. 동작 자체는 로봇 노트북의 프로그램이 한다."""
         if self._node is None:
             return
-        self._cmd_pub.publish(String(data=json.dumps(cmd, ensure_ascii=False)))
+        self._runner_client.send({**cmd, "id": self._runner_id} if cmd["type"] == "resume" else cmd)
 
     @staticmethod
     def _rt_values(msg, n):

@@ -5,6 +5,7 @@ set -o pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source /opt/ros/jazzy/setup.bash
 [ -f .envrc ] && { source ./.envrc >/dev/null 2>&1 || true; }
+[ -f labper/install/local_setup.bash ] && source labper/install/local_setup.bash      # 작업 실행 액션 (labper_msgs). 빌드 안 했으면 토픽으로 보냄
 set -a; [ -f .env ] && . ./.env; set +a      # 지난 기록 조회에 쓰는 접속 정보 (RD2_S3_*, RD2_PG_URL). 없으면 조회만 안 됨
 unset ROS_SUPER_CLIENT                      # 이 모드에서는 서비스를 호출해도 응답을 못 받는다 (조회용 CLI 전용)
 export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-60}" PYTHONUNBUFFERED=1

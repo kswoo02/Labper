@@ -1,0 +1,12 @@
+# 작업 실행 (web_runner 의 /labper/run_process). 결과와 단계 이름은 /labper/runner 토픽에도 같이 나온다
+string id             # 시작한 쪽이 정한 작업 번호
+string[] parts        # open, pour, lid, shake, hand, wipe
+string[] cups         # 부을 컵 a, b, c (두 개까지). 붓기가 없으면 비움
+float64[] grams       # cups 와 같은 순서로 컵마다 쏟을 자갈 g
+---
+string result         # 완료, 중단, 오류
+string message        # 프로그램의 마지막 출력 (로그용)
+---
+string phase          # 지금 단계
+bool waiting          # 멈춰서 '이어서' 를 기다리는 중
+string wait_what      # 무엇 때문에 기다리는지

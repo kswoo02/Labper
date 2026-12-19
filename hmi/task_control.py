@@ -1,6 +1,6 @@
 """HMI 의 작업 시작·중단·이어서: 로봇 노트북 web_runner 의 상태를 보고 버튼과 문구를 정한다. ROS·Qt 를 모른다."""
 ALIVE_S = 3.5                                  # web_runner 는 1초마다 상태를 보낸다
-CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"      # labper/web_runner.py 와 같은 이름
+RUNNER_TOPIC = "/labper/runner"                # labper/web_runner.py 와 같은 이름
 PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
          ("hand", "건네기"), ("wipe", "닦기"))
 MIX_PARTS = PARTS[:-1]        # HMI 시작이 하는 부분: 건네기에서 끝 (12-18 사용자: 사람에게 건네기하고 끝. 웹 '혼합 시작' 과 같게 닦기는 뺌)
@@ -8,6 +8,15 @@ MIX_PARTS = PARTS[:-1]        # HMI 시작이 하는 부분: 건네기에서 끝
 
 GOAL_MIN, GOAL_MAX, GOAL_DEFAULT = 50, 150, 50     # 컵마다 붓는 양 (g): web_runner·웹 화면과 같은 범위
 PICK_N = 2                                          # 부을 컵은 A·B·C 중 정확히 2개 (한 개만 이어 붓는 것은 이어서 하기에서만)
+
+
+def make_runner_client(node, log):
+    """web_runner 에 명령을 보내는 것 (labper/runner_client.py, 웹 서버와 같이 씀)"""
+    import os
+    import sys
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))
+    from labper.runner_client import RunnerClient
+    return RunnerClient(node, log)
 
 
 def start_command(rid, parts, grams, bottles="AB"):

@@ -2,11 +2,14 @@
 import builtins
 import importlib.util
 import os
+import sys
 import threading
+import time
 
 import pytest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
+sys.path.insert(0, os.path.join(ROOT, "labper", "src", "labper"))
 PATHS = {"labper": "labper/src/labper/labper/collision.py"}
 
 
@@ -20,25 +23,36 @@ def load(name):
 @pytest.mark.parametrize("name", PATHS)
 def test_terminal_asks_for_enter(name, monkeypatch):
     asked = []
-    monkeypatch.delenv("LABPER_RESUME_FILE", raising=False)
+    monkeypatch.delenv("LABPER_CONTROL", raising=False)
     monkeypatch.setattr(builtins, "input", lambda p="": asked.append(p))
     mod = load(name)
     mod.wait_answer("관절 이동")
     assert asked == [mod.ASK]
 
 
-@pytest.mark.parametrize("name", PATHS)
-def test_screen_waits_for_the_file(name, tmp_path, monkeypatch, capsys):
-    path = tmp_path / "resume"
-    path.write_text("")                                  # 기다리기 전에 남아 있던 답은 치지 않음
-    monkeypatch.setenv("LABPER_RESUME_FILE", str(path))
-    t = threading.Timer(0.5, path.write_text, args=("",))
-    t.start()
-    mod = load(name)
-    mod.wait_answer("관절 이동")
-    assert not t.is_alive() or t.finished.is_set()
-    assert not path.exists()
-    assert "[RESUME_WAIT] 관절 이동" in capsys.readouterr().out
+def test_screen_asks_the_runner_and_never_goes_on_without_an_answer(monkeypatch):
+    mod = load("labper")
+    server = mod.control.ControlServer()
+    monkeypatch.setenv("LABPER_CONTROL", server.path)
+    monkeypatch.setattr(builtins, "input", lambda p="": pytest.fail("터미널에 물음"))
+    result = []
+
+    def ask():
+        try:
+            mod.wait_answer("관절 이동")
+            result.append("이어서")
+        except RuntimeError:
+            result.append("오류")
+    for act, want in ((server.resume, "이어서"), (server.close, "오류")):        # 통로가 끊기면 움직이지 않고 오류로 끝남
+        t = threading.Thread(target=ask); t.start()
+        end = time.time() + 3
+        while server.waiting is None and time.time() < end:
+            time.sleep(0.01)
+        assert server.waiting == "관절 이동" and t.is_alive()
+        act()
+        t.join(3)
+        assert result.pop() == want
+        time.sleep(0.05)
 
 
 def test_stop_place_is_shown_and_never_blocks_recovery():

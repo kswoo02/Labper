@@ -4,11 +4,15 @@
 DsrDriver 는 ROS2 환경(sod)이 적용된 터미널에서만 import 가 된다.
 """
 import json
+import os
+import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # labper.runner_client
+
 RUN_TOPIC = "/labper/run"                # labper/run_signal.py 와 같은 이름
-CMD_TOPIC, RUNNER_TOPIC = "/labper/cmd", "/labper/runner"    # labper/web_runner.py 와 같은 이름
+RUNNER_TOPIC = "/labper/runner"          # labper/web_runner.py 와 같은 이름
 RUNNER_ALIVE_S = 3.5                                         # 실행 노드는 1초마다 상태를 보낸다
 
 
@@ -90,8 +94,8 @@ class DsrDriver:
         except Exception:
             pass
         from std_msgs.msg import String
-        self._String = String
-        self._cmd_pub = self._stop_node.create_publisher(String, CMD_TOPIC, 10)
+        from labper.runner_client import RunnerClient
+        self._runner_client = RunnerClient(self._stop_node, log=lambda t: print(f"[robot] {t}", flush=True))      # 시작·중단·이어서
         self._stop_node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
         # 컵·통이 없어 기다리는 중인지: 로봇 프로그램의 실행 신호를 직접 듣는다 (터미널에서 돌린 것도, 수집기가 없어도 보이게)
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -193,7 +197,7 @@ class DsrDriver:
         return self._runner if time.monotonic() - self._runner_at < RUNNER_ALIVE_S else None
 
     def _send(self, cmd):
-        self._cmd_pub.publish(self._String(data=json.dumps(cmd, ensure_ascii=False)))
+        self._runner_client.send(cmd)
 
     def start_process(self, rid, parts, goals):
         """goals: 컵마다 쏟을 자갈 g (full_test a= b=) {"a": g, "b": g}. 컵 무게는 보내지 않는다 (full_test 가 든 직후 로봇이 잰 값으로 시작함. 못 재면 안 부음)"""
@@ -201,7 +205,7 @@ class DsrDriver:
 
     def resume(self):
         """충돌로 멈춰 답을 기다리는 실행에 '복구하고 이어서' 를 보낸다."""
-        self._send({"type": "resume"})
+        self._send({"type": "resume", "id": (getattr(self, "_runner", None) or {}).get("id", "")})     # 다른 곳에서 시작한 작업일 수도 있어 지금 도는 번호로
 
     def stop(self):
         if not self._connected:               # 연결 전에는 보낼 통로가 없다
