@@ -210,7 +210,6 @@ def test_poller_skips_kinds_that_arrive_by_topic_and_falls_back(tmp_path):
     import run_listener
     from run_listener import ServicePoller
     assert {run_listener.RT_TOPICS["/rt_topic/" + k] for k in ("actual_tcp_position", "external_joint_torque", "actual_joint_torque")} == {"tcp", "ext", "jt"}
-    assert "force" not in run_listener.RT_TOPICS.values()     # 힘은 서비스로만 (HMI 의 단계별 최대 힘 비교가 달라지지 않게)
     r = RunRecorder(str(tmp_path))
     r.on_message({"run": "t1", "event": "start", "name": "x", "phase": ""}, now=100.0)
     sent = []
@@ -227,3 +226,48 @@ def test_poller_skips_kinds_that_arrive_by_topic_and_falls_back(tmp_path):
     for i in range(60):                                       # 토픽이 끊김: 2초 뒤부터 서비스로
         p.poll(now=105.0 + i * 0.1)
     assert {"tcp", "ext", "jt"} <= set(sent[n:])
+
+
+def test_force_comes_from_topic_at_service_pace_and_falls_back(tmp_path):
+    from run_listener import FORCE_PERIOD_S, ServicePoller
+    r = RunRecorder(str(tmp_path))
+    r.on_message({"run": "f1", "event": "start", "name": "x", "phase": ""}, now=100.0)
+    r.on_joint(J, now=100.0)
+    sent = []
+    def send(kind, cb):
+        sent.append(kind); cb(kind, [1] if kind == "state" else [9] * 6)
+    p = ServicePoller(r, send, period_s=1.0)
+    for i in range(1000):                                     # 10초, 100 Hz
+        now = 100.0 + i * 0.01
+        for k in ("tcp", "ext", "jt", "tcpf"):
+            r.on_rt(k, [i, 0, 0, 0, 0, 0], now=now)
+        p.poll(now=now); r.tick(now=now)
+    assert set(sent) == {"state"}                             # 로봇에 묻는 것은 상태뿐
+    r.on_message({"run": "f1", "event": "alive", "name": "x", "phase": ""}, now=109.9)     # 실행 중 신호 (없으면 10초 뒤 녹화가 닫힘)
+    n = len(sent)
+    for i in range(60):                                       # 토픽이 끊김: 힘도 서비스로
+        p.poll(now=110.0 + i * 0.1); r.tick(now=110.0 + i * 0.1)
+    assert "force" in sent[n:]
+    r.on_message({"run": "f1", "event": "end", "name": "x", "result": "완료"}, now=117.0)
+    out = [x for x in rows(os.path.join(tmp_path, "f1_x_완료.jsonl")) if x["t"] < 110.0]
+    got = [x for x in out if "force" in x]
+    assert abs(len(got) - 10 / FORCE_PERIOD_S) <= 1           # 서비스로 받던 때와 같은 간격
+    assert sum("tcpf" in x for x in out) >= len(out) - 1      # 촘촘한 값은 tcpf 에 그대로
+    assert got[0]["t"] - 100.0 < 0.2                          # 첫 값은 바로
+
+
+def test_gripper_width_and_robot_errors_are_recorded(tmp_path):
+    r = RunRecorder(str(tmp_path))
+    r.on_error(3, 2, 1, "녹화 전")                            # 녹화 전 오류: 버림
+    r.on_message({"run": "g1", "event": "start", "name": "x", "phase": "잡기"}, now=100.0)
+    r.on_joint(J, now=100.0)
+    r.on_grip(100.1); r.on_grip(55.9); r.on_grip(None)        # 마지막 값만, 못 읽은 값은 버림
+    r.on_error(2, 2, 7, "a"); r.on_error(3, 5, 8, "b")        # 한 줄 사이에 둘: 둘 다 남음
+    r.tick(now=100.1); r.tick(now=100.3)
+    r.on_error(3, 2, 9, "멈추기 직전")                        # 그 뒤 줄이 없이 끝남
+    r.on_message({"run": "g1", "event": "end", "name": "x", "result": "오류"}, now=100.35)
+    out = rows(os.path.join(tmp_path, "g1_x_오류.jsonl"))
+    assert out[0]["grip"] == 55.9 and [e["code"] for e in out[0]["err"]] == [7, 8]
+    assert "grip" not in out[1] and "err" not in out[1]
+    assert out[-1]["err"] == [{"level": 3, "group": 2, "code": 9, "msg": "멈추기 직전"}]
+    assert out[-1]["t"] >= out[-2]["t"] and out[-1]["joints"] and out[-1]["phase"] == "잡기"

@@ -12,7 +12,9 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
  "mt"(모터 토크)/"gt"(중력 토크)/"tcpf"(TCP 외력 [N, Nm], 서비스 force 와 같은 종류인데 토픽이라 막히지 않음) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
  켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
  tcp/ext/jt 도 /rt_topic/ 이 오면 토픽 값을 쓰고(서비스와 같은 값, 12-19 확인) 그 종류는 서비스로 묻지 않는다. 토픽이 RT_STALE_S 동안 안 오면 서비스로 돌아간다.
- force 는 계속 서비스로만 받는다: HMI 가 단계별 최대 힘을 지난 실행과 비교하므로, 더 자주 적으면 최대값이 커져 잘못 표시된다.
+ force 도 같은 토픽(external_tcp_force)에서 받되 FORCE_PERIOD_S 마다 한 번만 적는다: HMI 가 단계별 최대 힘을 지난 실행(서비스로 1.25초마다 적은 것)과 비교하므로,
+ 더 자주 적으면 최대값이 커져 잘못 표시된다. 촘촘한 값은 tcpf 에 있다.
+ "grip": 그리퍼 폭 [mm] (/dsr01/gripper_joint_states 의 손가락 각도로 구함). "err": [ {"level","group","code","msg"}, ... ] 는 로봇 오류(/dsr01/error, 일이 생길 때만).
  "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(labper tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
@@ -21,6 +23,7 @@ import os
 import threading
 import time
 
+from gripper import width_of
 from weight import WeightEstimator
 
 RUN_TOPIC = "/labper/run"
@@ -31,11 +34,14 @@ IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").sp
 CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
 JOINT_TOPIC = "/dsr01/joint_states"
+GRIP_TOPIC, ERROR_TOPIC = "/dsr01/gripper_joint_states", "/dsr01/error"
+ERR_MAX = 50                  # 한 줄에 싣는 오류 수 (같은 오류가 쏟아질 때 대비)
 RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",
              "/rt_topic/actual_tcp_position": "tcp", "/rt_topic/external_joint_torque": "ext", "/rt_topic/actual_joint_torque": "jt",
              "/rt_topic/external_tcp_force": "tcpf"}       # 관절 온도(joint_temperature)는 이 로봇이 항상 -273.15 라 뺌       # 토픽 -> 녹화 줄의 칸 이름
 DEFAULT_DOMAIN = 60
 RT_STALE_S = 2.0              # 토픽이 이만큼 안 오면 그 종류는 서비스로 묻는다
+FORCE_PERIOD_S = 1.25         # 토픽 힘을 force 칸에 적는 간격 (서비스로 받던 때와 같게)
 
 
 class RunRecorder:
@@ -48,6 +54,7 @@ class RunRecorder:
         self._joints = None
         self._vel = None
         self._rt_at = {}          # 종류 -> 토픽 값이 마지막으로 온 시각
+        self._force_next = 0.0    # force 칸에 다음으로 적을 시각
         self._extra = {}          # 종류 -> 값 (아직 파일에 안 쓴 새 값)
         self._run = None          # {"id","name","phase","file","path","last","rows","next"}
         self.error = ""
@@ -71,14 +78,34 @@ class RunRecorder:
         """/rt_topic/ 에서 온 값 6개. 토픽이 녹화 주기보다 빨라 줄마다 마지막 값만 실린다."""
         values = list(values)
         if len(values) == 6 and all(math.isfinite(v) for v in values):
-            self._rt_at[kind] = time.time() if now is None else now
+            now = time.time() if now is None else now
+            self._rt_at[kind] = now
             self.on_extra(kind, values)
+            if kind == "tcpf":
+                self._rt_at["force"] = now
+                if self._run and now >= self._force_next:
+                    self._force_next = now + FORCE_PERIOD_S
+                    self.on_extra("force", values)
 
     def on_probe(self, item):
         """시험 프로그램이 보낸 값 하나(dict). 녹화 중일 때만 모아 두었다가 다음 줄에 목록으로 싣는다 (빠지는 값 없음)."""
         with self.lock:
             if self._run:
                 self._extra.setdefault("probe", []).append(item)
+
+    def on_grip(self, width):
+        """그리퍼 폭 [mm]. 줄마다 마지막 값만 실린다."""
+        if width is not None:
+            with self.lock:
+                self._extra["grip"] = width
+
+    def on_error(self, level, group, code, text):
+        """로봇 오류 하나. 녹화 중일 때만 모아 다음 줄에 싣는다 (닫힐 때 남은 것도 _close 가 적는다)."""
+        with self.lock:
+            if self._run:
+                e = self._extra.setdefault("err", [])
+                if len(e) < ERR_MAX:
+                    e.append({"level": int(level), "group": int(group), "code": int(code), "msg": str(text)})
 
     def on_message(self, msg, now=None):
         now = time.time() if now is None else now
@@ -94,6 +121,7 @@ class RunRecorder:
                 self._close("끊김")
             if not self._run:
                 self._extra = {}
+                self._force_next = 0.0
                 self.weigher.reset()
                 self._run = {"id": rid, "name": msg.get("name") or "run", "phase": "", "file": None,
                              "path": None, "last": now, "rows": 0, "next": 0.0, "started": now}
@@ -143,6 +171,16 @@ class RunRecorder:
         r, self._run = self._run, None
         if not r:
             return
+        left, self._extra = self._extra.get("err"), {}
+        if left and r["file"] and self._joints is not None:      # 멈추기 직전에 온 오류가 빠지지 않게
+            try:
+                row = {"t": round(max(r["last"], r["next"] - self.period), 3), "joints": [round(v, 5) for v in self._joints], "err": left}
+                if r["phase"]:
+                    row["phase"] = r["phase"]
+                r["file"].write(json.dumps(row, ensure_ascii=False) + "\n")
+                r["rows"] += 1
+            except Exception as e:
+                self.error = f"수집 실패: {e}"
         self.runs_done += 1
         self.last_result = f"{r['name']} {result} ({r['rows']}줄)"
         if r["file"] and result == "중단" and r["name"] in DROP_ABORTED:
@@ -261,6 +299,12 @@ class RunListener:
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(String, RUN_TOPIC, self._on_run, qos)
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
+            node.create_subscription(JointState, GRIP_TOPIC, lambda m: self.rec.on_grip(width_of(m.name, m.position)), 10)
+            try:
+                from dsr_msgs2.msg import RobotError
+                node.create_subscription(RobotError, ERROR_TOPIC, self._on_error, 100)
+            except Exception as e:
+                self.rec.error = f"로봇 오류 기록 끔(dsr_msgs2 없음): {e}"
             node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
             for topic, kind in RT_TOPICS.items():
                 node.create_subscription(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data), 10)
@@ -330,6 +374,12 @@ class RunListener:
                 self.rec.on_probe(item)
         except Exception as e:
             self.rec.error = f"시험 값 해석 실패: {e}"
+
+    def _on_error(self, msg):
+        try:
+            self.rec.on_error(msg.level, msg.group, msg.code, " ".join(t for t in (msg.msg1, msg.msg2, msg.msg3) if t))
+        except Exception as e:
+            self.rec.error = f"로봇 오류 해석 실패: {e}"
 
     def _on_joint(self, msg):
         if not any(msg.position):           # 전부 0 인 메시지는 다른 발행자의 기본값
