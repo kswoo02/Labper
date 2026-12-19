@@ -1721,3 +1721,8 @@
 2026-12-19 16:34 | 변경 | (사용자 요청) 남은 중복 정리: 프로그램 이름 표, 전체 과정 판별, 부분 이름, 붓는 양 범위, 고르는 컵 수, 신호 이름을 runner_status.py 로 모음 (backend·HMI·web_runner 가 같이 씀). part_of 도 split_phase_name 을 써서 해석이 한 벌. 관제 PC 에서 따로 하던 같은 통합(parse 사용, _step_of)도 합침 | web_runner 는 다시 켜야 적용
 2026-12-19 16:34 | 시험 | 합친 코드를 로봇 PC 와 관제 PC 임시 폴더에서 시험 (로봇은 안 움직임) | test_full_process_handover 1개(전부터, y -255)만 실패, 나머지 모두 통과. 실제 로봇 시험 안 함
 2026-12-19 16:35 | 변경 | (사용자 요청) 관제 PC 에 88c65d2 적용, rd2-backend·rd2-collector 다시 켬. 원래 변경은 관제 PC ~/rd2_backup_1219_1634 와 git stash 에 있음. 로봇 PC 는 labper 빌드까지 함 | 웹 서버 준비 완료, 실제 로봇 연결, 자동 모드 그대로. web_runner 와 HMI 는 아직 다시 안 켬
+2026-12-19 16:39 | 확인 | (사용자 요청) 로봇 PC·GitHub·관제 PC 버전 비교와 녹화 확인, 조회만 함 | 셋 다 8d00a05. 새 코드로 시작한 실제 로봇 작업(16:36)이 관제 PC 에 녹화되는 중. 관제 PC 의 HMI 는 16:17 에 켠 것이라 아직 옛 코드
+2026-12-19 16:41 | 변경 | (사용자 요청) 필요 없는 파일 정리: 파이썬·pytest 캐시, labper/log·ws_dsr/log 의 옛 빌드 로그(최신 1개씩 남김), backend/.env.example 삭제. .env.example 의 내용은 docs/postgres-access.md 3절로 옮김. build·install·run_logs·CSV 는 안 건드림 | 삭제 완료(약 43 MB). 커밋 안 함, 로봇 프로그램은 재시작 안 함
+2026-12-19 16:42 | 해결 | test_full_process_handover: 건네는 자리 기대값을 옛 y -550 에서 지금 값(책상 안, DESK_Y 보다 안쪽)으로 고침. 로봇 코드는 안 바꿈 | 9개 모두 통과 (로봇은 안 움직임)
+2026-12-19 16:42 | 해결 | 관제 PC .env 7번째 줄에 글자 '120' 만 있어 웹 서버를 켤 때마다 '명령어를 찾을 수 없음' 이 나왔음. 그 줄만 지움 (백업: 관제 PC ~/rd2_backup_env_1219_1641) | 읽어 들인 설정값은 전과 같고 오류 문구 없음. 왜 들어갔는지는 확인 안 됨
+2026-12-19 16:42 | 변경 | labper/logs 와 backend/data 를 git 추적에서 뺌 (.gitignore 에는 이미 있었음). 파일은 두 PC 에 그대로 둠 (cup_weigh*.csv 는 cup_pour 가 읽음) | 되돌리기: 이 커밋을 revert. 새로 받은 PC 에는 이 기록이 없으니 필요하면 복사할 것

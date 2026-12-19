@@ -44,7 +44,7 @@ def test_hands_out_to_the_side_toward_the_person():
     from labper.pour_move import rot_zyz
     from labper.shake_move import BODY_X
     P, _ = handover.options([])
-    assert P["y"] <= -550 and P["z"] >= 350
+    assert handover.DESK_Y < P["y"] < -200 and P["z"] >= 350          # 12-17: 사람 쪽이되 책상 밖으로는 안 나감 (-550 -> -255)
     toward = [row[2] for row in rot_zyz(BODY_X[3] + P["yaw"], *BODY_X[4:])]
     assert toward[1] < -0.7 and abs(toward[2]) < 0.1
     for bad in ("y=-900", "x=700", "z=100"):
