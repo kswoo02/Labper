@@ -6,17 +6,15 @@ full_process 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 �
 import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))
-from labper.runner_status import part_of, restart_parts      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
+from labper.runner_status import GOAL_MAX, GOAL_MIN, MIX_KEYS, PART_KEYS, PICK_N, WIPE_KEY, part_of, restart_parts      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
 
-PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")  # full_process 의 part= 이름 (실행 노드에 보내는 것)
-MIX_PARTS = PARTS[:-1]                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
-WIPE_PARTS = ("wipe",)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_process 그대로)
+PARTS = PART_KEYS  # full_process 의 part= 이름 (실행 노드에 보내는 것)
+MIX_PARTS = MIX_KEYS                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
+WIPE_PARTS = (WIPE_KEY,)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_process 그대로)
 STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
          ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
-GOAL_MIN, GOAL_MAX = 50, 150                       # full_process 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
-PICK_N = 2                                         # 붓기를 시작하려면 골라야 하는 컵 수
 DEFAULT_GOALS = {"a": 50, "b": 50, "c": 50}
 
 

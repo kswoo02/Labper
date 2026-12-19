@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 가 먼저 잡히지 않게
-from labper.runner_status import PART_BASE, PART_LABEL, UNNUMBERED, split_phase_name      # noqa: E402,F401  (단계 이름 해석: 웹 서버와 같이 씀)
+from labper.runner_status import PART_BASE, PART_LABEL, PROGRAM_NAMES, UNNUMBERED, is_full_process, split_phase_name      # noqa: E402,F401  (단계 이름 해석: 웹 서버와 같이 씀)
 
 ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
 DEFAULT_URL = "http://127.0.0.1:8000"
@@ -77,7 +77,6 @@ def parse_runs(entries):
     return runs
 
 
-PROGRAM_NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "slot_move": "슬롯 이동", "key_move": "키 이동", "pour": "붓기", "lid_close": "뚜껑 닫기", "full_process": "전체 과정", "full_process2": "전체 과정", "sig_test": "신호 시험", "테스트": "시험"}
 
 
 def describe(run):
@@ -250,11 +249,6 @@ def build_profile(store, name, n=3):
     """같은 프로그램 완료 기록 최근 n 개로 단계별 평균 시간을 만든다 (느리다: 스레드에서 부를 것)."""
     runs = [r for r in store.list_runs() if r["result"] == "완료" and f"_{name}_" in r["stem"] + "_"][:n]
     return average_profile([phase_segments(store.fetch(r)) for r in runs])
-
-
-def is_full_process(name):
-    """통합 실행인가. full_process2 는 full_process 앞에 뚜껑 열기가 붙은 판."""
-    return name in ("full_process", "full_process2")
 
 
 def full_process_only(runs):

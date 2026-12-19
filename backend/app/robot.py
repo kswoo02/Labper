@@ -10,10 +10,8 @@ import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # labper.runner_client, runner_status
-from labper.runner_status import alive as runner_alive      # noqa: E402  (HMI 와 같은 기준)
+from labper.runner_status import QOS_DEPTH, RUN_TOPIC, RUNNER_TOPIC, alive as runner_alive, parse as parse_run      # noqa: E402  (HMI 와 같은 기준)
 
-RUN_TOPIC = "/labper/run"                # labper/run_signal.py 와 같은 이름
-RUNNER_TOPIC = "/labper/runner"          # labper/web_runner.py 와 같은 이름
 
 
 class RobotError(Exception):
@@ -180,11 +178,10 @@ class DsrDriver:
     MISSING_KEEP_S = 4.0                      # 신호는 1초마다 온다. 이만큼 안 오면 기다리는 것으로 보지 않음
 
     def _on_run(self, msg):
-        try:
-            d = json.loads(msg.data)
-            run, phase = d["run"], str(d.get("phase") or "")
-        except (ValueError, KeyError, TypeError):
+        d = parse_run(msg.data)
+        if d is None:
             return
+        run, phase = d["run"], d["phase"]
         if d.get("event") != "end" and self.MISSING_WORD in phase:
             self._missing = {"run": run, "what": phase[phase.index(self.MISSING_WORD):], "at": time.time()}
         elif (getattr(self, "_missing", None) or {}).get("run") == run:

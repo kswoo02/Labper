@@ -7,6 +7,7 @@ import json
 import re
 
 RUN_TOPIC = "/labper/run"        # labper/run_signal.py 와 같은 이름
+RUNNER_TOPIC = "/labper/runner"  # web_runner 가 자기 상태를 보내는 곳
 DEFAULT_DOMAIN = 60
 QOS_DEPTH = 50                   # 보내는 쪽과 같게 (RELIABLE, TRANSIENT_LOCAL)
 
@@ -30,18 +31,39 @@ def parse(data):
 ALIVE_S = 3.5                                   # web_runner 는 1초마다 상태를 보낸다. 이보다 오래 안 오면 꺼진 것
 MIX_KEYS = ("open", "pour", "lid", "shake", "hand")      # '혼합 시작' 이 하는 부분 (순서대로)
 WIPE_KEY = "wipe"
+PART_KEYS = MIX_KEYS + (WIPE_KEY,)              # full_process 의 part= 이름
+GOAL_MIN, GOAL_MAX = 50, 150                    # 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
+PICK_N = 2                                      # 혼합을 시작하려면 A·B·C 중 골라야 하는 컵 수
+
+PROGRAM_NAMES = {"pour_move": "붓기",
+                 "lid_open": "뚜껑 열기",
+                 "slot_move": "슬롯 이동",
+                 "key_move": "키 이동",
+                 "pour": "붓기",
+                 "lid_close": "뚜껑 닫기",
+                 "full_process": "전체 과정",
+                 "full_process2": "전체 과정",
+                 "sig_test": "신호 시험",
+                 "테스트": "시험",
+                 "shake_move": "섞기"}      # 프로그램 이름 -> 화면 이름
+FULL_PROCESS = ("full_process", "full_process2")   # full_process2 는 앞에 뚜껑 열기가 붙은 옛 판 (옛 기록용)
+
+
+def program_label(name):
+    return PROGRAM_NAMES.get(name, name or "작업")
+
+
+def is_full_process(name):
+    """통합 실행인가"""
+    return name in FULL_PROCESS
 
 
 def part_of(phase):
     """단계 이름 -> 부분 이름. 시작 전(통 확인)이거나 알 수 없으면 None.
     붓기 단계는 '9 ..' 또는 '3/10 ..' 처럼 숫자로 시작하고, 건네기는 'handover ..', 나머지는 open ..., lid_3 ..., shake_2 ..."""
-    head = (phase or "").split(" ")[0]
-    if head.isdigit() or "/" in head and head.split("/")[0].isdigit():
-        return "pour"
-    if head == "handover":
-        return "hand"
-    key = head.split("_")[0]
-    return key if key in ("open", "lid", "shake", "wipe") else None
+    sp = split_phase_name((phase or "") + " ")      # 설명 없이 '9' 만 와도 읽히게 빈칸을 붙임
+    key = (sp[0] or "pour") if sp else None
+    return key if key in PART_KEYS else None
 
 
 def alive(received_at, now):
@@ -105,4 +127,10 @@ def split_signal(d):
                 return (key, int(d["step"] or 0), int(d.get("total") or 0), str(d.get("text") or ""))
             except (ValueError, TypeError):
                 pass
-    return split_phase_name(d.get("phase"))
+    sp = split_phase_name(d.get("phase"))
+    if sp and sp[1] and not sp[2]:              # 전체 수만 실어 보내던 신호
+        try:
+            return (sp[0], sp[1], int(d.get("total") or 0), sp[3])
+        except (ValueError, TypeError):
+            pass
+    return sp

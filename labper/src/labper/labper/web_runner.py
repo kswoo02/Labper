@@ -31,11 +31,10 @@ import threading
 import time
 
 from labper import control, job_worker
+from labper.runner_status import GOAL_MAX, GOAL_MIN, PART_KEYS as PARTS, RUN_TOPIC, RUNNER_TOPIC as STATE_TOPIC      # 웹·HMI 와 같은 값
 
 COMMAND = [sys.executable, "-u", "-m", "labper.job_worker"]     # 상주 실행기. 작업은 full_fast (12-16 사용자: 웹에서도 컵 통합 실행, 작업 말고 이동은 속도 100, 걸레 350)
-PARTS = ("open", "pour", "lid", "shake", "hand", "wipe")   # hand = 사람에게 건네기 (12-16 사용자)
-GOAL_MIN, GOAL_MAX = 50, 150     # full_process 가 받는 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자)
-CMD_TOPIC, STATE_TOPIC, RUN_TOPIC = "/labper/cmd", "/labper/runner", "/labper/run"
+CMD_TOPIC = "/labper/cmd"
 ACTION, RESUME_SRV = "/labper/run_process", "/labper/resume_run"    # labper/runner_client.py 와 같은 이름
 STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
 MEMORY_S = 3600.0        # 껐다 켰을 때 이만큼 지난 작업까지만 이어 하게 함

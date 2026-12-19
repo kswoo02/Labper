@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 from access import COOKIE, Access, same_origin
 from history import History, HistoryError
-from run_status import PART_LABEL, describe
+from run_status import PART_LABEL, describe, split_phase_name
 from signals import Signals
 from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
                       part_of, restart_parts)
@@ -411,9 +411,8 @@ class Labper:
 
     def _step_of(self, phase):
         """full_process 의 단계 이름('check_2 ..', 'open ..', '9 ..', 'lid_3 ..', 'shake_2 ..', 'wipe_5 ..') -> 화면 단계 번호."""
-        part = describe("full_process", phase)["part"] if phase else None
-        key = next((k for k, v in PART_LABEL.items() if v == part), None)
-        return next((i for i, s in enumerate(self.steps) if s["action"] == (key or "pour")), None) if part else None
+        sp = split_phase_name(phase)
+        return next((i for i, s in enumerate(self.steps) if s["action"] == (sp[0] or "pour")), None) if sp else None
 
     def _estop(self):
         """비상정지를 로봇에 보내고, 로봇이 정말 멈췄는지 service 로 물어 확인되면 그때 화면 상태를 estop 으로 바꾼다."""

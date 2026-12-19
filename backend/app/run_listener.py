@@ -20,16 +20,19 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
 import json
 import math
 import os
+import sys
 import threading
 import time
 
 from gripper import width_of
 from weight import WeightEstimator
 
-RUN_TOPIC = "/labper/run"
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 가 먼저 잡히지 않게
+from labper.runner_status import DEFAULT_DOMAIN, FULL_PROCESS, QOS_DEPTH, RUN_TOPIC, parse as parse_run      # noqa: E402,F401
+
 PROBE_TOPIC = "/labper/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
-WEIGH_NAMES = ("pour_unit", "full_process", "full_process2")    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
+WEIGH_NAMES = ("pour_unit",) + FULL_PROCESS    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)
 CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
@@ -39,7 +42,6 @@ ERR_MAX = 50                  # 한 줄에 싣는 오류 수 (같은 오류가 �
 RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",
              "/rt_topic/actual_tcp_position": "tcp", "/rt_topic/external_joint_torque": "ext", "/rt_topic/actual_joint_torque": "jt",
              "/rt_topic/external_tcp_force": "tcpf"}       # 관절 온도(joint_temperature)는 이 로봇이 항상 -273.15 라 뺌       # 토픽 -> 녹화 줄의 칸 이름
-DEFAULT_DOMAIN = 60
 RT_STALE_S = 2.0              # 토픽이 이만큼 안 오면 그 종류는 서비스로 묻는다
 FORCE_PERIOD_S = 1.25         # 토픽 힘을 force 칸에 적는 간격 (서비스로 받던 때와 같게)
 
@@ -374,7 +376,10 @@ class RunListener:
 
     def _on_run(self, msg):
         try:
-            self.rec.on_message(json.loads(msg.data))
+            d = parse_run(msg.data)
+            if d is None:
+                raise ValueError("JSON 아님")
+            self.rec.on_message(d)
         except Exception as e:
             self.rec.error = f"신호 해석 실패: {e}"
 

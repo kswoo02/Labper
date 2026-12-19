@@ -4,18 +4,10 @@
  - alive 는 2초마다 온다. timeout_s 동안 신호가 없으면 '끊김'으로 닫는다. 다른 run 이 오면 앞의 것을 '끊김'으로 닫는다.
  - 단계 이름이 '9/17 설명' 꼴이면 번호(9)와 전체(17)를 뽑아 진행률을 낸다.
 """
-import json
 import time
 
 from runs_store import PART_BASE, PART_LABEL, UNNUMBERED, is_full_process, split_phase_name      # 단계 이름 해석은 labper/runner_status.py (runs_store 가 찾는 경로를 맞춘다)
-from labper.runner_status import split_signal
-
-NAMES = {"pour_move": "붓기", "lid_open": "뚜껑 열기", "lid_close": "뚜껑 닫기", "shake_move": "섞기",
-         "full_process": "전체 과정", "full_process2": "전체 과정", "slot_move": "슬롯 이동", "key_move": "키 이동"}
-
-
-def korean(name):
-    return NAMES.get(name, name or "작업")
+from labper.runner_status import parse, program_label as korean, split_signal      # noqa: F401
 
 
 def split_phase(phase):
@@ -66,13 +58,10 @@ class RunTracker:
     def on_message(self, text, now=None, wall=None):
         now = time.monotonic() if now is None else now
         wall = time.time() if wall is None else wall
-        try:
-            m = json.loads(text)
-            rid, ev = m.get("run"), m.get("event")
-        except (ValueError, AttributeError):
+        m = parse(text)
+        if m is None:
             return
-        if not rid:
-            return
+        rid, ev = m["run"], m["event"]
         if ev == "end":
             if rid in self.runs:
                 self._close(rid, m.get("result") or "완료", wall)
