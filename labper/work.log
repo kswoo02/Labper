@@ -1720,3 +1720,4 @@
 2026-12-19 16:27 | 확인 | 로봇 PC 에서 labper launch 재시작은 하지 않음 | 새 run_signal·runner_status 적용은 사용자가 재시작해야 함
 2026-12-19 16:34 | 변경 | (사용자 요청) 남은 중복 정리: 프로그램 이름 표, 전체 과정 판별, 부분 이름, 붓는 양 범위, 고르는 컵 수, 신호 이름을 runner_status.py 로 모음 (backend·HMI·web_runner 가 같이 씀). part_of 도 split_phase_name 을 써서 해석이 한 벌. 관제 PC 에서 따로 하던 같은 통합(parse 사용, _step_of)도 합침 | web_runner 는 다시 켜야 적용
 2026-12-19 16:34 | 시험 | 합친 코드를 로봇 PC 와 관제 PC 임시 폴더에서 시험 (로봇은 안 움직임) | test_full_process_handover 1개(전부터, y -255)만 실패, 나머지 모두 통과. 실제 로봇 시험 안 함
+2026-12-19 16:35 | 변경 | (사용자 요청) 관제 PC 에 88c65d2 적용, rd2-backend·rd2-collector 다시 켬. 원래 변경은 관제 PC ~/rd2_backup_1219_1634 와 git stash 에 있음. 로봇 PC 는 labper 빌드까지 함 | 웹 서버 준비 완료, 실제 로봇 연결, 자동 모드 그대로. web_runner 와 HMI 는 아직 다시 안 켬
