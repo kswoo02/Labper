@@ -21,8 +21,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
-from run_status import PART_LABEL, describe, read_status
-from weight import read_bottles, read_cup_estimate, read_weight
+from run_status import PART_LABEL, describe
+from signals import Signals
 from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
                       restart_parts)
 from robot import DsrDriver
@@ -66,6 +66,7 @@ class Labper:
     def __init__(self, driver_factory):
         self.driver_factory = driver_factory
         self.driver = None
+        self.signals = Signals()              # 로봇 PC 의 신호 (지금 도는 작업, 받는 병 무게 추정)
         self.lock = threading.Lock()          # 로봇 호출 직렬화
         self.state_lock = threading.RLock()   # 화면 상태(state·message·current·done·estop_pending…) 읽고 쓰기. 이 안에서는 로봇 서비스를 부르지 않는다 (느리면 화면·비상정지가 같이 막힘)
         self.signal_lost = False              # 실행 중 신호가 끊겨 error 로 바꾼 상태인가 (다시 오면 되돌림)
@@ -99,12 +100,10 @@ class Labper:
             "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
             "missing": self._missing(),      # 컵·통이 없어 기다리는 중이면 {"what", "web"}, 아니면 None (웹 알림 창)
-            "external": read_status(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
+            "external": self.signals.external(),     # 다른 프로그램(전체 과정 등)이 로봇을 움직이는 중이면 그 작업과 단계, 아니면 None
             "gripper": self.driver.gripper() if self.driver and hasattr(self.driver, "gripper") else None,   # 실제 그리퍼 폭 [mm] (웹 3D 손가락). 모르면 None -> 화면은 단계 이름으로 추정
             "alarm": self.driver.alarm() if self.driver and hasattr(self.driver, "alarm") else None,   # 컨트롤러 경고·오류 (코드와 설명), 없으면 None
-            "weight": read_weight(),       # 마지막으로 잰 병 무게(붓기 프로그램), 없으면 None
-            "cup_estimate": read_cup_estimate(),   # 컵 붓기에서 로봇이 추정한 받는 병 무게 (저울 값 없이), 없으면 None
-            "bottles": read_bottles(),     # A·B 병마다 마지막으로 잰 무게 (화면 표시)
+            "cup_estimate": self.signals.cup_estimate(),   # 컵 붓기에서 로봇이 추정한 받는 병 무게 (저울 값 없이), 없으면 None
         }
 
     def joints(self):
@@ -297,14 +296,14 @@ class Labper:
     def _restart_parts(self):
         """실행 노드가 기억한 마지막 실행(중단·오류)에서 이어 할 부분. 다른 작업이 돌거나 실행 노드가 없으면 []."""
         st = self._runner_status()
-        return [] if read_status() else restart_parts(st)
+        return [] if self.signals.external() else restart_parts(st)
 
     def _wipe_only(self):
         return [s["action"] for s in self.steps] == list(WIPE_PARTS)
 
     def _start(self, parts=None):
         st = self._runner_status()
-        if read_status() or not st or st.get("state") != "idle":
+        if self.signals.external() or not st or st.get("state") != "idle":
             raise Refused("다른 작업이 진행 중입니다" if st else "실행 노드가 연결되지 않았습니다")      # 둘이 동시에 명령하면 위험
         parts = list(parts or MIX_PARTS)
         if "pour" in parts and len(self.picked) != PICK_N:
@@ -581,7 +580,9 @@ def main():
     ap.add_argument("--port", type=int, default=8000)
     args = ap.parse_args()
     factory = DsrDriver
-    uvicorn.run(make_app(Labper(factory)), host=args.host, port=args.port, log_level="warning")
+    labper = Labper(factory)
+    labper.signals.listen()
+    uvicorn.run(make_app(labper), host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

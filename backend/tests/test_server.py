@@ -40,7 +40,6 @@ class Fake:
 
 @pytest.fixture
 def app(monkeypatch):
-    monkeypatch.setattr(server, "read_status", lambda: None)
     l = server.Labper(lambda: None)
     l.driver, l.state = Fake(), "ready"
     l.picked = ["a", "b"]                  # 사람이 A·B 를 고른 상태 (처음 상태는 test_no_cup_is_picked_at_first)
@@ -345,7 +344,7 @@ def test_restart_is_not_offered_when_there_is_nothing_to_continue(app):
 def test_restart_from_pour_runs_pour_lid_and_shake_and_needs_the_runner_idle(app, monkeypatch):
     app.driver.runner = {"state": "idle", "result": "오류", "phase": "9 붓기 위치로"}
     assert app.snapshot()["restart"] == ["pour", "lid", "shake", "hand"]
-    monkeypatch.setattr(server, "read_status", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
+    monkeypatch.setattr(app.signals, "external", lambda: {"program": "full_process"})        # 다른 작업이 로봇을 움직이는 중
     assert app.snapshot()["restart"] == []
 
 

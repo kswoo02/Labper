@@ -24,14 +24,10 @@ def test_estimator_reads_last_force_of_each_phase():
     assert e.feed("unit_9 다음") is None                      # 한 번만 낸다
 
 
-def test_estimate_limits_and_file(tmp_path):
+def test_estimate_limits():
     assert w.estimate(100) is None                             # 오프셋보다 작으면 병이 없는 것
     assert w.estimate(174 + 1.126 * 400)["in_range"] and not w.estimate(174 + 1.126 * 700)["in_range"]
     assert w.estimate(600, "B")["verified_position"] is False
-    p = str(tmp_path / "w.json")
-    assert w.read_weight(p) is None
-    w.write_weight(w.estimate(624), p, now=1000.0)
-    assert w.read_weight(p, now=1001.0)["weight_g"] == 400 and w.read_weight(p, now=1000.0 + 13 * 3600) is None
 
 
 def test_recorder_calls_on_weight(tmp_path):
@@ -134,18 +130,6 @@ def test_same_pose_zero_uses_the_robot_program_formula():
         assert r["weight_g"] == expected and r["method"] == "same_pose" and r["bottle"] == bottle
 
 
-def test_read_bottles_gives_the_latest_of_each(tmp_path):
-    p = str(tmp_path / "h.jsonl")
-    assert w.read_bottles(p) == {}
-    for bottle, g, at in (("A", 500, 100.0), ("B", 400, 200.0), ("A", 450, 300.0)):
-        w.append_history({"bottle": bottle, "weight_g": g}, path=p, now=at)
-    with open(p, "a") as f:
-        f.write("깨진 줄\n")
-    got = w.read_bottles(p, now=400.0)
-    assert got["A"]["weight_g"] == 450 and got["B"]["weight_g"] == 400
-    assert w.read_bottles(p, now=250.0 + 12 * 3600).keys() == {"A"}
-
-
 def test_mixing_jar_is_weighed_during_shake():
     """섞기에서 통을 들 때 잰 값: 결과 통 무게. 단계 이름은 shake_move.py 가 내는 것."""
     import pathlib
@@ -178,33 +162,8 @@ def test_a_same_pose_uses_j2_j3_torque():
     assert w.estimate(500.0, "A", [0, 5, 5, 0, 0, 0], same_pose=True)["method"] == "same_pose"   # 음수 무게면 안 씀
 
 
-def test_cup_estimate_from_row_and_file(tmp_path):
+def test_cup_estimate_from_row():
     """컵 붓기 한 줄 -> 저울 값 없이 로봇 누적 + 빈 병 80 g"""
     row = {"실행ID": "R1", "단계": "2", "로봇 누적(g)": "34.88", "저울 총(g)": ""}
-    est = w.cup_estimate_from_row(row)
-    assert est == {"run": "R1", "n": 2, "weight_g": 115, "poured_g": 35}
+    assert w.cup_estimate_from_row(row) == {"run": "R1", "n": 2, "weight_g": 115, "poured_g": 35}
     assert w.cup_estimate_from_row({"실행ID": "R1"}) is None
-    p = str(tmp_path / "cup.json")
-    assert w.read_cup_estimate(p) is None
-    w.write_cup_estimate(est, p, now=1000.0)
-    assert w.read_cup_estimate(p, now=1001.0)["weight_g"] == 115
-    assert w.read_cup_estimate(p, now=1000.0 + 13 * 3600) is None
-
-
-def test_record_listener_writes_cup_estimate(tmp_path, monkeypatch):
-    import record_listener as rl
-    monkeypatch.setattr(w, "CUP_PATH", str(tmp_path / "cup.json"))
-    rl.RecordListener.handle({"kind": "csv", "name": "cup_pour6.csv", "row": {"실행ID": "R", "단계": "1", "로봇 누적(g)": "20"}})
-    rl.RecordListener.handle({"kind": "csv", "name": "full_runs.csv", "row": {"로봇 누적(g)": "999"}})     # 다른 파일은 무시
-    assert w.read_cup_estimate(str(tmp_path / "cup.json"))["weight_g"] == 100
-
-
-def test_record_listener_takes_robot_bottle_weight(tmp_path, monkeypatch):
-    """로봇이 계산해 보낸 받는 병 무게(cup_bottle)는 다시 계산하지 않고 그대로 쓴다"""
-    import record_listener as rl
-    monkeypatch.setattr(w, "CUP_PATH", str(tmp_path / "cup.json"))
-    rl.RecordListener.handle({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R", "단계": 2, "받는 병(g)": 226, "부은 양(g)": 146}})
-    est = w.read_cup_estimate(str(tmp_path / "cup.json"))
-    assert (est["weight_g"], est["poured_g"], est["n"]) == (226, 146, 2)
-    rl.RecordListener.handle({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R"}})      # 칸이 없으면 무시 (값 안 바뀜)
-    assert w.read_cup_estimate(str(tmp_path / "cup.json"))["weight_g"] == 226

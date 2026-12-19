@@ -4,7 +4,7 @@ A 자리(2026-12-12~13 72건, 250~600 g): 저울 무게(병 포함) = 0.2278*Z(g
   시간대를 통째로 빼고 맞힌 오차(RMS)는 약 8 g 이었다 (Z 힘만 쓰면 약 14 g). 이 계수는 이 자리의 잡는 자세에서만 맞으므로, 자세를 바꾸면 다시 맞춰야 한다.
 A 도 빈손을 아래에서 올라와 잰 실행(2026-12-15 부터, 단계 이름에 "아래에서 올라와")은 Z 그대로 (저울 확인 전).
 B 자리이거나 토크를 못 읽었으면 Z 힘만 쓰는 예전 식: (로봇 Z(g) - 174) / 1.126, 오차 약 ±15 g.
-수집기가 결과를 파일로 남기고, 웹 서버(server.py)와 HMI 가 읽는다."""
+수집기가 결과를 weight_history.jsonl 에 남긴다. 컵 붓기의 받는 병 무게 추정은 웹 서버(signals.py)가 신호에서 바로 얻는다."""
 import json
 import os
 import re
@@ -17,10 +17,7 @@ TQ_MNM_PER_G, J23_ERROR_G = 13.39, 10   # A 를 병 드는 자세 빈손과 비�
 EMPTY_BOTTLE_G = 80.0              # 빈 병 무게 (저울, 사용자 확인)
 RANGE_G = (250.0, 500.0)           # 확인한 범위 (병 포함)
 ERROR_G = 15
-MAX_AGE_S = 12 * 3600
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATUS_PATH = os.environ.get("LABPER_WEIGHT_STATUS") or os.path.abspath(os.path.join(HERE, "..", "data", "weight_status.json"))
-CUP_PATH = os.environ.get("LABPER_CUP_ESTIMATE") or os.path.abspath(os.path.join(HERE, "..", "data", "cup_estimate.json"))
 HISTORY_PATH = os.environ.get("LABPER_WEIGHT_HISTORY") or os.path.abspath(os.path.join(HERE, "..", "data", "weight_history.jsonl"))
 FIT_UNTIL = "2026-12-14"           # 이 날짜 전의 실행은 위 식을 맞출 때 쓴 데이터라 오차가 실제보다 좋게 나온다
 ZERO_TEXT, LIFT_TEXT = "빈손 힘 재기", "무게 재기"
@@ -100,19 +97,6 @@ def estimate(z_g, bottle="A", djt=None, same_pose=False, from_below=False):
             "in_range": RANGE_G[0] - error <= w <= RANGE_G[1] + error, "verified_position": bottle == "A"}
 
 
-def write_weight(result, path=None, now=None):
-    path = path or STATUS_PATH
-    data = dict(result, at=time.time() if now is None else now)
-    tmp = path + ".tmp"
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        os.replace(tmp, path)
-    except OSError:
-        pass
-
-
 def append_history(result, path=None, now=None):
     """추정할 때마다 한 줄씩 남긴다 (저울 값과 나중에 비교하고 식을 다시 맞출 수 있게)."""
     try:
@@ -122,38 +106,6 @@ def append_history(result, path=None, now=None):
             f.write(json.dumps(dict(result, at=time.time() if now is None else now), ensure_ascii=False) + "\n")
     except OSError:
         pass
-
-
-def read_weight(path=None, now=None):
-    """마지막 측정 결과(at 포함). 없거나 12시간보다 오래됐으면 None."""
-    path = path or STATUS_PATH
-    now = time.time() if now is None else now
-    try:
-        with open(path, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if now - float(d["at"]) <= MAX_AGE_S else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def read_bottles(path=None, now=None):
-    """이력에서 병 자리마다 마지막 측정 {"A": {...}, "B": {...}}. 12시간보다 오래된 것은 뺌."""
-    path = path or HISTORY_PATH
-    now = time.time() if now is None else now
-    out = {}
-    try:
-        with open(path, encoding="utf-8") as f:
-            lines = f.readlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            d = json.loads(line)
-            if now - float(d["at"]) <= MAX_AGE_S:
-                out[d["bottle"]] = d
-        except (ValueError, KeyError, TypeError):
-            continue
-    return out
 
 
 class CupEstimator:
@@ -198,10 +150,14 @@ def cup_estimate_from_row(row):
     return _CUP_ESTIMATOR.feed(row)
 
 
-def write_cup_estimate(est, path=None, now=None):
-    write_weight(est, path or CUP_PATH, now)
-
-
-def read_cup_estimate(path=None, now=None):
-    """마지막 컵 붓기 추정(at 포함). 없거나 12시간보다 오래됐으면 None"""
-    return read_weight(path or CUP_PATH, now)
+def cup_estimate_from_record(rec):
+    """/labper/record 기록 하나 -> 받는 병 무게 추정, 컵 붓기 기록이 아니거나 칸이 없으면 None. 저울 값은 없어도 된다"""
+    if rec.get("kind") not in ("row", "csv"):               # "csv" 는 옛 이름 (아직 옛 코드인 로봇 PC 대비)
+        return None
+    row, name = rec.get("row") or {}, str(rec.get("name", ""))
+    if name == "cup_bottle":                                # 로봇이 계산해서 보낸 받는 병 무게: 그대로 쓴다
+        try:
+            return {"run": row.get("실행ID"), "n": int(float(row["단계"])), "weight_g": round(float(row["받는 병(g)"])), "poured_g": round(float(row["부은 양(g)"]))}
+        except (KeyError, TypeError, ValueError):
+            return None
+    return cup_estimate_from_row(row) if name.startswith("cup_pour") else None      # 옛 로봇 PC 대비: 줄에서 직접 계산 (새 로봇 PC 에서는 위 값이 뒤에 와서 덮어씀)

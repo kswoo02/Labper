@@ -12,7 +12,6 @@ from test_server import Fake  # noqa: E402
 
 @pytest.fixture
 def lab(monkeypatch):
-    monkeypatch.setattr(server, "read_status", lambda: None)
     monkeypatch.setattr(server.Labper, "connect_async", lambda self: None)
     l = server.Labper(lambda: None)
     l.driver, l.state, l.picked = Fake(), "ready", ["a", "b"]

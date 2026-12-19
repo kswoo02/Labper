@@ -43,7 +43,6 @@ class Drv:
 
 
 def test_snapshot_carries_the_gripper_width_or_none(monkeypatch):
-    monkeypatch.setattr(server, "read_status", lambda: None)
     l = server.Labper(lambda: None)
     l.driver, l.state = Drv(), "ready"
     assert l.snapshot()["gripper"] == 41.5

@@ -15,17 +15,6 @@ def test_describe_parts():
     assert rs.describe("lid_open", "")["step"] is None
 
 
-def test_write_read_status(tmp_path):
-    p = str(tmp_path / "s.json")
-    rs.write_status({"recording": True, "name": "full_process", "phase": "lid_1 열기", "started": 100.0}, p, now=130.0)
-    d = rs.read_status(p, now=132.0)
-    assert d["label"] == "전체 과정" and d["part"] == "뚜껑 닫기" and d["step"] == 1 and d["elapsed"] == 32.0
-    assert rs.read_status(p, now=140.0) is None                    # 5초 넘게 갱신 없음 = 수집기가 멈춤
-    rs.write_status({"recording": False}, p, now=200.0)
-    assert rs.read_status(p, now=200.5) is None                    # 도는 작업 없음
-    assert rs.read_status(str(tmp_path / "none.json")) is None
-
-
 def test_open_part_without_number():
     d = rs.describe("full_process", "open 뚜껑 열고 내려놓기")
     assert (d["part"], d["step"], d["text"]) == ("뚜껑 열기", None, "뚜껑 열고 내려놓기")
