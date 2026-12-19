@@ -271,3 +271,23 @@ def test_gripper_width_and_robot_errors_are_recorded(tmp_path):
     assert "grip" not in out[1] and "err" not in out[1]
     assert out[-1]["err"] == [{"level": 3, "group": 2, "code": 9, "msg": "멈추기 직전"}]
     assert out[-1]["t"] >= out[-2]["t"] and out[-1]["joints"] and out[-1]["phase"] == "잡기"
+
+
+def test_fast_topics_are_subscribed_only_while_recording(tmp_path):
+    from run_listener import RunListener
+    class Node:
+        def __init__(self): self.live = []; self.made = 0
+        def create_subscription(self, typ, topic, cb, depth): self.made += 1; self.live.append(topic); return topic
+        def destroy_subscription(self, s): self.live.remove(s)
+    r, node = RunRecorder(str(tmp_path)), Node()
+    li, fast = RunListener(r), [(None, "/a", None), (None, "/b", None)]
+    li._sync_fast(node, fast)
+    assert node.live == []
+    for rid in ("s1", "s2"):                                  # 두 번째 실행에서도 다시 구독
+        r.on_message({"run": rid, "event": "start", "name": "x", "phase": ""}, now=100.0)
+        li._sync_fast(node, fast); li._sync_fast(node, fast)
+        assert node.live == ["/a", "/b"]                      # 겹쳐 만들지 않음
+        r.on_message({"run": rid, "event": "end", "name": "x", "result": "완료"}, now=101.0)
+        li._sync_fast(node, fast)
+        assert node.live == []
+    assert node.made == 4

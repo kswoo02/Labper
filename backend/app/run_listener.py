@@ -277,6 +277,7 @@ class RunListener:
         self.rec = recorder
         self._stop = threading.Event()
         self._thread = None
+        self._fast_subs = []           # 녹화 중에만 있는 구독
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -299,20 +300,20 @@ class RunListener:
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
             node.create_subscription(String, RUN_TOPIC, self._on_run, qos)
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
-            node.create_subscription(JointState, GRIP_TOPIC, lambda m: self.rec.on_grip(width_of(m.name, m.position)), 10)
             try:
                 from dsr_msgs2.msg import RobotError
                 node.create_subscription(RobotError, ERROR_TOPIC, self._on_error, 100)
             except Exception as e:
                 self.rec.error = f"로봇 오류 기록 끔(dsr_msgs2 없음): {e}"
             node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
-            for topic, kind in RT_TOPICS.items():
-                node.create_subscription(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data), 10)
+            fast = [(JointState, GRIP_TOPIC, lambda m: self.rec.on_grip(width_of(m.name, m.position)))]
+            fast += [(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data)) for topic, kind in RT_TOPICS.items()]
             ex = SingleThreadedExecutor(context=ctx)
             ex.add_node(node)
             poller = self._make_poller(node)
             while not self._stop.is_set():
                 ex.spin_once(timeout_sec=0.05)
+                self._sync_fast(node, fast)
                 self.rec.tick()
                 if poller:
                     poller.poll()
@@ -324,6 +325,16 @@ class RunListener:
                     fn()
                 except Exception:
                     pass
+
+    def _sync_fast(self, node, fast):
+        """자주 오는 토픽(RT 100 Hz x6, 그리퍼 50 Hz)은 녹화 중에만 구독한다. 늘 받으면 대기 중에도 CPU 를 코어의 1/3 쯤 쓴다 (12-19 측정)."""
+        recording = self.rec.status()["recording"]
+        if recording and not self._fast_subs:
+            self._fast_subs = [node.create_subscription(typ, topic, cb, 10) for typ, topic, cb in fast]
+        elif not recording and self._fast_subs:
+            for s in self._fast_subs:
+                node.destroy_subscription(s)
+            self._fast_subs = []
 
     def _make_poller(self, node):
         if os.environ.get("RD2_RECORD_SERVICES", "1") == "0":
