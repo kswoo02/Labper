@@ -204,3 +204,26 @@ def test_tcp_force_topic_is_recorded_as_tcpf(tmp_path):
 def test_joint_temperature_is_not_recorded():
     import run_listener
     assert "/rt_topic/joint_temperature" not in run_listener.RT_TOPICS
+
+
+def test_poller_skips_kinds_that_arrive_by_topic_and_falls_back(tmp_path):
+    import run_listener
+    from run_listener import ServicePoller
+    assert {run_listener.RT_TOPICS["/rt_topic/" + k] for k in ("actual_tcp_position", "external_joint_torque", "actual_joint_torque")} == {"tcp", "ext", "jt"}
+    assert "force" not in run_listener.RT_TOPICS.values()     # 힘은 서비스로만 (HMI 의 단계별 최대 힘 비교가 달라지지 않게)
+    r = RunRecorder(str(tmp_path))
+    r.on_message({"run": "t1", "event": "start", "name": "x", "phase": ""}, now=100.0)
+    sent = []
+    def send(kind, cb):
+        sent.append(kind); cb(kind, [1] if kind == "state" else [0] * 6)
+    p = ServicePoller(r, send, period_s=1.0)
+    for i in range(50):                                       # 5초: 토픽이 계속 옴
+        now = 100.0 + i * 0.1
+        for k in ("tcp", "ext", "jt"):
+            r.on_rt(k, [1] * 6, now=now)
+        p.poll(now=now)
+    assert set(sent) == {"state", "force"} and len(sent) <= 10     # 남은 서비스가 더 잦아지지 않음
+    n = len(sent)
+    for i in range(60):                                       # 토픽이 끊김: 2초 뒤부터 서비스로
+        p.poll(now=105.0 + i * 0.1)
+    assert {"tcp", "ext", "jt"} <= set(sent[n:])

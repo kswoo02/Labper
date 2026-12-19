@@ -11,6 +11,8 @@ RunRecorder 는 ROS 를 모르는 순수 로직이고, RunListener 가 ROS 구�
  서비스 값은 RD2_RECORD_SERVICES=0 으로 끈다.
  "mt"(모터 토크)/"gt"(중력 토크)/"tcpf"(TCP 외력 [N, Nm], 서비스 force 와 같은 종류인데 토픽이라 막히지 않음) x6 은 dsr_controller2 의 /rt_topic/ 토픽에서 받는다. 드라이버 설정(use_rt_topic_pub, rt_topic_keys)이
  켜져 있을 때만 나오고, 꺼져 있으면 이 칸이 없을 뿐이다.
+ tcp/ext/jt 도 /rt_topic/ 이 오면 토픽 값을 쓰고(서비스와 같은 값, 12-19 확인) 그 종류는 서비스로 묻지 않는다. 토픽이 RT_STALE_S 동안 안 오면 서비스로 돌아간다.
+ force 는 계속 서비스로만 받는다: HMI 가 단계별 최대 힘을 지난 실행과 비교하므로, 더 자주 적으면 최대값이 커져 잘못 표시된다.
  "probe": [ {...}, ... ] 는 로봇 PC 의 시험 프로그램(labper tilt_probe)이 /labper/probe 로 보낸 값(그 프로그램이 이미 읽은 힘·각도).
  이 PC 는 받아 적기만 함 (로봇에 더 묻지 않음). 줄 사이에 온 것을 모두 모아 다음 줄에 싣는다."""
 import json
@@ -30,8 +32,10 @@ CTRL = "/dsr01/dsr_controller2/"
 RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
 JOINT_TOPIC = "/dsr01/joint_states"
 RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",
+             "/rt_topic/actual_tcp_position": "tcp", "/rt_topic/external_joint_torque": "ext", "/rt_topic/actual_joint_torque": "jt",
              "/rt_topic/external_tcp_force": "tcpf"}       # 관절 온도(joint_temperature)는 이 로봇이 항상 -273.15 라 뺌       # 토픽 -> 녹화 줄의 칸 이름
 DEFAULT_DOMAIN = 60
+RT_STALE_S = 2.0              # 토픽이 이만큼 안 오면 그 종류는 서비스로 묻는다
 
 
 class RunRecorder:
@@ -43,6 +47,7 @@ class RunRecorder:
         self.lock = threading.Lock()
         self._joints = None
         self._vel = None
+        self._rt_at = {}          # 종류 -> 토픽 값이 마지막으로 온 시각
         self._extra = {}          # 종류 -> 값 (아직 파일에 안 쓴 새 값)
         self._run = None          # {"id","name","phase","file","path","last","rows","next"}
         self.error = ""
@@ -58,10 +63,15 @@ class RunRecorder:
         with self.lock:
             self._extra[kind] = [round(float(v), 3) for v in values]
 
-    def on_rt(self, kind, values):
+    def rt_fresh(self, kind, now):
+        """이 종류의 값이 토픽으로 잘 들어오고 있나 (그러면 서비스로 묻지 않는다)"""
+        return now - self._rt_at.get(kind, float("-inf")) <= RT_STALE_S
+
+    def on_rt(self, kind, values, now=None):
         """/rt_topic/ 에서 온 값 6개. 토픽이 녹화 주기보다 빨라 줄마다 마지막 값만 실린다."""
         values = list(values)
         if len(values) == 6 and all(math.isfinite(v) for v in values):
+            self._rt_at[kind] = time.time() if now is None else now
             self.on_extra(kind, values)
 
     def on_probe(self, item):
@@ -198,6 +208,9 @@ class ServicePoller:
         if kind != "state" and not self._ok:
             self._i = 0; kind = "state"       # 상태가 정상이어야 다른 값을 묻는다
         self._i += 1
+        if kind != "state" and self.rec.rt_fresh(kind, now):
+            self._next = now + self.gap       # 토픽으로 오는 값은 묻지 않고 차례만 넘긴다 (남은 서비스를 더 자주 부르지 않게)
+            return
         self._inflight = (kind, now)
         self._next = now + self.gap
         self.sent += 1
