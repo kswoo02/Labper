@@ -97,3 +97,48 @@ def test_elapsed_alone_does_not_count_as_a_state_change(lab):
     snap = lab.snapshot()
     a = server.split_snapshot({**snap, "external": {"name": "x", "elapsed": 1.0}})[0]
     assert a == server.split_snapshot({**snap, "external": {"name": "x", "elapsed": 1.1}})[0]
+
+
+# ---- 로그인 ----
+@pytest.fixture
+def locked(lab):
+    with TestClient(server.make_app(lab, access=server.Access("비밀1"))) as c:
+        yield c
+
+
+def closed_code(web, **kw):
+    from starlette.websockets import WebSocketDisconnect
+    with web.websocket_connect("/ws", **kw) as ws:
+        with pytest.raises(WebSocketDisconnect) as e:
+            ws.receive_json()
+    return e.value.code
+
+
+def test_login_is_needed_for_everything_but_estop(locked, lab):
+    lab._verify_estop = lambda *a, **k: None
+    for method, path in (("POST", "wipe"), ("POST", "runs"), ("PUT", "settings"), ("GET", "state"), ("GET", "runs"), ("GET", "cup-pours")):
+        assert locked.request(method, f"/api/{path}", json={}).status_code == 401, path
+    assert closed_code(locked) == 4401 and not lab.driver.sent
+    assert locked.post("/api/estop").status_code == 202 and lab.driver.stopped == 1
+
+
+def test_login_cookie_opens_commands_and_ws(locked, monkeypatch):
+    real = server.asyncio.sleep
+    monkeypatch.setattr(server.asyncio, "sleep", lambda s: real(0))
+    assert locked.post("/api/login", json={"password": "아님"}).status_code == 401
+    assert locked.get("/api/state").status_code == 401
+    r = locked.post("/api/login", json={"password": "비밀1"})
+    assert r.status_code == 200 and "httponly" in r.headers["set-cookie"].lower() and "비밀1" not in r.headers["set-cookie"]
+    assert locked.get("/api/state").status_code == 200
+    with locked.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "motion"
+
+
+def test_hmi_password_header(lab):
+    with TestClient(server.make_app(lab, access=server.Access("pw"))) as web:
+        assert web.get("/api/state", headers={"authorization": "Bearer pw"}).status_code == 200
+        assert web.get("/api/state", headers={"authorization": "Bearer no"}).status_code == 401
+
+
+def test_ws_from_another_site_is_closed(web):
+    assert closed_code(web, headers={"origin": "http://evil.example"}) == 4401

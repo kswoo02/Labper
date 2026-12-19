@@ -55,7 +55,7 @@ curl "${AUTH[@]}" -o "$(basename "$KEY")" "$RD2_S3_ENDPOINT/$RD2_S3_BUCKET/$ENC"
 
 ## 4-3. HMI·웹에서 쓰기
 
-HMI 와 `backend` 는 `.env` 를 읽고 `mcli` 를 부른다. `mcli` 가 `~/.cn7/minio/current/mcli` 에 없으면
+`backend`(웹 서버·수집기)만 `.env` 를 읽고 `mcli` 를 부른다. HMI 는 웹 서버에 묻는다 (주소는 `RD2_API_URL`, 기본 `http://127.0.0.1:8000`). `mcli` 가 `~/.cn7/minio/current/mcli` 에 없으면
 `RD2_MCLI=/mcli/의/경로` 를 지정한다. `mcli` 는 MinIO 클라이언트(`mc`)와 같은 방식이다(`mc` 로 되는지는 확인 안 함).
 
 ## 권한

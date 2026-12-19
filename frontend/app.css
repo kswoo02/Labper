@@ -353,6 +353,7 @@ body { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 .missing .missing-what { font-size: 20px; font-weight: 700; }
 .missing div { display: flex; gap: 10px; margin-top: 18px; }
 .missing button { flex: 1; width: auto; }
+.missing input { width: 100%; box-sizing: border-box; min-height: 52px; padding: 0 14px; border: 1.5px solid #b8c6e4; border-radius: 10px; font: 600 20px var(--ui); }
 /* 화면이 낮아 조작 칸이 스크롤돼도 시작·이어서·비상정지 버튼은 늘 보이게 */
 .controls .actions { position: sticky; bottom: 0; background: #fff; z-index: 2; }
 .actions [hidden] { display: none; }

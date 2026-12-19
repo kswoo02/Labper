@@ -36,6 +36,12 @@
     <b id="alarm-level"></b><span id="alarm-text"></span><button id="alarm-close" type="button" aria-label="알람 닫기">닫기</button>
   </div>
 
+  <form id="login" class="missing" aria-labelledby="login-title" hidden>
+    <h2 id="login-title">비밀번호를 입력해 주세요</h2>
+    <p><input id="password" type="password" autocomplete="current-password" aria-label="비밀번호" required></p>
+    <div><button class="primary" type="submit">로그인</button></div>
+  </form>
+
   <p id="notice" class="notice" role="alert" hidden></p>
 
   <div id="missing" class="missing" role="alertdialog" aria-labelledby="missing-title" aria-describedby="missing-what missing-how" hidden>

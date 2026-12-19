@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
+from access import COOKIE, Access, same_origin
 from history import History, HistoryError
 from run_status import PART_LABEL, describe
 from signals import Signals
@@ -475,17 +476,25 @@ class StartBody(BaseModel):
     confirmed: dict[str, float] | None = None
 
 
-def same_origin(request: Request):
-    """다른 사이트의 페이지가 사용자의 브라우저로 로봇 명령을 보내지 못하게 한다. Origin 이 없으면(curl 등) 통과."""
-    origin = request.headers.get("origin")
-    if origin and origin.split("://", 1)[-1] != request.headers.get("host"):
-        print("[server] 다른 사이트에서 온 명령을 거부함", flush=True)
-        raise Refused("허용되지 않은 요청입니다", 403)
+class LoginBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str
 
 
-def command_routes(labper):
+def guard(access, login=True):
+    """명령·조회 앞에서 출처와 로그인을 본다. 비상정지는 login=False"""
+    def check(request: Request):
+        if not same_origin(request):
+            print("[server] 다른 사이트에서 온 요청을 거부함", flush=True)
+            raise Refused("허용되지 않은 요청입니다", 403)
+        if login and not access.allowed(request):
+            raise Refused("로그인이 필요합니다", 401)
+    return Depends(check)
+
+
+def command_routes(labper, access):
     """화면의 명령. 받으면 202: 로봇이 일을 끝냈다는 뜻이 아니라 명령을 받았다는 뜻이고, 진행은 /ws 로 본다."""
-    api = APIRouter(prefix="/api", dependencies=[Depends(same_origin)])
+    api = APIRouter(prefix="/api", dependencies=[guard(access)])
 
     def run(**cmd):
         refused = labper.run_command(cmd)
@@ -517,16 +526,32 @@ def command_routes(labper):
     def reset():
         return run(type="reset")
 
-    @api.post("/estop", status_code=202)
+    @api.get("/state")
+    def state():
+        return labper.snapshot()
+
+    free = APIRouter(prefix="/api", dependencies=[guard(access, login=False)])      # 로그인 없이도 되는 것
+
+    @free.post("/estop", status_code=202)
     async def estop():                         # async: 다른 요청이 쓰는 작업 스레드를 기다리지 않고 바로 처리한다
         return run(type="estop")
 
-    return api
+    @free.post("/login")
+    async def login(body: LoginBody):
+        token = access.login(body.password)
+        if not token:
+            await asyncio.sleep(1.0)           # 비밀번호를 마구 넣어 보지 못하게
+            raise Refused("비밀번호가 맞지 않습니다", 401)
+        r = JSONResponse({"ok": True})
+        r.set_cookie(COOKIE, token, httponly=True, samesite="strict")
+        return r
+
+    return api, free
 
 
-def history_routes(history):
+def history_routes(history, access):
     """지난 기록 조회 (HMI 가 씀). 느릴 수 있어 (파일 하나에 최대 60초) 명령이 쓰는 스레드와 다른 스레드에서 돈다."""
-    api = APIRouter(prefix="/api", dependencies=[Depends(same_origin)])
+    api = APIRouter(prefix="/api", dependencies=[guard(access)])
     pool = ThreadPoolExecutor(6, thread_name_prefix="history")
 
     async def work(fn, *args):
@@ -555,8 +580,11 @@ def history_routes(history):
     return api
 
 
-def make_app(labper, history=None):
+def make_app(labper, history=None, access=None):
     app = FastAPI()
+    access = access or Access()
+    if not access.password:
+        print("[server] RD2_WEB_PASSWORD 가 없어 로그인 없이 열려 있음: 같은 네트워크의 누구나 로봇을 움직일 수 있음", flush=True)
 
     @app.exception_handler(Refused)
     async def _refused(request, e):
@@ -576,6 +604,9 @@ def make_app(labper, history=None):
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         await websocket.accept()
+        if not same_origin(websocket) or not access.allowed(websocket):
+            await websocket.close(4401)                         # 화면이 로그인 창을 띄운다
+            return
         labper.listeners.add(websocket)
         for msg in reversed(split_snapshot(labper.snapshot())):       # 움직임 먼저: 상태를 처음 그릴 때 팔 자세도 있게
             await websocket.send_text(json.dumps(msg, ensure_ascii=False))
@@ -593,12 +624,8 @@ def make_app(labper, history=None):
         finally:
             labper.listeners.discard(websocket)
 
-    app.include_router(command_routes(labper))
-    app.include_router(history_routes(history or History()))
-
-    @app.get("/api/state")
-    def state():
-        return labper.snapshot()
+    for routes in (*command_routes(labper, access), history_routes(history or History(), access)):
+        app.include_router(routes)
 
     @app.get("/api/grid")
     def grid():

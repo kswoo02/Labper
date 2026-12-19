@@ -28,6 +28,7 @@ async function call(method, path, body) {
     const r = await fetch("/api/" + path, { method, signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
     if (r.ok) { notice(""); return true; }
+    if (r.status === 401 && path !== "login") askLogin();
     text = (await r.json().catch(() => ({}))).message || "명령을 처리하지 못했습니다";
   } catch { /* 연결 안 됨·시간 초과: 위의 문구 */ }
   notice(text);
@@ -52,14 +53,27 @@ function connect() {
     if (type === "motion") { motion = msg; if (snap) renderBench(); }
     else if (type === "state") { snap = msg; render(); }
   };
-  ws.onclose = () => {
+  ws.onclose = (e) => {
     snap = null; ws = null; motion = { joints: null, gripper: null };
     setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
     for (const id of ["start", "wipe", "reset", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
     for (const btn of PICK_BTNS) btn.disabled = true;
-    setTimeout(connect, 1500);
+    if (e.code === 4401) { setHero("disconnected", "로그인이 필요합니다", ""); askLogin(); }
+    else setTimeout(connect, 1500);
   };
 }
+
+// ---------- 로그인 (서버에 비밀번호를 걸었을 때만) ----------
+function askLogin() {
+  if (!$("login").hidden) return;
+  $("login").hidden = false; $("password").value = ""; $("password").focus();
+}
+$("login").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!await call("POST", "login", { password: $("password").value })) { $("password").select(); return; }
+  $("login").hidden = true; $("password").value = "";
+  if (!ws) connect();
+};
 
 function setHero(state, now, sub) {
   $("hero").dataset.s = state;

@@ -2,7 +2,7 @@
 
   GET /api/runs          저장된 실행 목록
   GET /api/runs/<이름>   한 줄: {"t": 유닉스 시각, "joints": [rad x6], "phase": 단계(없을 수도 있음)}
-서버 주소는 환경변수 또는 저장소 .env 의 RD2_API_URL (기본 http://127.0.0.1:8000).
+서버 주소는 환경변수 또는 저장소 .env 의 RD2_API_URL (기본 http://127.0.0.1:8000), 비밀번호는 RD2_WEB_PASSWORD.
 이 파일은 Qt 를 쓰지 않는다(시험하기 쉽게).
 """
 import json
@@ -201,10 +201,13 @@ def progress_percent(profile, num, phase_elapsed):
 class RunStore:
     def __init__(self, url=None, opener=urllib.request.urlopen):
         self.url, self.opener = (url or setting("RD2_API_URL", DEFAULT_URL)).rstrip("/"), opener
+        self.password = setting("RD2_WEB_PASSWORD")          # 서버에 비밀번호를 걸었을 때만
 
     def request(self, path, body=None, timeout=35):
         """서버에 묻는다. body 가 있으면 PUT. 본문(bytes)을 돌려주고, 안 되면 RunStoreError(짧은 문구)."""
         req = urllib.request.Request(self.url + path, data=body, method="GET" if body is None else "PUT")
+        if self.password:
+            req.add_header("Authorization", f"Bearer {self.password}")
         try:
             with self.opener(req, timeout=timeout) as r:
                 return r.read()

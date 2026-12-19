@@ -173,13 +173,13 @@ def test_no_cup_is_picked_at_first(app):
 
 def test_two_of_three_cups_are_picked_and_only_those_are_sent(app):
     assert app.snapshot()["picked"] == ["a", "b"]
-    app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 30}})
+    app.handle({"type": "set", "picked": ["c", "a"], "goals": {"c": 60}})
     assert app.snapshot()["picked"] == ["a", "c"]                       # 붓는 순서대로
     for bad in (["a", "a"], ["a", "b", "c"], ["a", "d"], "ab", [["a"], "b"], None):
         app.handle({"type": "set", "picked": bad})
         assert app.picked == ["a", "c"]
     app.handle({"type": "start"})
-    assert app.driver.sent[-1][2:] == ({"a": 50, "c": 30},)
+    assert app.driver.sent[-1][2:] == ({"a": 50, "c": 60},)
 
 
 def test_cup_weight_is_not_asked_or_sent(app):
