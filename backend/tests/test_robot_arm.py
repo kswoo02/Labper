@@ -78,3 +78,75 @@ def test_one_gripper_and_stop_for_all():
     for m in (lid_close, lid_open, pour_move, shake_move, slot_move):
         assert m.Gripper is robot_common.Gripper and m.stop_robot is robot_common.stop_robot
     assert cup_pour.stop_robot is robot_common.stop_robot
+
+
+# ---- 예전에 각 파일에 있던 코드와 로봇에 보내는 순서가 같은지 ----
+PRESS = [0.0, 0.0, -7.0, 0.0, 0.0, 0.0]
+
+
+@pytest.fixture
+def press(robot, monkeypatch):
+    log, dr = robot.log, robot.dr
+    dr.DR_FC_MOD_REL = 1
+    dr.task_compliance_ctrl = lambda stiff, t: log.append(("순응", stiff, t)) or 0
+    dr.set_desired_force = lambda f, d, t, mod: log.append(("누름", f, d, t, mod)) or 0
+    dr.release_force = lambda t: log.append(("힘 끔", t)) or 0
+    dr.release_compliance_ctrl = lambda: log.append(("순응 끔",)) or 0
+    robot.stopped = False
+    monkeypatch.setattr(robot_common.collision, "stopped", lambda d: robot.stopped)
+    dr.moving = 0
+    robot.arm = robot_common.Arm(robot.node, dr)
+    robot.arm.ready()
+    log.clear()
+    return robot
+
+
+OFF = [("정지", 2), ("답 기다림", 2.0), ("힘 끔", 0.3), ("쉼", 0.4), ("순응 끔",), ("쉼", 0.3)]
+
+
+@pytest.mark.parametrize("settle,extra", [(0.0, []), (0.6, [("쉼", 0.6)])])
+def test_soft_presses_and_always_turns_off(press, settle, extra):
+    on = [("순응", "s", 0.5), ("쉼", 0.6), ("누름", PRESS, [0, 0, 1, 0, 0, 0], 0.5, 1), *extra]
+    with pytest.raises(KeyboardInterrupt):
+        with press.arm.soft("s", 7.0, settle=settle):
+            press.log.append("일")
+            raise KeyboardInterrupt
+    assert press.log == [*on, "일", *OFF]
+
+
+def test_soft_without_press_does_not_touch_force(press):
+    with press.arm.soft("s"):
+        pass
+    assert not any(x[0] in ("누름", "힘 끔") for x in press.log) and ("순응 끔",) in press.log
+
+
+def test_soft_sends_nothing_when_controller_stopped_the_robot(press):
+    """충돌로 멈춘 상태에서 정지·힘 풀기를 보내면 컨트롤러가 막힌다 (12-18)"""
+    with press.arm.soft("s", 7.0):
+        press.log.clear()
+        press.stopped = True
+    assert press.log == []
+
+
+def test_soft_reports_when_it_cannot_turn_off(press):
+    press.dr.release_compliance_ctrl = lambda: -1
+    with pytest.raises(RuntimeError, match="^못 끔$"):
+        with press.arm.soft("s", fail="못 끔"):
+            pass
+
+
+@pytest.mark.parametrize("name", ["finish", "finish_lid"])
+def test_finish(press, monkeypatch, name):
+    motion = iter([0, 2, 0, 2, 0, 0, 0, 0, 0, 0])      # 늦게 출발하고, 중간에 잠깐 0 이 나옴
+    press.dr.check_motion = lambda: next(motion)
+    press.dr.get_robot_state = lambda: 1
+    hit = [False]
+    monkeypatch.setattr(robot_common.collision, "check", lambda node, dr, what: hit[0])
+    assert getattr(press.arm, name)("이동") is True
+    press.dr.check_motion = lambda: 0
+    hit[0] = True
+    assert getattr(press.arm, name)("이동") is False      # 복구했으니 다시 보낼 것
+    hit[0] = False
+    press.dr.get_robot_state = lambda: 3
+    with pytest.raises(RuntimeError, match="이동 중 로봇이 멈춤"):
+        getattr(press.arm, name)("이동")

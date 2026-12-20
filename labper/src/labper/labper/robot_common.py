@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """여러 단계가 같이 쓰는 기능: 로봇 이름, 그리퍼, 로봇 정지, 힘 읽기, 컨트롤러 서비스 호출, CSV 기록. (2026-12-19 pour_move.py 에서 글자 그대로 옮김, 12-20 그리퍼와 Arm 추가)
 붓기 설정(POUR_X 등)과 그것을 쓰는 RunLog 는 다른 프로그램이 값을 바꿔 쓰므로 pour_move.py 에 그대로 있음."""
+import contextlib
 import csv
 import os
 import socket
@@ -9,6 +10,8 @@ import time
 
 import rclpy
 import DR_init
+
+from labper import collision
 
 ROBOT_ID, ROBOT_MODEL = "dsr01", "m0609"
 DR_init.__dsr__id, DR_init.__dsr__model = ROBOT_ID, ROBOT_MODEL
@@ -86,7 +89,7 @@ def stop_robot(node):
 
 
 class Arm:
-    """움직이는 중의 정지와 힘 읽기. 뚜껑 열기·닫기, 닦기, 건네기에 따로 있던 것을 합침 (2026-12-20, 동작은 그대로)
+    """움직이는 중의 정지, 힘 읽기, 이동 끝 기다리기, 순응제어. 단계마다 따로 있던 것을 합침 (2026-12-20, 동작은 그대로)
     poll: 멈췄는지 묻는 간격 (s), rest_gap: 힘 평균을 낼 때 읽는 사이에 쉬는 시간 (s). 단계마다 쓰던 값을 그대로 넘김"""
     STOP_LIMIT = 3.0       # 이만큼 지나도 안 멈추면 오류 (s)
 
@@ -130,6 +133,100 @@ class Arm:
             if self.rest_gap:
                 time.sleep(self.rest_gap)
         return [sum(v) / len(fs) for v in zip(*fs)]
+
+    def where(self):
+        return [float(v) for v in self.dr.get_current_posx(self.dr.DR_BASE)[0]]
+
+    def j6(self):
+        return float(self.dr.get_current_posj()[5])
+
+    def moving(self):
+        """움직이는 중인지. 출발 직후에 움직이는데도 0(멈춤)으로 나온 적이 있어, 연달아 4번 0 이어야 멈춘 것으로 봄"""
+        for i in range(4):
+            if i:
+                time.sleep(0.1)
+            if self.dr.check_motion() != 0:
+                return True
+        return False
+
+    def finish(self, what):
+        """이동이 끝나기를 기다림. 멈췄다가 복구했으면 False (같은 목표를 다시 보낼 것)"""
+        node, dr = self.node, self.dr
+        # 비동기로 보내고 끝나기를 기다림: 그래야 Ctrl+C 의 정지 명령이 바로 먹음
+        # 긴 이동 중에 check_motion 이 잠깐 0(끝남)을 줄 때가 있어서 3번 연속 0 이어야 끝난 것으로 봄
+        # PC 가 바쁘면 명령 후 출발이 늦음: 출발 전의 0 을 끝남으로 보지 않게 먼저 출발을 기다림 (최대 2 초)
+        t0 = time.monotonic()
+        while dr.check_motion() == 0 and time.monotonic() - t0 < 2.0:
+            time.sleep(0.02)
+        done = 0
+        while done < 3:
+            done = done + 1 if dr.check_motion() == 0 else 0
+            time.sleep(0.05)
+        time.sleep(0.3)
+        if collision.check(node, dr, what):
+            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
+        if dr.get_robot_state() != 1:
+            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
+        return True
+
+    def finish_lid(self, what):
+        """finish 와 같은 일. 뚜껑 열기·닫기가 써 온 기다리는 방식 (출발을 따로 기다리지 않고, moving 이 끝날 때까지)"""
+        node, dr = self.node, self.dr
+        # 비동기로 보내고 끝나기를 기다림: 그래야 Ctrl+C 의 정지 명령이 바로 먹음
+        time.sleep(0.2)
+        while self.moving():
+            time.sleep(0.05)
+        time.sleep(0.3)
+        if collision.check(node, dr, what):
+            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
+        if dr.get_robot_state() != 1:
+            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
+        return True
+
+    @contextlib.contextmanager
+    def soft(self, stiff, press=0.0, settle=0.0, fail="순응제어를 끄지 못해 잡은 채 멈춤"):
+        """with 안에서만 순응제어. press(N) 가 있으면 아래로 누름. 오류나 Ctrl+C 여도 나갈 때 반드시 끔
+        settle: 누르는 힘을 건 뒤 쉬는 시간 (s)"""
+        dr = self.dr
+        pressed = released = False
+        try:
+            if dr.task_compliance_ctrl(stiff, 0.5) != 0:
+                raise RuntimeError("순응제어를 켜지 못함")
+            time.sleep(0.6)
+            if press:
+                # 힘 제어는 순응제어를 켠 뒤, 로봇이 멈춰 있을 때만 걸림. 좌표는 베이스 기준이라 -Z 가 아래
+                pressed = True
+                if dr.set_desired_force([0.0, 0.0, -press, 0.0, 0.0, 0.0], [0, 0, 1, 0, 0, 0], 0.5, dr.DR_FC_MOD_REL) != 0:
+                    raise RuntimeError("누르는 힘을 걸지 못함")
+                if settle:
+                    time.sleep(settle)
+            yield
+        finally:
+            if collision.stopped(dr):
+                # 충돌 등으로 제어기가 로봇을 세운 상태 (12-18 12:05 걸레질 실제): 이때 정지·힘 풀기 명령을 보내면 제어기가 답하지 않고
+                # 다른 명령까지 막힘 (move_stop 이 95 초 막혀 release_force 가 15 초 넘게 기다림 -> 통신 끊김으로 끝나 이어 하기 못 함).
+                # 그래서 여기서는 아무것도 보내지 않고, 복구한 뒤 unsoft 가 끔
+                print("   (로봇이 멈춘 상태라 누르는 힘·순응제어는 복구한 뒤에 끔)", flush=True)
+                released = True
+            else:
+                try:
+                    self.halt()         # 움직이는 중에는 안 꺼지므로 먼저 멈춤
+                finally:
+                    ok = not pressed or dr.release_force(0.3) == 0
+                    time.sleep(0.4)
+                    released = dr.release_compliance_ctrl() == 0 and ok
+                    time.sleep(0.3)
+                    if not released:
+                        print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
+        if not released:
+            raise RuntimeError(fail)
+
+    def unsoft(self):
+        # 힘 제어 단계 중에 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끄고 단계를 다시 함
+        self.dr.release_force(0.3)
+        time.sleep(0.4)
+        self.dr.release_compliance_ctrl()
+        time.sleep(0.3)
 
 
 class Gripper:

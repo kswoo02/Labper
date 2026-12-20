@@ -36,7 +36,7 @@ from labper.pour_move import (A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JO
                               OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X,
                               MOUTH_Z, SLOW, START_J, STEP_JUMP, TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper,
                               RunLog, at, feel, pos_gap, rot_gap, rot_zyz)
-from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
+from labper.robot_common import ROBOT_ID, Arm, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
 # A/B 처럼 -X 쪽 50 mm 앞에서 밀고 들어가면 몸통에 가까워 J3 136° (실제 로봇 한계 넘음).
@@ -290,20 +290,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
           flush=True)
 
     # --- 움직이는 함수 (pour_move 와 같음) ---
-    def finish(what):
-        t0 = time.monotonic()
-        while dr.check_motion() == 0 and time.monotonic() - t0 < 2.0:
-            time.sleep(0.02)
-        done = 0
-        while done < 3:
-            done = done + 1 if dr.check_motion() == 0 else 0
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
+    finish = Arm(node, dr).finish
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 

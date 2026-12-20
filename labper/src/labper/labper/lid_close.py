@@ -15,7 +15,6 @@
 #             건너뛰고 그 자리까지 이동만 함. 경로 확인용
 # [기록] labper/logs/lid_runs.csv, lid_steps.csv
 # ============================================================
-import contextlib
 import datetime
 import math
 import sys
@@ -216,14 +215,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
     close_via_x = via_x[:3] + close_up_x[3:]
     close_via_j = solve(close_via_x, close_up_j, 60, "닫는 곳 앞")
 
-    def moving():
-        """움직이는 중인지. 연달아 4번 0 이어야 멈춘 것으로 봄"""
-        for i in range(4):
-            if i:
-                time.sleep(0.1)
-            if dr.check_motion() != 0:
-                return True
-        return False
+    arm = Arm(node, dr, poll=POLL)
+    moving, finish, where, j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
 
     def arrive(read, target, limit, what):
         now = read()
@@ -235,17 +228,6 @@ def run(node, auto, log, speed=1.0, from_here=False):
             before, now = now, read()
             if max(abs(a - b) for a, b in zip(now, before)) < 0.1:
                 raise RuntimeError(f"목표 {what}에 도착하지 못함 ({left:.1f} 남음)")
-
-    def finish(what):
-        time.sleep(0.2)
-        while moving():
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
 
     def scaled(vel):
         return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
@@ -275,9 +257,6 @@ def run(node, auto, log, speed=1.0, from_here=False):
                       lambda: [float(v) for v in dr.get_current_posj()], target, 0.5 if real else 1.0, "관절 이동")
         if log.cur:
             log.cur["jerr"] = left
-
-    def where():
-        return [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
 
     def line(target, vel):
         vel = scaled(vel)
@@ -331,46 +310,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
 
     held = [0.0]
 
-    arm = Arm(node, dr, poll=POLL)
     arm.ready(press=True)
-    force, rest_force, halt = arm.force, arm.rest_force, arm.halt
-
-    def j6():
-        return float(dr.get_current_posj()[5])
-
-    @contextlib.contextmanager
-    def soft(stiff, press=0.0):
-        """with 안에서만 순응제어. press(N) 가 있으면 아래로 누름. 오류나 Ctrl+C 여도 나갈 때 반드시 끔"""
-        pressed = released = False
-        try:
-            if dr.task_compliance_ctrl(stiff, 0.5) != 0:
-                raise RuntimeError("순응제어를 켜지 못함")
-            time.sleep(0.6)
-            if press:
-                pressed = True
-                if dr.set_desired_force([0.0, 0.0, -press, 0.0, 0.0, 0.0], [0, 0, 1, 0, 0, 0], 0.5,
-                                        dr.DR_FC_MOD_REL) != 0:
-                    raise RuntimeError("누르는 힘을 걸지 못함")
-            yield
-        finally:
-            if collision.stopped(dr):
-                # 충돌 등으로 제어기가 로봇을 세운 상태 (12-18 12:05 걸레질 실제): 이때 정지·힘 풀기 명령을 보내면 제어기가 답하지 않고
-                # 다른 명령까지 막힘 (move_stop 이 95 초 막혀 release_force 가 15 초 넘게 기다림 -> 통신 끊김으로 끝나 이어 하기 못 함).
-                # 그래서 여기서는 아무것도 보내지 않고, 복구한 뒤 unsoft 가 끔
-                print("   (로봇이 멈춘 상태라 누르는 힘·순응제어는 복구한 뒤에 끔)", flush=True)
-                released = True
-            else:
-                try:
-                    halt()
-                finally:
-                    ok = not pressed or dr.release_force(0.3) == 0
-                    time.sleep(0.4)
-                    released = dr.release_compliance_ctrl() == 0 and ok
-                    time.sleep(0.3)
-                    if not released:
-                        print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
-        if not released:
-            raise RuntimeError("순응제어를 끄지 못해 잡은 채 멈춤")
+    force, rest_force, halt, soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
 
     def turn(total, done, every, rise=0.0):
         """순응제어 중에 total 도 돌림 (- 왼쪽, + 오른쪽). done() 이 True 면 거기서 멈추고 True.
@@ -639,13 +580,6 @@ def run(node, auto, log, speed=1.0, from_here=False):
             if slipped():
                 why = "손가락이 뚜껑에서 미끄러짐"
         return why, gap
-
-    def unsoft():
-        # 힘 제어 단계 중에 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끄고 단계를 다시 함
-        dr.release_force(0.3)
-        time.sleep(0.4)
-        dr.release_compliance_ctrl()
-        time.sleep(0.3)
 
     # lid_open 의 go=close 와 같은 순서 (이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀)
     # from_here (full_process, 붓기 다음 12-14 저녁 사용자): 시작좌표에 안 들름. 그리퍼가 누운 채(병 위)라 먼저 똑바로 SAFE_Z 까지

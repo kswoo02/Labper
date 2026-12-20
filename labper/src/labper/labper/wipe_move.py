@@ -41,7 +41,6 @@
 #        labper/logs/wipe_runs.csv  : 실행 1 번당 1 줄
 #        labper/logs/wipe_steps.csv : 단계마다 1 줄 (pour_move 의 RunLog)
 # ============================================================
-import contextlib
 import datetime
 import math
 import os
@@ -759,23 +758,9 @@ def run(node, auto, log, groups, opt, out):
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
-    def where():
-        return [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
-
-    def finish(what):
-        t0 = time.monotonic()
-        while dr.check_motion() == 0 and time.monotonic() - t0 < 2.0:
-            time.sleep(0.02)
-        done = 0
-        while done < 3:
-            done = done + 1 if dr.check_motion() == 0 else 0
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
+    from labper.robot_common import Arm
+    arm = Arm(node, dr, rest_gap=0.1)
+    where, finish = arm.where, arm.finish
 
     def move(send, gap_fn, tol, what):
         for attempt in range(3):
@@ -815,45 +800,12 @@ def run(node, auto, log, groups, opt, out):
             log.cur["pos"], log.cur["rot"] = pos_gap(now, target), rot_gap(now, target)
 
     # --- 힘 제어 (lid_close 의 soft / down 과 같은 방식) ---
-    from labper.robot_common import Arm
-    arm = Arm(node, dr, rest_gap=0.1)
     force, rest_force, halt = arm.force, arm.rest_force, arm.halt
     if touch_on:
         arm.ready(press=True)
 
-    @contextlib.contextmanager
     def soft(stiff, push=0.0):
-        """with 안에서만 순응제어. push(N) 가 있으면 아래로 누름. 오류나 Ctrl+C 여도 나갈 때 반드시 끔 (lid_close 와 같음)"""
-        pressed = released = False
-        try:
-            if dr.task_compliance_ctrl(stiff, 0.5) != 0:
-                raise RuntimeError("순응제어를 켜지 못함")
-            time.sleep(0.6)
-            if push:
-                pressed = True
-                if dr.set_desired_force([0.0, 0.0, -push, 0.0, 0.0, 0.0], [0, 0, 1, 0, 0, 0], 0.5, dr.DR_FC_MOD_REL) != 0:
-                    raise RuntimeError("누르는 힘을 걸지 못함")
-                time.sleep(0.6)
-            yield
-        finally:
-            if collision.stopped(dr):
-                # 충돌 등으로 제어기가 로봇을 세운 상태 (12-18 12:05 걸레질 실제): 이때 정지·힘 풀기 명령을 보내면 제어기가 답하지 않고
-                # 다른 명령까지 막힘 (move_stop 이 95 초 막혀 release_force 가 15 초 넘게 기다림 -> 통신 끊김으로 끝나 이어 하기 못 함).
-                # 그래서 여기서는 아무것도 보내지 않고, 복구한 뒤 unsoft 가 끔
-                print("   (로봇이 멈춘 상태라 누르는 힘·순응제어는 복구한 뒤에 끔)", flush=True)
-                released = True
-            else:
-                try:
-                    halt()
-                finally:
-                    ok = not pressed or dr.release_force(0.3) == 0
-                    time.sleep(0.4)
-                    released = dr.release_compliance_ctrl() == 0 and ok
-                    time.sleep(0.3)
-                    if not released:
-                        print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
-        if not released:
-            raise RuntimeError("순응제어를 끄지 못해 멈춤")
+        return arm.soft(stiff, push, settle=0.6, fail="순응제어를 끄지 못해 멈춤")
 
     def touch_down(xy):
         """바닥 근처에서 순응제어로 천천히 내려가 닿으면 멈춤. 가상·dry 면 그 높이까지 그냥 감"""

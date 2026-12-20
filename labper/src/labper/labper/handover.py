@@ -611,20 +611,8 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     # --- 움직이기 (충돌로 멈추면 collision 이 복구한 뒤 같은 목표로 다시) ---
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
-    def finish(what):
-        t0 = time.monotonic()
-        while dr.check_motion() == 0 and time.monotonic() - t0 < 2.0:
-            time.sleep(0.02)
-        done = 0
-        while done < 3:
-            done = done + 1 if dr.check_motion() == 0 else 0
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
+    from labper.robot_common import Arm
+    finish = Arm(node, dr).finish
 
     def move(send, gap, tol, what):
         for attempt in range(3):

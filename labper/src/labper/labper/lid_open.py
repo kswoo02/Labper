@@ -39,7 +39,6 @@
 # [기록] 실행할 때마다 화면 내용이 ~/ws_cobot_pjt/R_D2/labper/run_logs 에 저장됨 (파일 이름 끝: 완료 / 중단 / 오류, 전체 목록은 all_runs.log)
 # [끝난 뒤] 통을 손으로 받치고 key_move 의 H 로 놓기. 놓기 전에는 다시 실행되지 않음
 # ============================================================
-import contextlib
 import math
 import re
 import sys
@@ -277,14 +276,8 @@ def run(node, lid, auto, part, speed, go, short=False):
         body_high = body_top[:2] + [body_top[2] + BODY_HIGH] + body_top[3:]
         body_high_j = solve(body_high, body_top_j, 45, "통 위 높은 곳")
 
-    def moving():
-        """움직이는 중인지. 출발 직후에 움직이는데도 0(멈춤)으로 나온 적이 있어, 연달아 4번 0 이어야 멈춘 것으로 봄"""
-        for i in range(4):
-            if i:
-                time.sleep(0.1)
-            if dr.check_motion() != 0:
-                return True
-        return False
+    arm = Arm(node, dr, poll=POLL)
+    moving, finish, where, j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
 
     def arrive(read, target, limit, what):
         """목표에 왔는지 확인. 아직 움직이는 중이면 멈출 때까지 더 기다림"""
@@ -297,18 +290,6 @@ def run(node, lid, auto, part, speed, go, short=False):
             before, now = now, read()
             if max(abs(a - b) for a, b in zip(now, before)) < 0.1:
                 raise RuntimeError(f"목표 {what}에 도착하지 못함 ({left:.1f} 남음): 다른 PC 가 멈췄는지 확인")
-
-    def finish(what):
-        # 비동기로 보내고 끝나기를 기다림: 그래야 Ctrl+C 의 정지 명령이 바로 먹음
-        time.sleep(0.2)
-        while moving():
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
 
     def send_done(send, what):
         # 보내고 끝날 때까지 기다림. 멈췄다가 복구했으면 같은 목표를 다시 보냄
@@ -325,9 +306,6 @@ def run(node, lid, auto, part, speed, go, short=False):
     def joint(target, vel=VEL_J, k=speed):
         send_done(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(ACC_J, 2 * FREE_J) if vel == FREE_J > VEL_J else ACC_J) * k), "관절 이동")
         arrive(lambda: [float(v) for v in dr.get_current_posj()], target, 0.5, "관절값")
-
-    def where():
-        return [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
 
     def line(target, vel):
         vel = scaled(vel)
@@ -370,53 +348,8 @@ def run(node, lid, auto, part, speed, go, short=False):
     held = [0.0]
     shift = [0.0, 0.0]     # 뚜껑을 잡을 때 팔이 따라간 거리 (X, Y)
 
-    arm = Arm(node, dr, poll=POLL)
     arm.ready(press=True)
-    force, rest_force, halt = arm.force, arm.rest_force, arm.halt
-
-    def j6():
-        return float(dr.get_current_posj()[5])
-
-    def unsoft():
-        # 힘 제어 단계 중에 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끄고 단계를 다시 함
-        dr.release_force(0.3)
-        time.sleep(0.4)
-        dr.release_compliance_ctrl()
-        time.sleep(0.3)
-
-    @contextlib.contextmanager
-    def soft(stiff, press=0.0):
-        """with 안에서만 순응제어. press(N) 가 있으면 아래로 누름. 오류나 Ctrl+C 여도 나갈 때 반드시 끔"""
-        pressed = released = False
-        try:
-            if dr.task_compliance_ctrl(stiff, 0.5) != 0:
-                raise RuntimeError("순응제어를 켜지 못함")
-            time.sleep(0.6)
-            if press:
-                # 힘 제어는 순응제어를 켠 뒤, 로봇이 멈춰 있을 때만 걸림. 좌표는 베이스 기준이라 -Z 가 아래
-                pressed = True
-                if dr.set_desired_force([0.0, 0.0, -press, 0.0, 0.0, 0.0], [0, 0, 1, 0, 0, 0], 0.5, dr.DR_FC_MOD_REL) != 0:
-                    raise RuntimeError("누르는 힘을 걸지 못함")
-            yield
-        finally:
-            if collision.stopped(dr):
-                # 충돌 등으로 제어기가 로봇을 세운 상태 (12-18 12:05 걸레질 실제): 이때 정지·힘 풀기 명령을 보내면 제어기가 답하지 않고
-                # 다른 명령까지 막힘 (move_stop 이 95 초 막혀 release_force 가 15 초 넘게 기다림 -> 통신 끊김으로 끝나 이어 하기 못 함).
-                # 그래서 여기서는 아무것도 보내지 않고, 복구한 뒤 unsoft 가 끔
-                print("   (로봇이 멈춘 상태라 누르는 힘·순응제어는 복구한 뒤에 끔)", flush=True)
-                released = True
-            else:
-                try:
-                    halt()         # 움직이는 중에는 안 꺼지므로 먼저 멈춤
-                finally:
-                    ok = not pressed or dr.release_force(0.3) == 0
-                    time.sleep(0.4)
-                    released = dr.release_compliance_ctrl() == 0 and ok
-                    time.sleep(0.3)
-                    if not released:
-                        print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
-        if not released:
-            raise RuntimeError("순응제어를 끄지 못해 잡은 채 멈춤")
+    force, rest_force, halt, soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
 
     def turn(total, done, every, rise=0.0):
         """순응제어 중에 total 도 돌림 (- 왼쪽, + 오른쪽). done() 이 True 면 거기서 멈추고 True. rise: 같이 올라가는 높이 (mm).

@@ -40,7 +40,7 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 
 from labper import collision, pour_db, run_signal
-from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
+from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
                                  dsr_set_tcp, dsr_set_tool, r2, stop_robot)
 
 TOOL, TCP = "Tool Weight", "GripperDA_v1"
@@ -406,23 +406,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     print("경로 검사 통과", flush=True)
     log.check_s = time.monotonic() - t_check
 
-    def finish(what):
-        # 비동기로 보내고 끝나기를 기다림: 그래야 Ctrl+C 의 정지 명령이 바로 먹음
-        # 긴 이동 중에 check_motion 이 잠깐 0(끝남)을 줄 때가 있어서 3번 연속 0 이어야 끝난 것으로 봄
-        # PC 가 바쁘면 명령 후 출발이 늦음: 출발 전의 0 을 끝남으로 보지 않게 먼저 출발을 기다림 (최대 2 초)
-        t0 = time.monotonic()
-        while dr.check_motion() == 0 and time.monotonic() - t0 < 2.0:
-            time.sleep(0.02)
-        done = 0
-        while done < 3:
-            done = done + 1 if dr.check_motion() == 0 else 0
-            time.sleep(0.05)
-        time.sleep(0.3)
-        if collision.check(node, dr, what):
-            return False   # 충돌 등으로 멈췄다가 복구함: 같은 목표를 다시 보내야 함
-        if dr.get_robot_state() != 1:
-            raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
-        return True
+    finish = Arm(node, dr).finish
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
