@@ -49,12 +49,13 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-# 로봇 설정(DR_init), 그리퍼, 정지 명령은 slot_move 것을 그대로 씀
+# 로봇 설정(DR_init), 그리퍼, 정지 명령은 robot_common 것을 그대로 씀
 from labper import collision
 from labper.key_move import ELBOW_MAX, ELBOW_MIN, KeyMove, posx_to_tf
+from labper.robot_common import ROBOT_ID, Arm, Gripper, stop_robot
 from labper.run_log import Log, phase
 from labper.slot_move import GRIP_FORCE as BODY_FORCE
-from labper.slot_move import OPEN_FORCE, ROBOT_ID, START_J, TCP, TOOL, Gripper, stop_robot
+from labper.slot_move import OPEN_FORCE, START_J, TCP, TOOL
 
 # --- 뚜껑 자리 (key_move 에서 딴 "내려와서 잡는 곳" 의 좌표와 관절값) ---
 # 다른 뚜껑은 여기에 번호와 잡는 곳만 추가하면 됨. 위에서 대기하는 곳은 WAIT_UP 으로 자동 계산
@@ -369,34 +370,12 @@ def run(node, lid, auto, part, speed, go, short=False):
     held = [0.0]
     shift = [0.0, 0.0]     # 뚜껑을 잡을 때 팔이 따라간 거리 (X, Y)
 
-    from dsr_msgs2.srv import MoveStop
-    stop = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
-    for c in (stop, dr._ros2_task_compliance_ctrl, dr._ros2_set_desired_force, dr._ros2_release_force,
-              dr._ros2_release_compliance_ctrl, dr._ros2_get_tool_force):
-        if not c.wait_for_service(timeout_sec=2.0):
-            raise RuntimeError(f"서비스가 없음: {c.srv_name}")
-
-    def force():
-        """베이스 기준 힘 3개(N)와 토크 3개(Nm)"""
-        f = dr.get_tool_force(dr.DR_BASE)
-        if not isinstance(f, (list, tuple)) or len(f) < 6:
-            raise RuntimeError("힘 값을 읽지 못함")
-        return [float(v) for v in f]
-
-    def rest_force():
-        fs = [force() for _ in range(5)]
-        return [sum(v) / len(fs) for v in zip(*fs)]
+    arm = Arm(node, dr, poll=POLL)
+    arm.ready(press=True)
+    force, rest_force, halt = arm.force, arm.rest_force, arm.halt
 
     def j6():
         return float(dr.get_current_posj()[5])
-
-    def halt():
-        rclpy.spin_until_future_complete(node, stop.call_async(MoveStop.Request(stop_mode=2)), timeout_sec=2.0)
-        t0 = time.monotonic()
-        while dr.check_motion() != 0:
-            if time.monotonic() - t0 > 3.0:
-                raise RuntimeError("로봇이 멈추지 않음: 비상정지")
-            time.sleep(POLL)
 
     def unsoft():
         # 힘 제어 단계 중에 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끄고 단계를 다시 함

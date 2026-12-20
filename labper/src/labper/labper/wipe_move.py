@@ -815,35 +815,11 @@ def run(node, auto, log, groups, opt, out):
             log.cur["pos"], log.cur["rot"] = pos_gap(now, target), rot_gap(now, target)
 
     # --- 힘 제어 (lid_close 의 soft / down 과 같은 방식) ---
+    from labper.robot_common import Arm
+    arm = Arm(node, dr, rest_gap=0.1)
+    force, rest_force, halt = arm.force, arm.rest_force, arm.halt
     if touch_on:
-        from dsr_msgs2.srv import MoveStop
-        import rclpy
-        stop = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
-        for c in (stop, dr._ros2_task_compliance_ctrl, dr._ros2_set_desired_force, dr._ros2_release_force,
-                  dr._ros2_release_compliance_ctrl, dr._ros2_get_tool_force):
-            if not c.wait_for_service(timeout_sec=2.0):
-                raise RuntimeError(f"서비스가 없음: {c.srv_name}")
-
-    def force():
-        f = dr.get_tool_force(dr.DR_BASE)
-        if not isinstance(f, (list, tuple)) or len(f) < 6:
-            raise RuntimeError("힘 값을 읽지 못함")
-        return [float(v) for v in f]
-
-    def rest_force():
-        fs = []
-        for _ in range(5):
-            fs.append(force())
-            time.sleep(0.1)
-        return [sum(v) / len(fs) for v in zip(*fs)]
-
-    def halt():
-        rclpy.spin_until_future_complete(node, stop.call_async(MoveStop.Request(stop_mode=2)), timeout_sec=2.0)
-        t0 = time.monotonic()
-        while dr.check_motion() != 0:
-            if time.monotonic() - t0 > 3.0:
-                raise RuntimeError("로봇이 멈추지 않음: 비상정지")
-            time.sleep(0.05)
+        arm.ready(press=True)
 
     @contextlib.contextmanager
     def soft(stiff, push=0.0):

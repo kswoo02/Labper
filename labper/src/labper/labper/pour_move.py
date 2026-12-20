@@ -32,8 +32,6 @@
 import datetime
 import math
 import os
-import socket
-import struct
 import sys
 import time
 
@@ -42,7 +40,7 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 
 from labper import collision, pour_db, run_signal
-from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, append_csv, call_srv, dsr_set_mode,      # noqa: F401
+from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
                                  dsr_set_tcp, dsr_set_tool, r2, stop_robot)
 
 TOOL, TCP = "Tool Weight", "GripperDA_v1"
@@ -114,7 +112,6 @@ WEIGH_J, WEIGH_LINE = 30, 120   # 무게 재는 두 동작(빈손 영점 자리�
                        # 멈춘 뒤 재도 도착 속도에 따라 관절 토크가 달라짐 (12-15). TQ_MNM_PER_G 를 맞춘 속도라 바꾸면 다시 맞출 것
 CARRY = 120            # 병을 들고 옮길 때 (들기, 붓기 위치로, 자리 위로 돌아가기) 직선 속도 (mm/s)  (이전 50 -> 80)
 
-RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
 
 POS_TOL, ROT_TOL = 1.0, 1.0   # 도착/도달 가능 판정: 위치 mm, 자세 deg
 JOINT_TOL = 0.5               # 관절 이동 도착 판정 (deg)
@@ -193,60 +190,6 @@ class RunLog:
                "메모": note}
         append_csv("runs.csv", row)
         return row
-
-
-class Gripper:
-    BUSY, GRIPPED, LATCHED = 0x01, 0x02, 0x7C
-
-    def ask(self, pdu):
-        with socket.create_connection((RG_IP, RG_PORT), timeout=1.0) as s:
-            s.settimeout(1.0)
-            s.sendall(struct.pack(">HHHB", 1, 0, len(pdu) + 1, RG_UNIT) + pdu)
-            head = self.recv(s, 8)
-            if head[7] & 0x80:
-                raise RuntimeError("그리퍼가 요청을 거부함")
-            return self.recv(s, struct.unpack(">H", head[4:6])[0] - 2)
-
-    @staticmethod
-    def recv(s, n):
-        data = b""
-        while len(data) < n:
-            part = s.recv(n - len(data))
-            if not part:
-                raise OSError("그리퍼 연결이 끊김")
-            data += part
-        return data
-
-    def read(self, address):
-        return struct.unpack(">H", self.ask(struct.pack(">BHH", 3, address, 1))[1:3])[0]
-
-    def width(self):
-        w = self.read(275)
-        return (w - 65536 if w > 32767 else w) / 10.0       # 빈손으로 꽉 닫히면 -0.6 처럼 0 아래도 나옴 (12-17 17:27 에 6553.0 으로 잘못 읽음)
-
-    def status(self):
-        st = self.read(268)
-        if st & self.LATCHED:
-            raise RuntimeError("그리퍼 안전장치가 잠김: 그리퍼 전원을 껐다 켜야 함")
-        return st
-
-    def move(self, width, force):
-        """폭(mm)까지 움직이고 멈출 때까지 기다림. 무언가를 잡았으면 True"""
-        if self.status() & self.BUSY:
-            raise RuntimeError("그리퍼가 이미 움직이는 중")
-        self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))
-        t0 = time.monotonic()
-        try:
-            while True:
-                time.sleep(0.1)
-                st = self.status()
-                if not st & self.BUSY and time.monotonic() - t0 > 0.3:
-                    return bool(st & self.GRIPPED)
-                if time.monotonic() - t0 > 6.0:
-                    raise RuntimeError("그리퍼가 멈추지 않음")
-        except BaseException:
-            self.ask(struct.pack(">BHH", 6, 2, 8))   # 정지
-            raise
 
 
 def at(p, dx=0.0, dy=0.0, dz=0.0):

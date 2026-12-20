@@ -16,8 +16,6 @@
 # [자리]  위에서 본 그림. 그리퍼는 +X 쪽을 보고, 자리는 -Y 쪽으로 15cm 간격
 #   1번 Y +221.4 | 2번 Y +71.4 | 3번 Y -78.6 | 4번 Y -228.6
 # ============================================================
-import socket
-import struct
 import sys
 import time
 
@@ -25,10 +23,9 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
+from labper.robot_common import ROBOT_ID, Gripper, stop_robot
 from labper.run_log import Log, phase
 
-ROBOT_ID, ROBOT_MODEL = "dsr01", "m0609"
-DR_init.__dsr__id, DR_init.__dsr__model = ROBOT_ID, ROBOT_MODEL
 TOOL, TCP = "Tool Weight", "GripperDA_v1"
 
 # --- 좌표 (key_move 에서 딴 값) ---
@@ -48,61 +45,6 @@ GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
 VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
 FAST, SLOW = 80, 30    # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때
 
-RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
-
-
-class Gripper:
-    BUSY, GRIPPED, LATCHED = 0x01, 0x02, 0x7C
-
-    def ask(self, pdu):
-        with socket.create_connection((RG_IP, RG_PORT), timeout=1.0) as s:
-            s.settimeout(1.0)
-            s.sendall(struct.pack(">HHHB", 1, 0, len(pdu) + 1, RG_UNIT) + pdu)
-            head = self.recv(s, 8)
-            if head[7] & 0x80:
-                raise RuntimeError("그리퍼가 요청을 거부함")
-            return self.recv(s, struct.unpack(">H", head[4:6])[0] - 2)
-
-    @staticmethod
-    def recv(s, n):
-        data = b""
-        while len(data) < n:
-            part = s.recv(n - len(data))
-            if not part:
-                raise OSError("그리퍼 연결이 끊김")
-            data += part
-        return data
-
-    def read(self, address):
-        return struct.unpack(">H", self.ask(struct.pack(">BHH", 3, address, 1))[1:3])[0]
-
-    def width(self):
-        w = self.read(275)
-        return (w - 65536 if w > 32767 else w) / 10.0       # 빈손으로 꽉 닫히면 -0.6 처럼 0 아래도 나옴 (12-17 17:27 에 6553.0 으로 잘못 읽음)
-
-    def status(self):
-        st = self.read(268)
-        if st & self.LATCHED:
-            raise RuntimeError("그리퍼 안전장치가 잠김: 그리퍼 전원을 껐다 켜야 함")
-        return st
-
-    def move(self, width, force):
-        """폭(mm)까지 움직이고 멈출 때까지 기다림. 무언가를 잡았으면 True"""
-        if self.status() & self.BUSY:
-            raise RuntimeError("그리퍼가 이미 움직이는 중")
-        self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))
-        t0 = time.monotonic()
-        try:
-            while True:
-                time.sleep(0.1)
-                st = self.status()
-                if not st & self.BUSY and time.monotonic() - t0 > 0.3:
-                    return bool(st & self.GRIPPED)
-                if time.monotonic() - t0 > 6.0:
-                    raise RuntimeError("그리퍼가 멈추지 않음")
-        except BaseException:
-            self.ask(struct.pack(">BHH", 6, 2, 8))   # 정지
-            raise
 
 
 def at(dx=0.0, dy=0.0, dz=0.0):
@@ -225,18 +167,6 @@ def run(node, auto):
         action()
     phase("")
     print("완료", flush=True)
-
-
-def stop_robot(node):
-    from dsr_msgs2.srv import MoveStop
-    cli = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
-    if cli.wait_for_service(timeout_sec=1.0):
-        fut = cli.call_async(MoveStop.Request(stop_mode=1))   # 1 = 급정지
-        rclpy.spin_until_future_complete(node, fut, timeout_sec=3.0)
-        if fut.done() and fut.result().success:
-            print("로봇 정지함", flush=True)
-            return
-    print("!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !!", flush=True)
 
 
 def main():

@@ -931,7 +931,6 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
     """handback.receive 에 줄 로봇 쪽 io (handback.RobotIO 의 이름대로). speeds: line 의 kind -> 속도,
     joints: joint_to 의 이름 -> 관절 이동 (출발 전에 검사한 관절값으로)"""
     import os
-    import rclpy
     from types import SimpleNamespace
     from DR_common2 import posx
     from labper import run_signal
@@ -946,21 +945,11 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
         else:
             carry(pose, speeds[kind])
 
-    stop = None
+    from labper.robot_common import Arm
+    arm = Arm(node, dr)
+    halt = arm.halt
     if real:
-        from dsr_msgs2.srv import MoveStop
-        stop = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
-        if not stop.wait_for_service(timeout_sec=2.0):
-            raise RuntimeError(f"서비스가 없음: {stop.srv_name}")
-
-    def halt():
-        from dsr_msgs2.srv import MoveStop
-        rclpy.spin_until_future_complete(node, stop.call_async(MoveStop.Request(stop_mode=2)), timeout_sec=2.0)
-        t0 = time.monotonic()
-        while dr.check_motion() != 0:
-            if time.monotonic() - t0 > 3.0:
-                raise RuntimeError("로봇이 멈추지 않음: 비상정지")
-            time.sleep(0.05)
+        arm.ready()
 
     @contextlib.contextmanager
     def compliant():
