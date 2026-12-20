@@ -41,7 +41,7 @@ import DR_init
 
 from labper import collision, pour_db, run_signal, settings
 from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
-                                 dsr_set_tcp, dsr_set_tool, r2, set_tool_tcp, stop_robot, wait_ready)
+                                 dsr_set_tcp, dsr_set_tool, open_wide, r2, set_tool_tcp, stop_robot, wait_ready)
 
 TOOL, TCP = settings.TOOL, settings.TCP
 TCP_SIM = settings.TCP_SIM
@@ -407,10 +407,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
 
     def open_first():
         if real:
-            # 최대 폭 근처에서 끝에 닿는 것은 정상, 훨씬 덜 벌어졌을 때만 오류
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다(오므라들다) 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm")
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
 

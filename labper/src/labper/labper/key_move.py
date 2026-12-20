@@ -63,8 +63,6 @@ import os
 import re
 import select
 import signal
-import socket
-import struct
 import sys
 import termios
 import time
@@ -82,7 +80,7 @@ from dsr_msgs2.srv import (CheckMotion, GetCurrentPosx, GetLastAlarm, GetRobotSt
                            SetRobotControl, SetRobotMode)
 
 from labper.run_log import Log
-from labper import settings
+from labper import robot_common, settings
 from labper.names import STATE_NAME as STATES
 
 # ===== 설정 =====
@@ -106,7 +104,6 @@ START_SPEED = 40              # 시작 속도 (0 ~ 100)
 ACC_L, ACC_R = 200.0, 60.0    # 가속: 직선(mm/s2), 회전과 관절(deg/s2)
 HOLD_MM, HOLD_DEG = 100.0, 30.0  # 누르고 있을 때 한 번에 보내는 최대 거리. 프로그램이 죽어도 여기까지만 감
 # 그리퍼 (OnRobot RG2, Compute Box 에 랜으로 직접 연결)
-RG_IP, RG_PORT, RG_UNIT = settings.RG_IP, settings.RG_PORT, settings.RG_UNIT
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0       # 오므릴 때 / 벌릴 때 힘(N), RG2 최대 40
 GRIP_MAX = 110.0              # H 로 벌리는 폭(mm). 110 = RG2 최대 (손가락 끝 보정 때문에 실제 표시는 더 작을 수 있음)
 
@@ -135,44 +132,15 @@ HELP = """
   톡 누르면 조금만, 누르고 있으면 계속 이동 (손을 떼면 멈춤)"""
 
 
-class Gripper:
-    """Compute Box 와 Modbus TCP 로 통신. 폭은 손가락 끝 보정이 포함된 값(mm)"""
-    BUSY, GRIPPED, LATCHED = 0x01, 0x02, 0x7C
-
-    def ask(self, pdu):
-        with socket.create_connection((RG_IP, RG_PORT), timeout=0.5) as s:
-            s.settimeout(0.5)
-            s.sendall(struct.pack(">HHHB", 1, 0, len(pdu) + 1, RG_UNIT) + pdu)
-            head = self.recv(s, 8)
-            if head[7] & 0x80:
-                raise RuntimeError(f"그리퍼가 요청을 거부함 (코드 {self.recv(s, 1)[0]})")
-            return self.recv(s, struct.unpack(">H", head[4:6])[0] - 2)
-
-    @staticmethod
-    def recv(s, n):
-        data = b""
-        while len(data) < n:
-            part = s.recv(n - len(data))
-            if not part:
-                raise OSError("그리퍼 연결이 끊김")
-            data += part
-        return data
-
-    def read(self, address):
-        return struct.unpack(">H", self.ask(struct.pack(">BHH", 3, address, 1))[1:3])[0]
+class Gripper(robot_common.Gripper):
+    """통신은 robot_common 것 그대로. 키 조작이 안 밀리게 짧게 기다리고, 움직이라고 보내기만 하며, 잠긴 것은 오류 대신 값으로 봄"""
+    TIMEOUT = 0.5
 
     def status(self):
         return self.read(268)
 
-    def width(self):
-        w = self.read(275)
-        return (w - 65536 if w > 32767 else w) / 10.0       # 빈손으로 꽉 닫히면 -0.6 처럼 0 아래도 나옴 (12-17 17:27 에 6553.0 으로 잘못 읽음)
-
     def move(self, width, force):
-        self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))
-
-    def stop(self):
-        self.ask(struct.pack(">BHH", 6, 2, 8))
+        self.send(width, force)
 
 
 class Stopped(Exception):
@@ -644,7 +612,7 @@ class KeyMove:
                 note = "다 벌어지지 않음: 손가락 바깥쪽이 어딘가에 닿았는지 확인"
             print(f"그리퍼 폭 {width:.1f} mm - {note}", flush=True)
         except OSError as e:
-            raise RuntimeError(f"그리퍼와 통신 안 됨 ({RG_IP}): {e}")
+            raise RuntimeError(f"그리퍼와 통신 안 됨 ({settings.RG_IP}): {e}")
         finally:
             if sent:                      # 움직이는 도중에 중단됨 (스페이스, Q, 오류)
                 self.gripper_halt()

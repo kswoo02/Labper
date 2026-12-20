@@ -27,7 +27,7 @@ import DR_init
 from labper import collision, run_signal, settings
 
 from labper.pour_move import OPEN_FORCE, START_J, RunLog
-from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, r2, set_tool_tcp, stop_robot, wait_ready
+from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, open_wide, r2, set_tool_tcp, stop_robot, wait_ready
 
 # --- 뚜껑 자리 (lid_open 의 LIDS 1번: 열 때 내려와서 잡는 곳). 닫을 때 위로 가는 길과 닫힌 높이를 여기서 정함 ---
 LID_X = settings.LID.LID_X
@@ -303,9 +303,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
 
     def open_first():
         if real:
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm")
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
 

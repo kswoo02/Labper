@@ -233,7 +233,7 @@ def send_csv(name, row, pc=None):
 
 
 def send_record(msg):
-    """record_pub 가 /labper/record 로 보낸 기록 하나 (dict: pc, kind=run|step|cup|row, name, row). 수집기가 부름. 옛 이름 kind="csv" 도 받는다 (아직 옛 코드인 로봇 PC 대비)"""
+    """record_pub 가 /labper/record 로 보낸 기록 하나 (dict: pc, kind=run|step|cup|row, name, row). 수집기가 부름."""
     kind, row, pc = msg.get("kind"), msg.get("row"), msg.get("pc")
     if not isinstance(row, dict):
         return False
@@ -243,6 +243,6 @@ def send_record(msg):
         return send_step(row, pc)
     if kind == "cup":
         return send_cup(row, pc)
-    if kind in ("row", "csv"):
+    if kind == "row":
         return send_csv(str(msg.get("name", "")), row, pc)
     return False

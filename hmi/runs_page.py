@@ -46,7 +46,16 @@ class Job(QThread):
             self.failed.emit(f"읽지 못했습니다: {e}")
 
 
-class RunsPage(QFrame):
+class JobPage(QFrame):
+    """따로 돌리는 읽기(Job)를 끝날 때까지 잡아 두는 화면. '기록'·'추이' 가 씀"""
+    def _start(self, fn, ok, fail):
+        job = Job(fn, self)
+        job.done.connect(ok); job.failed.connect(fail)
+        job.finished.connect(lambda j=job: self.jobs.remove(j) if j in self.jobs else None)
+        self.jobs.append(job); job.start()
+
+
+class RunsPage(JobPage):
     def __init__(self, store=None):
         super().__init__()
         self.setObjectName("paper")
@@ -99,12 +108,6 @@ class RunsPage(QFrame):
         super().showEvent(e)
         if not self.runs and not self.jobs:             # 처음 열 때 한 번 불러온다
             self.refresh()
-
-    def _start(self, fn, ok, fail):
-        job = Job(fn, self)
-        job.done.connect(ok); job.failed.connect(fail)
-        job.finished.connect(lambda j=job: self.jobs.remove(j) if j in self.jobs else None)
-        self.jobs.append(job); job.start()
 
     # ---- 목록 ----
     def refresh(self):

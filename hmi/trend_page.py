@@ -5,7 +5,7 @@ from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableWidget, QTableWidgetItem,
                              QVBoxLayout, QWidget)
 
-from runs_page import RESULT_COLOR, Job
+from runs_page import RESULT_COLOR, JobPage
 from runs_store import PROGRAM_NAMES, TREND_MAX, RunStore, describe, full_process_only, program_key, trend_items
 from theme import INK, MUTED, PAPER, RED, RULE
 from widgets import BarChart
@@ -24,7 +24,7 @@ def _card(title):
     return f, v, s
 
 
-class TrendPage(QFrame):
+class TrendPage(JobPage):
     def __init__(self, store=None):
         super().__init__()
         self.setObjectName("paper")
@@ -43,12 +43,6 @@ class TrendPage(QFrame):
         super().showEvent(e)
         if not self.runs and not self.jobs:
             self.refresh()
-
-    def _start(self, fn, ok, fail):
-        job = Job(fn, self)
-        job.done.connect(ok); job.failed.connect(fail)
-        job.finished.connect(lambda j=job: self.jobs.remove(j) if j in self.jobs else None)
-        self.jobs.append(job); job.start()
 
     def refresh(self):
         self.status.setText("불러오는 중..."); self.status.setStyleSheet(f"color:{MUTED}")

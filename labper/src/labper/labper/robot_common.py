@@ -313,16 +313,26 @@ class Arm:
         time.sleep(0.3)
 
 
+def trim_mean(xs, cut=0.2):
+    """위아래 cut 비율씩 버린 평균 (값이 5 개 미만이면 그냥 평균)"""
+    xs = sorted(xs)
+    k = int(len(xs) * cut) if len(xs) >= 5 else 0
+    xs = xs[k:len(xs) - k] if k else xs
+    return sum(xs) / len(xs)
+
+
 class Gripper:
+    """Compute Box 와 Modbus TCP 로 통신. 폭은 손가락 끝 보정이 포함된 값(mm)"""
     BUSY, GRIPPED, LATCHED = 0x01, 0x02, 0x7C
+    TIMEOUT = 1.0          # 연결·응답을 기다리는 시간 (s). key_move 는 더 짧게 씀
 
     def ask(self, pdu):
-        with socket.create_connection((RG_IP, RG_PORT), timeout=1.0) as s:
-            s.settimeout(1.0)
+        with socket.create_connection((RG_IP, RG_PORT), timeout=self.TIMEOUT) as s:
+            s.settimeout(self.TIMEOUT)
             s.sendall(struct.pack(">HHHB", 1, 0, len(pdu) + 1, RG_UNIT) + pdu)
             head = self.recv(s, 8)
             if head[7] & 0x80:
-                raise RuntimeError("그리퍼가 요청을 거부함")
+                raise RuntimeError(f"그리퍼가 요청을 거부함 (코드 {self.recv(s, 1)[0]})")
             return self.recv(s, struct.unpack(">H", head[4:6])[0] - 2)
 
     @staticmethod
@@ -348,11 +358,18 @@ class Gripper:
             raise RuntimeError("그리퍼 안전장치가 잠김: 그리퍼 전원을 껐다 켜야 함")
         return st
 
+    def send(self, width, force):
+        """폭(mm)까지 움직이라고 보내기만 함 (기다리지 않음)"""
+        self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))
+
+    def stop(self):
+        self.ask(struct.pack(">BHH", 6, 2, 8))
+
     def move(self, width, force):
         """폭(mm)까지 움직이고 멈출 때까지 기다림. 무언가를 잡았으면 True"""
         if self.status() & self.BUSY:
             raise RuntimeError("그리퍼가 이미 움직이는 중")
-        self.ask(struct.pack(">BHHBHHH", 16, 0, 3, 6, int(round(force * 10)), int(round(width * 10)), 16))
+        self.send(width, force)
         t0 = time.monotonic()
         try:
             while True:
@@ -363,5 +380,12 @@ class Gripper:
                 if time.monotonic() - t0 > 6.0:
                     raise RuntimeError("그리퍼가 멈추지 않음")
         except BaseException:
-            self.ask(struct.pack(">BHH", 6, 2, 8))   # 정지
+            self.stop()
             raise
+
+
+def open_wide(rg, width, force):
+    """잡으러 가기 전에 width (mm) 로 벌림. 최대 폭 근처에서 끝에 닿는 것은 정상, 훨씬 덜 벌어졌을 때만 오류"""
+    if rg.move(width, force) and rg.width() < width - 20:
+        raise RuntimeError("그리퍼가 벌어지다(오므라들다) 무언가에 닿음")
+    print(f"   폭 {rg.width():.1f} mm", flush=True)

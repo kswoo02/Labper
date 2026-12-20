@@ -152,7 +152,7 @@ def cup_estimate_from_row(row):
 
 def cup_estimate_from_record(rec):
     """/labper/record 기록 하나 -> 받는 병 무게 추정, 컵 붓기 기록이 아니거나 칸이 없으면 None. 저울 값은 없어도 된다"""
-    if rec.get("kind") not in ("row", "csv"):               # "csv" 는 옛 이름 (아직 옛 코드인 로봇 PC 대비)
+    if rec.get("kind") != "row":
         return None
     row, name = rec.get("row") or {}, str(rec.get("name", ""))
     if name == "cup_bottle":                                # 로봇이 계산해서 보낸 받는 병 무게: 그대로 쓴다

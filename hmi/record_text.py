@@ -1,20 +1,15 @@
 """/labper/record 신호(JSON 문자열)에서 HMI 로그에 남길 한 줄을 만든다 (붓기 무게). ROS·Qt 를 모른다(시험하기 쉽게).
 
-기록 이름은 확장자 없이 온다 (예: "cup_pour6"). 아직 옛 코드를 쓰는 로봇 PC 가 "cup_pour6.csv" 로 보내도 받도록 .csv 는 있어도 된다. '로봇 누적(g)' 은 지금 컵만의 값이라,
+기록 이름은 확장자 없이 온다 (예: "cup_pour6"). '로봇 누적(g)' 은 지금 컵만의 값이라,
 받는 병에 들어간 총량은 앞 컵이 부은 양을 더해 구한다 (backend/app/weight.py 의 CupEstimator 와 같은 계산).
 """
 import json
 import re
 
-POUR_RE = re.compile(r"^cup_pour\d*(\.csv)?$")          # cup_pour, cup_pour6.csv ... (cup_steps·cup_force 는 아님)
+from cup_store import _num
+
+POUR_RE = re.compile(r"^cup_pour\d*$")                   # cup_pour, cup_pour6 ... (cup_steps·cup_force 는 아님)
 EMPTY_BOTTLE_G = 80.0                                    # 빈 병 (labper/cup_pour.py EMPTY_G 와 같음)
-
-
-def _num(v):
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
 
 
 class PourLog:
@@ -27,7 +22,7 @@ class PourLog:
         """-> ('INFO', '무게: 붓기 1단계 · 이번 컵 59 g · 받는 병 약 267 g (로봇 추정)') 또는 None"""
         try:
             m = json.loads(text)
-            if m.get("kind") not in ("row", "csv") or not POUR_RE.match(m.get("name") or ""):
+            if m.get("kind") != "row" or not POUR_RE.match(m.get("name") or ""):
                 return None
             row = m["row"]
         except (ValueError, AttributeError, KeyError, TypeError):

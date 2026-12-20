@@ -36,7 +36,7 @@ from labper.pour_move import (A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JO
                               OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X,
                               MOUTH_Z, SLOW, START_J, STEP_JUMP, TOOL, VEL_J, WRIST_MIN, Gripper,
                               RunLog, at, feel, pos_gap, rot_gap, rot_zyz)
-from labper.robot_common import ROBOT_ID, Arm, append_csv, r2, set_tool_tcp, stop_robot, wait_ready
+from labper.robot_common import ROBOT_ID, Arm, append_csv, open_wide, r2, set_tool_tcp, stop_robot, wait_ready
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
 # A/B 처럼 -X 쪽 50 mm 앞에서 밀고 들어가면 몸통에 가까워 J3 136° (실제 로봇 한계 넘음).
@@ -326,9 +326,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
 
     def open_first():
         if real:
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다(오므라들다) 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm")
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
 

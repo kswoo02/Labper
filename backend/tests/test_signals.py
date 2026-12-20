@@ -39,9 +39,10 @@ def test_cup_estimate_from_old_and_new_records():
     s.on_record({"kind": "row", "name": "full_runs", "row": {"로봇 누적(g)": "999"}})        # 다른 파일
     s.on_record({"kind": "step", "name": "cup_pour6", "row": row})
     assert s.cup_estimate() is None
-    for i, kind in enumerate(("row", "csv")):                     # "csv" 와 .csv 는 옛 이름
-        s.on_record({"kind": kind, "name": "cup_pour6" + ("" if kind == "row" else ".csv"), "row": dict(row, 실행ID=kind)}, now=float(i))
-        assert s.cup_estimate()["weight_g"] == 100 and s.cup_estimate()["at"] == i
+    s.on_record({"kind": "csv", "name": "cup_pour6.csv", "row": row})                         # 옛 이름은 이제 안 받음
+    assert s.cup_estimate() is None
+    s.on_record({"kind": "row", "name": "cup_pour6", "row": row}, now=1.0)
+    assert s.cup_estimate()["weight_g"] == 100 and s.cup_estimate()["at"] == 1
     s.on_record({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R", "단계": 2, "받는 병(g)": 226, "부은 양(g)": 146}})
     s.on_record({"kind": "row", "name": "cup_bottle", "row": {"실행ID": "R"}})                 # 칸이 없으면 값이 안 바뀜
     c = s.cup_estimate()

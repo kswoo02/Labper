@@ -23,7 +23,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper.robot_common import ROBOT_ID, Gripper, stop_robot
+from labper.robot_common import ROBOT_ID, Gripper, open_wide, stop_robot
 from labper.run_log import Log, phase
 from labper import settings
 
@@ -121,10 +121,7 @@ def run(node, auto):
 
     def open_first():
         if real:
-            # 최대 폭 근처에서 끝에 닿는 것은 정상, 훨씬 덜 벌어졌을 때만 오류
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다(오므라들다) 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm")
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
 
     def grip():
         if real:

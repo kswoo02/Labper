@@ -52,7 +52,7 @@ import DR_init
 # 로봇 설정(DR_init), 그리퍼, 정지 명령은 robot_common 것을 그대로 씀
 from labper import collision, settings
 from labper.key_move import ELBOW_MAX, ELBOW_MIN, KeyMove, posx_to_tf
-from labper.robot_common import ROBOT_ID, Arm, Gripper, stop_robot
+from labper.robot_common import ROBOT_ID, Arm, Gripper, open_wide, stop_robot
 from labper.run_log import Log, phase
 from labper.slot_move import GRIP_FORCE as BODY_FORCE
 from labper.slot_move import OPEN_FORCE, START_J, TCP, TOOL
@@ -357,10 +357,7 @@ def make_hand(c):
 
     def open_first():
         if real:
-            # 최대 폭 근처에서 끝에 닿는 것은 정상, 훨씬 덜 벌어졌을 때만 오류
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm")
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
 
     def grip():
         if real:

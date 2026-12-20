@@ -57,6 +57,7 @@ import threading
 import time
 
 from labper import settings
+from labper.robot_common import trim_mean
 
 G = 9.80665
 DEFAULTS = {"x": settings.HAND.X, "y": settings.HAND.Y, "z": settings.HAND.Z, "yaw": settings.HAND.YAW, "drop": 0.5, "hold": 0.4, "timeout": 30.0, "dt": 0.1,
@@ -98,14 +99,6 @@ NEAR = settings.HAND.NEAR
 HELD_W = (40.0, 90.0)           # 실제 로봇 held: 이 폭 사이로 잡혀 있어야 통을 든 것으로 봄 (통 지름 63.3)
 SIM_W = 63.3                    # 가상 그리퍼: 통을 잡은 폭으로 그림
 SIM_OPEN_RAD, SIM_CLOSED_RAD = -0.558505, 0.785398
-
-
-def trim_mean(xs, cut=0.2):
-    """위아래 cut 비율씩 버린 평균 (pour_target 과 같음)"""
-    xs = sorted(xs)
-    k = int(len(xs) * cut) if len(xs) >= 5 else 0
-    xs = xs[k:len(xs) - k] if k else xs
-    return sum(xs) / len(xs)
 
 
 STEADY_N, STEADY_TRIES = 0.3, 15     # 이어서 잰 두 평균이 이 안(N)으로 같아야 힘이 가라앉은 것으로 봄 / 최대 몇 번 재 보나
@@ -260,7 +253,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                                   POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP,
                                   VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap, rot_zyz, at,
                                   LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
-    from labper.robot_common import Arm, set_tool_tcp, wait_ready
+    from labper.robot_common import Arm, open_wide, set_tool_tcp, wait_ready
     from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
     # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
     k_sp = P["speed"] / 100.0
@@ -615,9 +608,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
 
     def open_first():
         if real:
-            if rg.move(OPEN_WIDTH, OPEN_FORCE) and rg.width() < OPEN_WIDTH - 20:
-                raise RuntimeError("그리퍼가 벌어지다(오므라들다) 무언가에 닿음")
-            print(f"   폭 {rg.width():.1f} mm", flush=True)
+            open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
         else:
             sim_width(OPEN_WIDTH)
             print(f"   (가상) 그리퍼를 {OPEN_WIDTH:g} mm 로 벌림", flush=True)

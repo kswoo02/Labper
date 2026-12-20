@@ -34,7 +34,7 @@ import DR_init
 from labper import collision, link, pour_db, pour_move, run_signal, settings
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROT_TOL, RunLog, pos_gap, rot_gap, rot_zyz
-from labper.robot_common import ROBOT_ID, append_csv, override, r2, stop_robot
+from labper.robot_common import ROBOT_ID, append_csv, override, r2, stop_robot, trim_mean
 
 EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (g). 저울 값에서 뺌
 
@@ -91,14 +91,6 @@ G = 9.80665
 # C 자리 컵은 바닥이 책상에서 20 mm, A·B 는 13 mm (12-16 사용자) -> 그만큼 올려 잡으면 컵의 같은 곳을 잡아 붓는 좌표가 A·B 와 똑같음
 C_PUT_DX = 0.0                 # C 컵을 부은 뒤 잡는 자리에서 X 로 이만큼 옮겨 놓음 (mm). 0 = 잡은 자리에 그대로 (12-16 사용자: -10 으로 했다가 되돌림)
 C_HIGHER = 7.0                 # C 컵 바닥이 A·B 보다 높은 만큼 (mm) -> 잡는 손끝 Z 64.7 -> 71.7
-
-
-def trim_mean(xs, cut=0.2):
-    """위아래 cut 비율씩 버린 평균 (값이 5 개 미만이면 그냥 평균)"""
-    xs = sorted(xs)
-    k = int(len(xs) * cut) if len(xs) >= 5 else 0
-    xs = xs[k:len(xs) - k] if k else xs
-    return sum(xs) / len(xs)
 
 
 def move_stop(node, mode=2):
