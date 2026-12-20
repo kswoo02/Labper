@@ -1035,9 +1035,10 @@ def saved_plan(*args):
     result = make_plan(*args)
     try:
         os.makedirs(os.path.dirname(PLAN_FILE), exist_ok=True)
-        with open(PLAN_FILE + ".tmp", "wb") as f:
+        tmp = f"{PLAN_FILE}.{os.getpid()}.tmp"            # 미리 계산하는 것과 동시에 써도 안 섞이게
+        with open(tmp, "wb") as f:
             pickle.dump((key, result), f)
-        os.replace(PLAN_FILE + ".tmp", PLAN_FILE)
+        os.replace(tmp, PLAN_FILE)
     except Exception as e:
         print(f"   (걸레질 계획을 저장하지 못함: {e})", flush=True)
     return result

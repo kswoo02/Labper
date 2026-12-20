@@ -126,13 +126,16 @@ def guard(node, dr):
         if key.startswith("_ros2_") and hasattr(cli, "call_async") and hasattr(cli, "srv_name"):
             remember(cli)
     cli = dr._ros2_get_robot_state
-    t0 = time.monotonic()
+    t0, was_there = time.monotonic(), True
     while not cli.wait_for_service(timeout_sec=1.0):
+        was_there = False
         if time.monotonic() - t0 > FIND_S:
             raise LinkLost(f"로봇 연결을 찾지 못함 ({FIND_S:g} 초): sodreal 이 켜져 있는지, 두 터미널 설정이 같은지 볼 것")
     # 같은 이름이 둘이면 명령이 어느 로봇 연결로 갈지 모름. 방금 끈 sodreal 이 잠깐 남아 보일 수 있어 DOUBLE_S 초는 기다려 봄
     t0, one_since, warned = time.monotonic(), None, False
-    settle = 0.0 if _checked else SETTLE_S   # 같은 실행의 다음 부분부터는 바로 봄
+    # 같은 실행의 다음 부분부터는 바로 봄. 상주 실행기(job_worker)의 노드처럼 SETTLE_S 넘게 켜져 있어 다른 연결을 이미 다 본 것도 바로 봄 (12-20)
+    old = was_there and t0 - getattr(node, "labper_since", t0) >= SETTLE_S
+    settle = 0.0 if _checked or old else SETTLE_S
     while True:
         rclpy.spin_once(node, timeout_sec=0.1)
         now, count = time.monotonic(), connections(node, cli.srv_name)
@@ -141,7 +144,7 @@ def guard(node, dr):
             if now - one_since >= settle:
                 break
             continue
-        one_since = None
+        one_since, settle = None, SETTLE_S       # 둘이 보였으면 하나가 된 뒤에도 잠깐 더 봄
         if not warned:
             warned = True
             print(f"   !! 같은 이름의 로봇 연결이 {count} 개 보임. 하나가 될 때까지 {DOUBLE_S:g} 초 기다림", flush=True)

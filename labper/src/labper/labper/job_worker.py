@@ -229,8 +229,20 @@ def serve(job, restore=lambda: None, healthy=lambda: True):
             return
 
 
+def plan_ahead():
+    """닦는 길을 미리 계산해 저장해 둠 (코드가 바뀐 뒤 첫 닦기가 5 초 늦던 것, 12-20). 이미 있으면 바로 끝남.
+    full_process 를 불러와야 피할 받침(C, 빈 통 자리)이 작업 때와 같아짐. 따로 켜서 작업 시작을 막지 않음. 안 되면 전처럼 작업할 때 계산함"""
+    import subprocess
+    try:
+        return subprocess.Popen([sys.executable, "-c", "from labper import full_process, wipe_move as w; w.plan(w.parse_opts({}))"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, preexec_fn=lambda: os.nice(10))
+    except OSError as e:
+        print(f"닦는 길을 미리 계산하지 못함: {e}", flush=True)
+
+
 def main():
     import importlib
+    import time
     import rclpy
     from rclpy.signals import SignalHandlerOptions
     import DR_init
@@ -238,6 +250,7 @@ def main():
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = rclpy.create_node("full_worker", namespace=pour_move.ROBOT_ID)
+    node.labper_since = time.monotonic()                 # link.guard 가 봄: 오래 켜져 있었으면 다른 연결이 있는지 기다리지 않음
     DR_init.__dsr__node = node                           # DSR_ROBOT2 는 불러올 때 이 노드에 묶임: 실행기가 사는 동안 하나만 씀
     import DSR_ROBOT2 as dr
     full_process.resident_node = node
@@ -253,6 +266,7 @@ def main():
     def healthy():                                       # 로봇 컨트롤러와 통신이 막혔던 실행기는 다시 쓰지 않음
         return not getattr(dr.rclpy, "lost", False)
 
+    planning = plan_ahead()                              # noqa: F841  (끝날 때까지 들고 있음)
     try:
         serve(full_fast.logged, restore, healthy)
     finally:
