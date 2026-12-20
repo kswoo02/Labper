@@ -7,7 +7,7 @@ labper_msgs 가 없거나 web_runner 가 옛 코드면 시작·이어서도 예�
 모든 함수는 기다리지 않고 바로 돌아옴. 로봇에는 직접 명령하지 않음."""
 import json
 
-CMD_TOPIC, ACTION, RESUME_SRV = "/labper/cmd", "/labper/run_process", "/labper/resume_run"
+from labper.names import ACTION, CMD_TOPIC, RESUME_SRV
 
 
 class RunnerClient:

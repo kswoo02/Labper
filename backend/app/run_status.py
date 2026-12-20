@@ -7,13 +7,13 @@ from labper.runner_status import PART_LABEL, UNNUMBERED, is_full_process, progra
 
 
 def describe(name, phase, sig=None):
-    """작업 이름, 단계 이름 -> {"label","part","step","total","text"}. 전체 과정이 아니면 part 는 None.
+    """작업 이름, 단계 이름 -> {"label","part","action","step","total","text"}. 전체 과정이 아니면 part(화면 이름)·action(단계 키)은 None.
     sig: 받은 /labper/run 신호. 로봇이 부분·단계를 실어 보냈으면 그것을 쓰고, 없으면 단계 이름을 해석한다."""
     sp = split_signal({**(sig or {}), "phase": phase})
-    out = {"label": program_label(name), "part": None, "step": None, "total": 0, "text": phase or ""}
+    out = {"label": program_label(name), "part": None, "action": None, "step": None, "total": 0, "text": phase or ""}
     if sp:
         key, step, total, text = sp
         out.update(step=None if key in UNNUMBERED and not step else step, total=total, text=text)
         if is_full_process(name):
-            out["part"] = PART_LABEL[key]
+            out["part"], out["action"] = PART_LABEL[key], key or "pour"
     return out

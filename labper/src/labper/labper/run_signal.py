@@ -12,15 +12,15 @@ import os
 import threading
 import time
 
+from labper.names import DEFAULT_DOMAIN, RUN_TOPIC
+
 try:
     from labper.runner_status import sig_fields
 except Exception:       # 신호는 어떤 경우에도 로봇 동작을 막지 않음
     def sig_fields(phase):
         return {}
 
-RUN_TOPIC = "/labper/run"
 ALIVE_S = 1.0               # 실행 중 이 주기로 진행 신호를 보냄
-DEFAULT_DOMAIN = 60         # 이 프로젝트의 ROS 도메인. 환경변수 ROS_DOMAIN_ID 가 없을 때만 씀
 
 _current = None             # 지금 실행 중인 신호 (프로그램마다 하나)
 

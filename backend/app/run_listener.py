@@ -30,13 +30,14 @@ from weight import WeightEstimator
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 가 먼저 잡히지 않게
 from labper.runner_status import DEFAULT_DOMAIN, FULL_PROCESS, QOS_DEPTH, RUN_TOPIC, parse as parse_run      # noqa: E402,F401
 
+from labper.names import JOINT_TOPIC, MOVING, STANDBY      # noqa: E402
+
 PROBE_TOPIC = "/labper/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
 WEIGH_NAMES = ("pour_unit",) + FULL_PROCESS    # 병 무게를 추정할 프로그램 (시험용 tilt_probe 등은 화면 무게를 바꾸지 않음)
 IGNORE_NAMES = tuple(x for x in os.environ.get("RD2_IGNORE_RUNS", "key_move").split(",") if x)   # 저장하지 않을 프로그램(손으로 움직이는 것)
 CTRL = "/dsr01/dsr_controller2/"
-RUNNING_STATES = (1, 2)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (보호 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
-JOINT_TOPIC = "/dsr01/joint_states"
+RUNNING_STATES = (STANDBY, MOVING)       # STANDBY, MOVING 일 때만 로봇에 묻는다 (안전 정지·비상정지·서보 꺼짐 중에는 묻지 않음)
 GRIP_TOPIC, ERROR_TOPIC = "/dsr01/gripper_joint_states", "/dsr01/error"
 ERR_MAX = 50                  # 한 줄에 싣는 오류 수 (같은 오류가 쏟아질 때 대비)
 RT_TOPICS = {"/rt_topic/actual_motor_torque": "mt", "/rt_topic/gravity_torque": "gt",

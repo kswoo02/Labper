@@ -7,7 +7,6 @@ import { createProps, LID_PLACE, OPEN_X } from "./props.js";
 
 const COLORS = { cuso4: "#2563eb", methyl: "#f0641e", extra: "#22a06b" };   // extra = C 컵 (0,2 칸)
 const ROBOT_COLOR = "#f1f4f6";                          // 팔 링크와 그리퍼를 한 색으로 통일 (dae 파일 색은 링크마다 달랐다)
-const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
 const LID_ON_JAR_Z = 0.196;   // 뚜껑 가운데 높이 = 병 높이 190 + 6
 const DOING = { open: "뚜껑 여는 중", pour: "붓는 중", lid: "뚜껑 닫는 중", shake: "흔드는 중", hand: "건네는 중", wipe: "닦는 중" };
 
@@ -371,12 +370,12 @@ export function createBench(host) {
     if (snap.picked) setPicked(snap.picked);
     const q = POSE_DEBUG || snap.joints;                // 팔은 실제 관절값만 따른다
     if (q) setQ(q);
-    props.update(snap.external, snap.external && PART_ACTION[snap.external.part]);
+    props.update(snap.external, snap.external && snap.external.action);
     // 사람에게 건넨 통은 건네기가 끝나면 없어져야 한다. 단계 이름을 못 받았거나(끝난 뒤에 화면을 연 경우) 다른 곳에서 돌린 전체 실행이 닦기까지 왔으면 끝난 것으로 본다.
     // 닦기만 따로 돌릴 때는 건네기 단계가 없어 그대로 둔다. 건네기 끝남 -> 아님(초기화·새 실행)으로 바뀌면 통을 제자리로 되돌린다
     const handAt = (snap.steps || []).findIndex((s) => s.action === "hand");
     const handDone = handAt >= 0 && handAt < snap.done;
-    const full = snap.external && /^full/.test(snap.external.name || "") && PART_ACTION[snap.external.part] === "wipe";
+    const full = snap.external && /^full/.test(snap.external.name || "") && snap.external.action === "wipe";
     if (handDone || full) props.handedOver(); else if (wasHandDone) props.reset();
     wasHandDone = handDone;
     followGripper(snap.gripper);

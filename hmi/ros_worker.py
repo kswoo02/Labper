@@ -35,6 +35,7 @@ from gripper_topic import reading as gripper_reading
 from record_text import PourLog
 from run_tracker import RunTracker
 from task_control import RUNNER_TOPIC, make_runner_client
+from labper.names import RECORD_TOPIC, RUN_TOPIC, STATE_KEY, STOPPED_STATES as STOPPED, state_keys      # labper 경로는 task_control.py 가 넣는다
 from config import SOURCE_NAMES, HOME_POSE, JOG_DEADMAN_S, JOG_REQUIRES_MANUAL, MOVE_REQUIRES_AUTO
 
 ROBOT_ID = "dsr01"
@@ -50,10 +51,8 @@ SPIN_BURST = 30                    # 한 번에 처리할 최대 이벤트 수
 MOVE_RATE = 90.0                     # 목표 이동 100% 일 때 [deg/s]
 LIN_RATE = 250.0                     # 직선 이동 100% 일 때 [mm/s]
 # 번호는 dsr_common2 의 DRFC.py(STATE_*) 정의를 따른다
-STOPPED_STATES = ("SAFE_OFF", "SAFE_OFF2", "SAFE_STOP", "SAFE_STOP2", "EMERGENCY_STOP")   # 로봇이 이미 멈춰 있는 상태
-STATE_NAMES = {0: "INITIALIZING", 1: "STANDBY", 2: "MOVING", 3: "SAFE_OFF", 4: "TEACHING",
-               5: "SAFE_STOP", 6: "EMERGENCY_STOP", 7: "HOMMING", 8: "RECOVERY",
-               9: "SAFE_STOP2", 10: "SAFE_OFF2", 15: "NOT_READY"}
+STATE_NAMES = STATE_KEY
+STOPPED_STATES = state_keys(STOPPED)      # 로봇이 이미 멈춰 있는 상태
 
 
 # 직선 이동 중 손목·팔이 특이점 근처를 드나들 때 컨트롤러가 내는 안내 (level 1)
@@ -173,9 +172,9 @@ class RosWorker(QObject):
         self._node.create_subscription(Float64MultiArray, "/rt_topic/actual_motor_torque", self._on_rt_motor, 10)
         self._node.create_subscription(RobotError, "error", self._on_error, 100)
         self._node.create_subscription(RobotDisconnection, "robot_disconnection", self._on_disconnection, 10)
-        self._node.create_subscription(String, "/labper/run", self._on_run, 10)
+        self._node.create_subscription(String, RUN_TOPIC, self._on_run, 10)
         # 붓기 무게 기록: 예전 기록이 한꺼번에 쏟아지지 않게 VOLATILE 로 받는다 (발행 쪽은 TRANSIENT_LOCAL 이라 호환됨)
-        self._node.create_subscription(String, "/labper/record", self._on_record, QoSProfile(
+        self._node.create_subscription(String, RECORD_TOPIC, self._on_record, QoSProfile(
             depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.VOLATILE))
         self._pour_log = PourLog()
         self._runner_client = make_runner_client(self._node, lambda t: self._log("WARN", t))
@@ -357,7 +356,7 @@ class RosWorker(QObject):
         # 소프트웨어 정지일 뿐이다. 물리 비상정지 스위치를 대신하지 않는다.
         self._send_jog_stop()
         self._goal = None
-        if self._state in STOPPED_STATES:                 # 이미 서보가 꺼졌거나 보호 정지: 정지 명령은 거부되므로 보내지 않는다
+        if self._state in STOPPED_STATES:                 # 이미 서보가 꺼졌거나 안전 정지: 정지 명령은 거부되므로 보내지 않는다
             self._log("INFO", f"이미 정지 상태입니다 ({self._state}): '서보 켜기' 로 풀 수 있습니다", "command")
             return
         r = MoveStop.Request(); r.stop_mode = 0           # DR_QSTOP_STO

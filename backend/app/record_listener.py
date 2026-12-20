@@ -10,8 +10,7 @@ import threading
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "labper", "src", "labper"))        # labper.pg_sink (rclpy 없이 읽힘)
 
-RECORD_TOPIC = "/labper/record"
-DEFAULT_DOMAIN = 60
+from labper.names import DEFAULT_DOMAIN, RECORD_TOPIC      # noqa: E402
 
 
 class RecordListener:

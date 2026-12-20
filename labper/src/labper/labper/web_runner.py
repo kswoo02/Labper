@@ -32,12 +32,11 @@ import time
 
 from labper import control, job_worker
 from labper.code_version import code_version
-from labper.runner_status import GOAL_MAX, GOAL_MIN, PART_KEYS as PARTS, RUN_TOPIC, RUNNER_TOPIC as STATE_TOPIC      # 웹·HMI 와 같은 값
+from labper.names import ACTION, CMD_TOPIC, PART_KEYS as PARTS, RESUME_SRV, RUN_TOPIC, RUNNER_TOPIC as STATE_TOPIC
+from labper.runner_status import GOAL_MAX, GOAL_MIN      # 웹·HMI 와 같은 값
 
 COMMAND = [sys.executable, "-u", "-m", "labper.job_worker"]     # 상주 실행기. 작업은 full_fast (12-16 사용자: 웹에서도 컵 통합 실행, 작업 말고 이동은 속도 100, 걸레 350)
 VERSION = code_version()     # 켤 때의 코드 버전. 웹·HMI 가 자기 것과 견줌
-CMD_TOPIC = "/labper/cmd"
-ACTION, RESUME_SRV = "/labper/run_process", "/labper/resume_run"    # labper/runner_client.py 와 같은 이름
 STOP_S = 15.0            # 중단 신호 뒤 이만큼 지나도 안 끝나면 강제로 끔 (통신이 막혀 남은 프로그램이 다음 시작을 막지 않게, 12-15. 12-17 10 -> 15: 답이 막혔을 때 정리·정지에 10 초 가까이 걸림)
 MEMORY_S = 3600.0        # 껐다 켰을 때 이만큼 지난 작업까지만 이어 하게 함
 RESPAWN_S = 3.0          # 실행기가 자꾸 죽어도 이보다 자주 새로 켜지 않음

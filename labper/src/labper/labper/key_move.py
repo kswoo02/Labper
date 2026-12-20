@@ -83,6 +83,7 @@ from dsr_msgs2.srv import (CheckMotion, GetCurrentPosx, GetLastAlarm, GetRobotSt
 
 from labper.run_log import Log
 from labper import settings
+from labper.names import STATE_NAME as STATES
 
 # ===== 설정 =====
 ROBOT_ID = settings.ROBOT_ID
@@ -113,8 +114,6 @@ GRIP_MAX = 110.0              # H 로 벌리는 폭(mm). 110 = RG2 최대 (손�
 REC_SPEED = 2.0               # 한계를 넘은 관절을 되돌리는 조그 속도(%)
 REC_INSIDE = 3.0              # 한계에서 이만큼(deg) 안쪽까지 되돌림
 REC_MAX_OVER = 15.0           # 한계를 이보다 많이(deg) 넘었으면 자동으로 되돌리지 않음
-STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서보 꺼짐", 4: "자유모드(티칭)", 5: "안전 정지",
-          6: "비상정지", 7: "홈 이동 중", 8: "복구 모드", 9: "안전 정지(한계 위반)", 10: "서보 꺼짐(한계 위반)", 15: "준비 안 됨"}
 # 상태 -> (set_robot_control 값, 설명). 8(복구 모드)은 관절을 되돌린 뒤 7 을 보냄
 REC_STEP = {3: (3, "서보 켜기"), 5: (2, "안전 정지 해제"), 9: (4, "복구 모드로 전환"), 10: (5, "복구 모드로 전환")}
 
@@ -1088,7 +1087,7 @@ class KeyMove:
         st = self.call(self.state, GetRobotState.Request()).robot_state
         if st != self.free_state:
             self.free_state = st
-            name = {1: "대기", 2: "움직이는 중", 4: "자유모드(티칭) 작동 중"}.get(st, f"{STATES.get(st, '알 수 없음')} -> C 를 눌러 복구 (sodreal 은 끄지 말 것)")
+            name = {1: STATES[1], 2: STATES[2], 4: "자유모드(티칭) 작동 중"}.get(st, f"{STATES.get(st, '알 수 없음')} -> C 를 눌러 복구 (sodreal 은 끄지 말 것)")
             print(f"  로봇 상태 {st}: {name}", flush=True)
 
     def free_off(self):

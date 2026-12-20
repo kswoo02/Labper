@@ -210,7 +210,7 @@ class DsrDriver:
             return None
 
     def release(self, state):
-        """비상정지·보호 정지 풀기 = 서보 켜기. HMI 의 '비상정지 해제' 와 같은 서비스와 값이다. 로봇은 움직이지 않는다.
+        """비상정지·안전 정지 풀기 = 서보 켜기. HMI 의 '비상정지 해제' 와 같은 서비스와 값이다. 로봇은 움직이지 않는다.
         한 번만 보낸다: 다시 보내다가 그 사이 누른 비상정지를 풀어 버리지 않게. 풀렸는지는 robot_state() 로 본다."""
         self._ask(self._control_node, self._control_cli, "서보 켜기", tries=1,
                   robot_control=3 if state == 3 else 2)

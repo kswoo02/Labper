@@ -6,7 +6,7 @@ import run_status as rs  # noqa: E402
 
 
 def test_describe_parts():
-    assert rs.describe("full_process", "9 붓기: 기울이기") == {"label": "전체 과정", "part": "붓기", "step": 9, "total": 0, "text": "붓기: 기울이기"}
+    assert rs.describe("full_process", "9 붓기: 기울이기") == {"label": "전체 과정", "part": "붓기", "action": "pour", "step": 9, "total": 0, "text": "붓기: 기울이기"}
     d = rs.describe("full_process", "lid_3 뚜껑 잡기")
     assert (d["part"], d["step"], d["text"]) == ("뚜껑 닫기", 3, "뚜껑 잡기")
     assert rs.describe("full_process", "shake_2 흔들기")["part"] == "섞기"

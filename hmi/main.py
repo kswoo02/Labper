@@ -42,6 +42,7 @@ from runs_store import RunStore, build_profile, describe, progress_percent, rema
 from run_tracker import korean
 from log_store import LogFile
 from task_control import GOAL_DEFAULT, GOAL_MAX, GOAL_MIN, MIX_PARTS, PARTS, PICK_N, TaskState, start_command
+from labper.names import RELEASABLE_STATES, state_keys      # labper 경로는 task_control.py 가 넣는다
 import alarm_text
 
 BANNER_ONCE_S = 10.0       # 상태로 알 수 없는 에러 알람 줄이 보이는 시간 (초)
@@ -106,7 +107,7 @@ def make_slider(lo, hi, value):
     return s
 
 
-RELEASABLE = ("SAFE_OFF", "SAFE_STOP")      # 서보 켜기(3·2)로 풀 수 있는 정지 상태 (한계 위반의 *2 상태는 복구 모드가 필요해 뺀다)
+RELEASABLE = state_keys(RELEASABLE_STATES)      # 서보 켜기(3·2)로 풀 수 있는 정지 상태 (한계 위반의 *2 상태는 복구 모드가 필요해 뺀다)
 
 
 class _NavDelegate(QStyledItemDelegate):
@@ -985,7 +986,7 @@ class MainWindow(QMainWindow):
                 self._apply_state(self._last["state"])
         elif self._state == "EMERGENCY_STOP":
             self.req_estop_reset.emit()
-        elif self._last and self._last["state"] in RELEASABLE:     # 비상정지로 서보가 꺼졌거나 보호 정지: 이 버튼이 '비상정지 해제' (서보 켜기)
+        elif self._last and self._last["state"] in RELEASABLE:     # 비상정지로 서보가 꺼졌거나 안전 정지: 이 버튼이 '비상정지 해제' (서보 켜기)
             self.add_log("INFO", "비상정지 해제: 서보 켜기")
             self._command(self.req_servo.emit)
         else:
@@ -1267,7 +1268,7 @@ class MainWindow(QMainWindow):
         self.lbl_dot.setToolTip("위험" if danger else "정상")
 
     def _update_dot(self):
-        """위험: 비상정지·보호 정지·수신 끊김(ALARM_STATES) 이거나 충돌이 감지됨. 그 밖에는 초록."""
+        """위험: 비상정지·안전 정지·수신 끊김(ALARM_STATES) 이거나 충돌이 감지됨. 그 밖에는 초록."""
         self._set_dot(self._state in ALARM_STATES or self._collision)
 
     def _set_conn_style(self, ok):
@@ -1369,7 +1370,7 @@ class MainWindow(QMainWindow):
             if key in ("STANDBY", "MOVING", "PAUSED"):
                 key = "EMERGENCY_STOP"       # 정지 요청 뒤에도 컨트롤러는 STANDBY 라고 답한다 -> 해제할 때까지 정지로 보인다
             else:
-                self._soft_estop = False     # 보호 정지·서보 꺼짐 등 실제 상태가 있으면 그것을 따른다
+                self._soft_estop = False     # 안전 정지·서보 꺼짐 등 실제 상태가 있으면 그것을 따른다
         if key != self._state:
             self._apply_state(key)
         if key == "MOVING":

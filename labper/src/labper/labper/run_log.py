@@ -9,14 +9,13 @@ import threading
 import time
 import traceback
 
+from labper.names import DEFAULT_DOMAIN, JOINT_TOPIC, RUN_TOPIC
+
 LOG_DIR = os.path.expanduser("~/ws_cobot_pjt/R_D2/labper/run_logs")
 
 
 RECORD_HZ = 10      # 관절값을 이 주기로 저장함 [Hz]
-JOINT_TOPIC = "/dsr01/joint_states"
-RUN_TOPIC = "/labper/run"     # 실행 시작·진행·끝 신호 (관제 PC 의 backend 가 듣고 그동안만 녹화함)
 ALIVE_S = 1.0               # 실행 중 이 주기로 진행 신호를 보냄
-DEFAULT_DOMAIN = 60     # 이 프로젝트의 ROS 도메인. 환경변수 ROS_DOMAIN_ID 가 없을 때만 씀
 
 
 class JointRecorder:

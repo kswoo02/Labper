@@ -6,9 +6,8 @@ ROS 를 모른다 (순수 함수라 단독으로 시험할 수 있다)."""
 import json
 import re
 
-RUN_TOPIC = "/labper/run"        # labper/run_signal.py 와 같은 이름
-RUNNER_TOPIC = "/labper/runner"  # web_runner 가 자기 상태를 보내는 곳
-DEFAULT_DOMAIN = 60
+from labper.names import DEFAULT_DOMAIN, MIX_KEYS, PART_KEYS, RUN_TOPIC, RUNNER_TOPIC, STEP_NAME, WIPE_KEY      # noqa: F401  (웹·HMI 가 여기서 가져다 씀)
+
 QOS_DEPTH = 50                   # 보내는 쪽과 같게 (RELIABLE, TRANSIENT_LOCAL)
 
 
@@ -29,9 +28,6 @@ def parse(data):
 
 
 ALIVE_S = 3.5                                   # web_runner 는 1초마다 상태를 보낸다. 이보다 오래 안 오면 꺼진 것
-MIX_KEYS = ("open", "pour", "lid", "shake", "hand")      # '혼합 시작' 이 하는 부분 (순서대로)
-WIPE_KEY = "wipe"
-PART_KEYS = MIX_KEYS + (WIPE_KEY,)              # full_process 의 part= 이름
 GOAL_MIN, GOAL_MAX = 50, 150                    # 컵마다 쏟는 양 (g). 최소 50 (12-18 사용자: 50 아래는 안 됨)
 PICK_N = 2                                      # 혼합을 시작하려면 A·B·C 중 골라야 하는 컵 수
 
@@ -95,7 +91,7 @@ def restart_parts(status):
 #   붓기 '9 설명' · '9/27 설명', 접두 'check_3 ..' 'lid_3 ..' 'shake_2 ..' 'wipe_11 ..', 번호 없음 'open ..' 'handover ..'
 # 부분마다 번호가 1부터 다시 시작하므로 PART_BASE 를 더해 전체 순서가 이어지게 한다.
 PART_BASE = {"check": -200, "open": -100, "": 0, "lid": 100, "shake": 200, "hand": 300, "wipe": 400}
-PART_LABEL = {"check": "통 확인", "open": "뚜껑 열기", "": "붓기", "lid": "뚜껑 닫기", "shake": "섞기", "hand": "건네기", "wipe": "닦기"}
+PART_LABEL = {"" if key == "pour" else key: name for key, name in STEP_NAME.items()}      # 붓기는 접두가 없어 키가 "" 이다
 UNNUMBERED = ("open", "hand")                          # 번호 없이 'open 설명' · 'handover 설명' 으로 오는 부분
 PHASE_RE = re.compile(r"^\s*(?:(check|open|lid|shake|wipe)_)?(\d+)(?:\s*/\s*(\d+))?\s+(.*)$")
 OPEN_RE = re.compile(r"^\s*(open|handover)\s+(.*)$")

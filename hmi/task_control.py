@@ -1,10 +1,4 @@
 """HMI 의 작업 시작·중단·이어서: 로봇 노트북 web_runner 의 상태를 보고 버튼과 문구를 정한다. ROS·Qt 를 모른다."""
-PARTS = (("open", "뚜껑 열기"), ("pour", "붓기"), ("lid", "뚜껑 닫기"), ("shake", "섞기"),
-         ("hand", "건네기"), ("wipe", "닦기"))
-MIX_PARTS = PARTS[:-1]          # '작업 시작' 이 하는 부분. 12-18 사용자: 웹처럼 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
-WIPE_PARTS = PARTS[-1:]
-
-
 GOAL_DEFAULT = 50     # 컵마다 붓는 양 (g). 범위(GOAL_MIN~GOAL_MAX)는 labper/runner_status.py
 
 
@@ -13,6 +7,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 설치본이 먼저 잡히면 새 파일(runner_status)을 못 찾는다 (backend 와 같은 방식)
 from labper.runner_status import ALIVE_S, GOAL_MAX, GOAL_MIN, PICK_N, RUNNER_TOPIC, part_of, restart_parts, version_differs      # noqa: E402,F401  (웹 서버와 같은 해석)
 from labper.code_version import code_version      # noqa: E402
+from labper.names import MIX_KEYS, PART_KEYS, STEP_NAME, WIPE_KEY      # noqa: E402
+
+PARTS = tuple((k, STEP_NAME[k]) for k in PART_KEYS)
+MIX_PARTS = tuple((k, STEP_NAME[k]) for k in MIX_KEYS)      # '작업 시작' 이 하는 부분. 12-18 사용자: 웹처럼 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
+WIPE_PARTS = ((WIPE_KEY, STEP_NAME[WIPE_KEY]),)
 
 
 VERSION = code_version()     # 이 화면을 켤 때의 labper 코드 버전

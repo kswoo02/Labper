@@ -1,4 +1,9 @@
 """색, 상태 표, Qt 스타일시트."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 가 먼저 잡히지 않게
+from labper.names import STATE_SHORT      # noqa: E402
 
 # 판넬 회색 / 종이 / 잉크 / 구분선 / 보조 글자
 PANEL, PAPER, INK, RULE, MUTED = "#EEF2F9", "#FFFFFF", "#0A1736", "#C9D4EA", "#51607F"
@@ -6,20 +11,20 @@ NAVY, NAVY2, YELLOW, BLUE = "#0A1A44", "#12307A", "#FFD23F", "#1F56E0"
 GRAY, GREEN, AMBER, RED = "#0A1A44", "#0B8A5F", "#FFB020", "#D63A3F"
 LIGHT = "#FFFFFF"
 
-# 로봇 상태 -> (한글, 띠 배경, 띠 글자)
+# 로봇 상태 -> (한글, 띠 배경, 띠 글자). 한글 이름은 labper/names.py (웹·로봇 프로그램과 같은 말)
 STATES = {
-    "INITIALIZING":   ("초기화 중", GRAY, LIGHT),
-    "STANDBY":        ("대기", GRAY, LIGHT),
-    "MOVING":         ("동작 중", YELLOW, INK),
-    "SAFE_OFF":       ("서보 꺼짐", GRAY, LIGHT),
-    "SAFE_OFF2":      ("서보 꺼짐", GRAY, LIGHT),
-    "TEACHING":       ("티칭", AMBER, INK),
-    "SAFE_STOP":      ("보호 정지", AMBER, INK),
-    "SAFE_STOP2":     ("보호 정지", AMBER, INK),
-    "EMERGENCY_STOP": ("비상정지", RED, "#FFFFFF"),
-    "HOMMING":        ("홈 이동 중", YELLOW, INK),
-    "RECOVERY":       ("복구 중", AMBER, INK),
-    "NOT_READY":      ("준비 안 됨", GRAY, LIGHT),
+    "INITIALIZING":   (STATE_SHORT["INITIALIZING"], GRAY, LIGHT),
+    "STANDBY":        (STATE_SHORT["STANDBY"], GRAY, LIGHT),
+    "MOVING":         (STATE_SHORT["MOVING"], YELLOW, INK),
+    "SAFE_OFF":       (STATE_SHORT["SAFE_OFF"], GRAY, LIGHT),
+    "SAFE_OFF2":      (STATE_SHORT["SAFE_OFF2"], GRAY, LIGHT),
+    "TEACHING":       (STATE_SHORT["TEACHING"], AMBER, INK),
+    "SAFE_STOP":      (STATE_SHORT["SAFE_STOP"], AMBER, INK),
+    "SAFE_STOP2":     (STATE_SHORT["SAFE_STOP2"], AMBER, INK),
+    "EMERGENCY_STOP": (STATE_SHORT["EMERGENCY_STOP"], RED, "#FFFFFF"),
+    "HOMMING":        (STATE_SHORT["HOMMING"], YELLOW, INK),
+    "RECOVERY":       (STATE_SHORT["RECOVERY"], AMBER, INK),
+    "NOT_READY":      (STATE_SHORT["NOT_READY"], GRAY, LIGHT),
     "PAUSED":         ("일시정지", AMBER, INK),
     "NO_DATA":        ("수신 끊김", "#3A4560", LIGHT),
 }
@@ -29,8 +34,8 @@ ALARM_STATES = {"EMERGENCY_STOP", "SAFE_STOP", "SAFE_STOP2", "NO_DATA"}
 # 상태 띠 아래 줄: 무슨 일인지, 무엇을 하면 되는지
 STATE_HINT = {
     "EMERGENCY_STOP": "비상정지 발동 · 원인을 없앤 뒤 ‘비상정지 해제’를 누르세요",
-    "SAFE_STOP": "보호 정지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요",
-    "SAFE_STOP2": "보호 정지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요",
+    "SAFE_STOP": "안전 정지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요",
+    "SAFE_STOP2": "안전 정지 · 잠금을 풀고 ‘서보 켜기’로 복구하세요",
     "SAFE_OFF": "서보 꺼짐 · 잠금을 풀고 ‘서보 켜기’를 누르세요",
     "SAFE_OFF2": "서보 꺼짐 · 잠금을 풀고 ‘서보 켜기’를 누르세요",
     "NO_DATA": "M0609 데이터가 오지 않습니다 · ROS2 연결을 확인하세요",

@@ -15,8 +15,8 @@ import socket
 import threading
 import time
 
-RECORD_TOPIC = "/labper/record"
-DEFAULT_DOMAIN = 60
+from labper.names import DEFAULT_DOMAIN, RECORD_TOPIC
+
 PC = socket.gethostname()
 _q = queue.Queue(maxsize=5000)
 _thread = None

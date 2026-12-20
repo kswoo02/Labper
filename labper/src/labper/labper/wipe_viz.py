@@ -27,6 +27,7 @@ from geometry_msgs.msg import Point
 from std_msgs.msg import ColorRGBA, String
 from visualization_msgs.msg import Marker, MarkerArray
 
+from labper import names
 from labper.wipe_move import (BOTTLE_H, BOTTLE_W, BOTTLES, CELL, COL_Y, COLLIDE_MARGIN, HOLDER_H, HOLDER_W, LOW_Z, RAG_CELL,
                              ROW_X, TABLE_Z, EXTRA_MARGIN, make_plan, obstacles)
 
@@ -142,7 +143,7 @@ class Viz:
         self.obs = obstacles()                               # 받침·병 상자 (mm)
         self.near = {o[0]: 1e9 for o in self.obs}            # 물체마다 가장 가까웠던 거리 (mm, 0 이하 = 겹침)
         self.bumped = set()                                  # 겹친 물체 (빨갛게)
-        node.create_subscription(String, "/labper/wipe", self.on_wipe, 50)
+        node.create_subscription(String, names.WIPE_TOPIC, self.on_wipe, 50)
         self.ids = 0
         self.static = self.scene()
         self.publish()

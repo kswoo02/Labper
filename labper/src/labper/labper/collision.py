@@ -18,13 +18,11 @@ import time
 import rclpy
 
 from labper import control
+from labper.names import STATE_NAME as STATES
 
-STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서보 꺼짐", 4: "자유모드(티칭)", 5: "안전 정지",
-          6: "비상정지", 7: "홈 이동 중", 8: "복구 모드", 9: "안전 정지(한계 위반)", 10: "서보 꺼짐(한계 위반)",
-          15: "준비 안 됨"}
 # 충돌 등으로 멈춘 상태 -> (set_robot_control 값, 하는 일). 6(비상정지)은 버튼을 풀면 3 이 됨
 FIX = {3: (3, "서보 켜기"), 5: (2, "안전 정지 해제")}
-STOPPED = set(FIX) | {6}
+STOPPED = set(FIX) | {6}      # 여기서 복구하는 것만: 한계 위반(9, 10)은 일부러 뺌 (names.STOPPED_STATES 와 다름)
 ALARMS = {7060: "충돌 감지"}
 # 주의: full_process auto 는 "Enter 를 누르면 진행" 이 들어간 질문을 건너뜀. 여기 질문에는 그 말을 넣지 않음
 ASK = "   주변을 확인했으면 Enter: 로봇을 복구하고 멈춘 동작을 이어서 함  (그만두려면 Ctrl+C, 잡은 채 멈춤)"

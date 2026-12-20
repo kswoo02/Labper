@@ -171,11 +171,10 @@ const SUBSTEPS = {
   hand: HAND_SUBS,      // 뒤의 두 칸: 고정 자리의 빈 통을 집어 (1,3) 받침에 꽂기 (12-17, handback.fetch). 판정은 hand_steps.js
   wipe: ["걸레 집기", "바닥 문지르기", "걸레 제자리에"],
 };
-const PART_ACTION = { "통 확인": "check", "뚜껑 열기": "open", "붓기": "pour", "뚜껑 닫기": "lid", "섞기": "shake", "건네기": "hand", "닦기": "wipe" };
 const subsOf = (a) => { const s = SUBSTEPS[a] || []; return typeof s === "function" ? s() : s; };
 let bottle = "", lastSub = { action: "", i: -1 }, handNow = -1;      // handNow: 건네기 세부 단계 (1 잡지 마세요, 2 지금 잡으세요), 아니면 -1
 function liveStep() {
-  const x = snap.external, action = x && PART_ACTION[x.part];
+  const x = snap.external, action = x && x.action;
   handNow = -1;
   if (!action) { bottle = ""; lastSub = { action: "", i: -1 }; return null; }
   const text = x.text || "", n = x.step || 0;
@@ -206,7 +205,7 @@ function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.
 function renderSteps() {
   const total = snap.steps.length;
   const live = liveStep();
-  const x = snap.external, extAt = x && snap.state === "ready" && /^full/.test(x.name || "") ? snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]) : -1;
+  const x = snap.external, extAt = x && snap.state === "ready" && /^full/.test(x.name || "") ? snap.steps.findIndex((s) => s.action === x.action) : -1;
   const doneN = extAt >= 0 ? Math.max(snap.done, extAt) : snap.done;     // 전체 과정을 다른 곳에서 돌리면 지금 단계 앞은 끝난 것으로 본다
   const sig = [snap.state, snap.current, doneN, snap.message, snap.estop_pending, snap.robot && snap.robot.state, live && live.action + live.i, snap.picked.join(), snap.steps.map((s) => s.label).join("|")].join("#");
   if (sig === boardSig) return;                      // 바뀐 게 없으면 다시 그리지 않는다 (끝난 칸 효과가 끊기지 않게)
@@ -249,7 +248,7 @@ function renderHero() {
   }
   const finished = snap.state === "ready" && snap.current < 0 && snap.done >= total;
   if (snap.state === "ready" && snap.external) {          // 다른 곳(터미널·HMI)에서 돌리는 중: 세부 동작은 아래 단계 표시에서 체크로 보인다 (맨 위에는 어느 단계인지만)
-    const x = snap.external, at = snap.steps.findIndex((s) => s.action === PART_ACTION[x.part]);
+    const x = snap.external, at = snap.steps.findIndex((s) => s.action === x.action);
     setHero("running", at >= 0 ? snap.steps[at].label : (x.part || x.label || "진행 중"),
       `${at >= 0 ? `${at + 1}/${total}단계 · ` : ""}다른 곳에서 진행 중`);
     $("pcount").textContent = Math.max(at, 0); $("ptotal").textContent = total;

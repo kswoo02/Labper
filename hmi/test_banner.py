@@ -29,7 +29,7 @@ def test_collision_banner_goes_away_when_collision_clears():
 def test_state_banner_goes_away_when_state_recovers():
     w = window()
     w._state = "SAFE_STOP"
-    w.add_log("ERROR", "상태: 보호 정지")
+    w.add_log("ERROR", "상태: 안전 정지")
     assert w.alarm_banner.isVisible()
     w._state = "STANDBY"
     w._refresh_banner(); assert not w.alarm_banner.isVisible()

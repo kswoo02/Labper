@@ -47,7 +47,7 @@ import os
 import sys
 import time
 
-from labper import settings
+from labper import names, settings
 
 # --- 바닥·병 (사진의 칸 좌표, DR_BASE mm) ---
 TABLE_Z = settings.WIPE.TABLE_Z
@@ -626,7 +626,7 @@ def run(node, auto, log, groups, opt, out):
 
     from std_msgs.msg import String
     import json
-    wpub = node.create_publisher(String, "/labper/wipe", 50)
+    wpub = node.create_publisher(String, names.WIPE_TOPIC, 50)
 
     def tell(name, xyz=None, **kw):
         """wipe_viz 가 RViz 에 그리게 알림: 지금 목표·단계, 걸레를 집었는지(rag=held/down). 받는 쪽이 없으면 아무 일 없음"""

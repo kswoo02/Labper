@@ -8,11 +8,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))
 from labper.runner_status import GOAL_MAX, GOAL_MIN, MIX_KEYS, PART_KEYS, PICK_N, WIPE_KEY, part_of, restart_parts, version_differs      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
 
+from labper.names import STEP_TITLE      # noqa: E402
+
 PARTS = PART_KEYS  # full_process 의 part= 이름 (실행 노드에 보내는 것)
 MIX_PARTS = MIX_KEYS                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로
 WIPE_PARTS = (WIPE_KEY,)                             # '바닥 닦기' 버튼 (걸레 자리·닦는 범위는 full_process 그대로)
-STEPS = (("check", "통 확인"), ("open", "뚜껑 열기"), ("pour", "컵 붓기"),
-         ("lid", "뚜껑 닫기"), ("shake", "흔들어서 섞기"), ("hand", "사람에게 건네기"), ("wipe", "바닥 닦기"))
 SITES = ("a", "b", "c")                            # 컵 자리. 이 중 두 개를 골라 부음
 DEFAULT_PICKED = []                                # 처음에는 아무 컵도 안 골라 둠: 사람이 눌러야 골라짐
 DEFAULT_GOALS = {"a": 50, "b": 50, "c": 50}
@@ -22,7 +22,7 @@ def build_steps(parts=MIX_PARTS):
     """화면 단계. action 은 full_process 의 part= 이름, 통 확인은 'check' (따로 부르는 부분이 아님).
     혼합(기본)이면 통 확인 + 혼합 부분, 바닥 닦기만 하면 닦기 한 칸"""
     keys = ["wipe"] if list(parts) == list(WIPE_PARTS) else ["check", *MIX_PARTS]
-    return [{"id": n, "action": key, "label": label} for n, (key, label) in enumerate([x for x in STEPS if x[0] in keys], start=1)]
+    return [{"id": n, "action": key, "label": STEP_TITLE[key]} for n, key in enumerate(keys, start=1)]
 
 
 def check_goals(goals):

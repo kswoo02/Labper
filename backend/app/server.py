@@ -30,6 +30,7 @@ from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PAR
                       part_of, restart_parts, version_differs)
 from robot import DsrDriver
 from labper.code_version import code_version      # labper 경로는 sequence.py 가 넣는다
+from labper.names import RELEASABLE_STATES, STANDBY, STATE_NAME as ROBOT_STATES, STOPPED_STATES      # noqa: F401  (HMI·로봇 프로그램과 같은 표)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VERSION = code_version()     # 켤 때의 labper 코드 버전. 로봇 PC 의 것과 다르면 화면에 알린다
@@ -39,12 +40,6 @@ ACK_TIMEOUT_S = 5.0          # 시작 명령을 보낸 뒤 실행 노드가 답�
 FRONTEND = os.environ.get("LABPER_FRONTEND") or os.path.abspath(os.path.join(HERE, "..", "..", "frontend"))
 
 
-# dsr_controller2 의 로봇 상태 번호. 멈춘 상태: 서보 꺼짐·보호 정지·비상정지 (한계 위반 포함)
-ROBOT_STATES = {0: "초기화 중", 1: "대기", 2: "움직이는 중", 3: "서보 꺼짐", 4: "티칭", 5: "보호 정지", 6: "비상정지", 7: "홈 이동",
-                8: "복구 모드", 9: "보호 정지(한계 위반)", 10: "서보 꺼짐(한계 위반)", 15: "준비 안 됨"}
-STOPPED_STATES = (3, 5, 6, 9, 10)
-RELEASABLE_STATES = (3, 5)          # 서보 켜기로 풀 수 있는 것. HMI 의 RELEASABLE(SAFE_OFF, SAFE_STOP)과 같다
-STANDBY = 1
 RELEASE_FIRST = "비상정지를 먼저 풀어 주세요"
 
 

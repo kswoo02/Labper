@@ -10,8 +10,8 @@ import time
 import weight
 from run_listener import DEFAULT_DOMAIN, IGNORE_NAMES, RUN_TOPIC
 from run_status import describe
+from labper.names import RECORD_TOPIC      # labper 경로는 run_listener.py 가 넣는다
 
-RECORD_TOPIC = "/labper/record"
 RUN_TIMEOUT_S = 10.0         # 진행 신호는 1초마다 온다. 이만큼 안 오면 도는 작업이 없는 것으로 본다
 RETRY_S = 5.0                # 구독이 끊기면 다시 시도하기까지
 
