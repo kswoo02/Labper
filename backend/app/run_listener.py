@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from labper.runner_status import DEFAULT_DOMAIN, FULL_PROCESS, QOS_DEPTH, RUN_TOPIC, parse as parse_run      # noqa: E402,F401
 
 from labper.names import JOINT_TOPIC, MOVING, STANDBY      # noqa: E402
+from labper.ros_side import latched, side_node      # noqa: E402
 
 PROBE_TOPIC = "/labper/probe"   # 시험 프로그램이 읽은 값 (std_msgs/String, JSON 하나)
 DROP_ABORTED = tuple(x for x in os.environ.get("RD2_DROP_ABORTED", "pour_move").split(",") if x)   # '중단'으로 끝나면 저장하지 않을 프로그램
@@ -287,47 +288,29 @@ class RunListener:
         self._thread.start()
 
     def _run(self):
-        ctx = node = None
         try:
-            import rclpy
-            from rclpy.executors import SingleThreadedExecutor
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-            from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
             from std_msgs.msg import Float64MultiArray, String
-            ctx = rclpy.Context()
-            rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
-                       signal_handler_options=SignalHandlerOptions.NO)
-            node = rclpy.create_node("labper_run_listener", context=ctx)
-            qos = QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE,
-                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
-            node.create_subscription(String, RUN_TOPIC, self._on_run, qos)
-            node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
-            try:
-                from dsr_msgs2.msg import RobotError
-                node.create_subscription(RobotError, ERROR_TOPIC, self._on_error, 100)
-            except Exception as e:
-                self.rec.error = f"로봇 오류 기록 끔(dsr_msgs2 없음): {e}"
-            node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
-            fast = [(JointState, GRIP_TOPIC, lambda m: self.rec.on_grip(width_of(m.name, m.position)))]
-            fast += [(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data)) for topic, kind in RT_TOPICS.items()]
-            ex = SingleThreadedExecutor(context=ctx)
-            ex.add_node(node)
-            poller = self._make_poller(node)
-            while not self._stop.is_set():
-                ex.spin_once(timeout_sec=0.05)
-                self._sync_fast(node, fast)
-                self.rec.tick()
-                if poller:
-                    poller.poll()
+            with side_node("labper_run_listener") as (node, spin):
+                node.create_subscription(String, RUN_TOPIC, self._on_run, latched(50))
+                node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
+                try:
+                    from dsr_msgs2.msg import RobotError
+                    node.create_subscription(RobotError, ERROR_TOPIC, self._on_error, 100)
+                except Exception as e:
+                    self.rec.error = f"로봇 오류 기록 끔(dsr_msgs2 없음): {e}"
+                node.create_subscription(String, PROBE_TOPIC, self._on_probe, 100)
+                fast = [(JointState, GRIP_TOPIC, lambda m: self.rec.on_grip(width_of(m.name, m.position)))]
+                fast += [(Float64MultiArray, topic, lambda m, k=kind: self.rec.on_rt(k, m.data)) for topic, kind in RT_TOPICS.items()]
+                poller = self._make_poller(node)
+                while not self._stop.is_set():
+                    spin(0.05)
+                    self._sync_fast(node, fast)
+                    self.rec.tick()
+                    if poller:
+                        poller.poll()
         except Exception as e:
             self.rec.error = f"수신 중단: {e}"
-        finally:
-            for fn in (lambda: node and node.destroy_node(), lambda: ctx and ctx.shutdown()):
-                try:
-                    fn()
-                except Exception:
-                    pass
 
     def _sync_fast(self, node, fast):
         """자주 오는 토픽(RT 100 Hz x6, 그리퍼 50 Hz)은 녹화 중에만 구독한다. 늘 받으면 대기 중에도 CPU 를 코어의 1/3 쯤 쓴다 (12-19 측정)."""

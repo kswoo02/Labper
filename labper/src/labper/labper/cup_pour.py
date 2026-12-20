@@ -313,11 +313,18 @@ def pad(t, n):
     return t + " " * max(0, n - sum(2 if ord(c) > 0x1100 else 1 for c in t))
 
 
+def result_text(est, goal, why=""):
+    """컵 하나의 붓기 결과. 12-20: 목표보다 GOAL_ERR 넘게 많이 부은 것도 표에 '목표 도달' 로 나오던 것을 고침"""
+    if why:
+        return why
+    return f"{est - goal:.0f} g 넘음" if est > goal + GOAL_ERR else "목표 도달" if est >= goal - TOL else "목표에 못 미침"
+
+
 def end_table(cups, goals, total):
     """컵 붓기 끝 요약 표 (화면용, 12-17 사용자). 저울 값이 있으면 마지막 저울 값도"""
     lines = ["   │ 컵 │ 목표  │ 부은 양 (로봇) │ 횟수 │ 결과           │", "   │----│-------│----------------│------│----------------│"]
     for k, v in cups.items():
-        res = v["why"] or ("목표 도달" if v["ok"] else "목표에 못 미침")
+        res = result_text(v["est"], goals[k], v["why"])
         lines.append(f"   │ {k:>2} │ {goals[k]:3.0f} g │ {v['est']:12.0f} g │ {v['n']:4d} │ {pad(res[:14], 14)} │")
     sc = [v["sc"] for v in cups.values() if v.get("sc") is not None]
     lines.append(f"   │ 받는 병 (병 포함): 로봇 {total:.0f} g" + (f" | 저울 {sc[-1]:.0f} g" if sc else "") + " │")
@@ -780,7 +787,7 @@ def run_full(node, auto, log, goals, hold=False, scale=None, **move_kw):
         print("   위치 확인 끝: 붓지 않았음", flush=True)
         return
     total = EMPTY_G + sum(v["est"] for v in log.cups.values())
-    print("   컵 붓기 끝: " + ", ".join(f"{k} {v['est']:.0f}/{goals[k]:g} g ({v['n']} 번)" for k, v in log.cups.items())
+    print("   컵 붓기 끝: " + ", ".join(f"{k} {v['est']:.0f}/{goals[k]:g} g ({v['n']} 번, {result_text(v['est'], goals[k], v['why'])})" for k, v in log.cups.items())
           + f" | 관절로 잰 받는 병 약 {total:.0f} g (병 포함)", flush=True)
     print(end_table(log.cups, goals, total), flush=True)
     bad = [f"{k}: {log.cups[k]['why'] or '목표에 못 미침'}" if k in log.cups else f"{k}: 안 부음" for k in goals if k not in log.cups or not log.cups[k]["ok"]]
@@ -1131,7 +1138,7 @@ def make_probe(node, log, goal, st, length, check=0, alone=False):
             if sc is None and s == "q":
                 st["why"] = st["why"] if alone else f"사용자가 {n} 번째 뒤 끝냄"
                 break
-        print(f"   붓기 끝: {st['why'] or ('목표 도달' if st['est'] <= goal + GOAL_ERR else f"목표보다 {st['est'] - goal:.0f} g 넘음")} (받는 병 약 {st['est'] + tare:.0f} g (병 포함)). 컵을 제자리로", flush=True)
+        print(f"   붓기 끝: {result_text(st['est'], goal, st['why'])} (받는 병 약 {st['est'] + tare:.0f} g (병 포함)). 컵을 제자리로", flush=True)
 
     return probe
 

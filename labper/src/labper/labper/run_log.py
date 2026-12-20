@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from labper.names import DEFAULT_DOMAIN, JOINT_TOPIC, RUN_TOPIC
+from labper.names import JOINT_TOPIC
 
 LOG_DIR = os.path.expanduser("~/ws_cobot_pjt/R_D2/labper/run_logs")
 
@@ -53,57 +53,37 @@ class JointRecorder:
         self._thread.start()
 
     def _run(self):
-        ctx = node = ex = None
         try:
-            import rclpy
-            from rclpy.executors import SingleThreadedExecutor
-            from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
-            ctx = rclpy.Context()
-            rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
-                       signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C 는 건드리지 않음
-            node = rclpy.create_node("labper_joint_recorder", context=ctx)
-            node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
-            # 다른 PC(관제)가 실행을 알 수 있게 시작·진행·끝을 알림. 늦게 붙은 구독자도 받도록 transient_local
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-            from std_msgs.msg import String
-            pub = node.create_publisher(String, RUN_TOPIC, QoSProfile(
-                depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            from labper import run_signal
+            from labper.ros_side import side_node
+            with side_node("labper_joint_recorder") as (node, spin):
+                node.create_subscription(JointState, JOINT_TOPIC, self._on_joint, 10)
+                send = run_signal.publisher(node)           # 다른 PC(관제)가 실행을 알 수 있게 시작·진행·끝을 알림
 
-            def announce(event, **extra):
-                m = String()
-                m.data = json.dumps({"run": self.run_id, "event": event, "name": self.name,
-                                     "phase": self.phase, **extra}, ensure_ascii=False)
-                pub.publish(m)
-            announce("start")
-            alive = time.time() + ALIVE_S
-            ex = SingleThreadedExecutor(context=ctx)
-            ex.add_node(node)
-            period = 1.0 / RECORD_HZ
-            nxt = time.time()
-            while not self._stop.is_set():
-                ex.spin_once(timeout_sec=0.02)
-                if self._announce_now.is_set() or time.time() >= alive:
-                    self._announce_now.clear()
-                    alive = time.time() + ALIVE_S
-                    announce("alive")
-                if time.time() >= nxt:
-                    nxt += period
-                    if time.time() > nxt:          # 밀렸으면 따라잡지 않고 지금부터 다시 맞춤
-                        nxt = time.time() + period
-                    self._write()
-            announce("end", result=self.result)
-            end = time.time() + 0.5            # 끝 신호가 나갈 시간을 잠깐 줌
-            while time.time() < end:
-                ex.spin_once(timeout_sec=0.05)
+                def announce(event, **extra):
+                    send(run_signal.body(self.run_id, event, self.name, self.phase, **extra))
+                announce("start")
+                alive = time.time() + ALIVE_S
+                period = 1.0 / RECORD_HZ
+                nxt = time.time()
+                while not self._stop.is_set():
+                    spin(0.02)
+                    if self._announce_now.is_set() or time.time() >= alive:
+                        self._announce_now.clear()
+                        alive = time.time() + ALIVE_S
+                        announce("alive")
+                    if time.time() >= nxt:
+                        nxt += period
+                        if time.time() > nxt:          # 밀렸으면 따라잡지 않고 지금부터 다시 맞춤
+                            nxt = time.time() + period
+                        self._write()
+                announce("end", result=self.result)
+                end = time.time() + 0.5            # 끝 신호가 나갈 시간을 잠깐 줌
+                while time.time() < end:
+                    spin(0.05)
         except Exception as e:
             self.error = f"관절값 기록 중단: {e}"
-        finally:
-            for fn in (lambda: node and node.destroy_node(), lambda: ctx and ctx.shutdown()):
-                try:
-                    fn()
-                except Exception:
-                    pass
 
     def _on_joint(self, msg):
         # 발행자가 둘이라 전부 0 인 메시지가 섞여 옴 (joint_state_publisher 기본값). 실제 값만 씀

@@ -2,15 +2,16 @@
 
 전에는 수집기(collector_main)가 JSON 파일에 적고 서버가 읽었다 (12-19 바꿈). 이제 수집기는 저장만 하고, 서버는 수집기가 꺼져 있어도 된다.
 로봇에는 아무것도 묻지 않는다 (구독만). Signals 는 ROS 를 모르는 순수 로직이고, listen() 이 자기 컨텍스트·스레드로 구독한다 (로봇 연결 전에도 들음)."""
+import atexit
 import json
-import os
 import threading
 import time
 
 import weight
-from run_listener import DEFAULT_DOMAIN, IGNORE_NAMES, RUN_TOPIC
+from run_listener import IGNORE_NAMES, RUN_TOPIC
 from run_status import describe
 from labper.names import RECORD_TOPIC      # labper 경로는 run_listener.py 가 넣는다
+from labper.ros_side import latched, side_node
 
 RUN_TIMEOUT_S = 10.0         # 진행 신호는 1초마다 온다. 이만큼 안 오면 도는 작업이 없는 것으로 본다
 RETRY_S = 5.0                # 구독이 끊기면 다시 시도하기까지
@@ -19,6 +20,7 @@ RETRY_S = 5.0                # 구독이 끊기면 다시 시도하기까지
 class Signals:
     def __init__(self):
         self._lock = threading.Lock()
+        self._stop, self._thread = threading.Event(), None
         self._run = None                      # {"id","name","phase","sig","started","last"}
         self._cup = None                      # {"run","n","weight_g","poured_g","at"}
 
@@ -58,35 +60,30 @@ class Signals:
 
     # ---- ROS ----
     def listen(self):
-        threading.Thread(target=self._listen, name="signals", daemon=True).start()
+        self._thread = threading.Thread(target=self._listen, name="signals", daemon=True)
+        self._thread.start()
+        atexit.register(self.close)           # 듣는 중에 프로그램이 끝나면 강제 종료(Aborted)되므로 먼저 멈춤
+
+    def close(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
 
     def _listen(self):
-        while True:
+        while not self._stop.is_set():
             try:
                 self._spin()
             except Exception as e:
                 print(f"[server] 로봇 PC 신호를 못 들음 ({type(e).__name__}): {e}. {RETRY_S:g}초 뒤 다시", flush=True)
-            time.sleep(RETRY_S)
+            self._stop.wait(RETRY_S)
 
     def _spin(self):
-        import rclpy
-        from rclpy.executors import SingleThreadedExecutor
-        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-        from rclpy.signals import SignalHandlerOptions
         from std_msgs.msg import String
-        ctx = rclpy.Context()
-        rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)), signal_handler_options=SignalHandlerOptions.NO)
-        try:
-            node = rclpy.create_node("labper_web_signals", context=ctx)
+        with side_node("labper_web_signals") as (node, spin):
             for topic, fn, depth in ((RUN_TOPIC, self.on_run, 50), (RECORD_TOPIC, self.on_record, 1000)):
-                node.create_subscription(String, topic, lambda m, f=fn: self._take(f, m), QoSProfile(
-                    depth=depth, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-            ex = SingleThreadedExecutor(context=ctx)
-            ex.add_node(node)
-            while ctx.ok():
-                ex.spin_once(timeout_sec=0.2)
-        finally:
-            ctx.try_shutdown()
+                node.create_subscription(String, topic, lambda m, f=fn: self._take(f, m), latched(depth))
+            while node.context.ok() and not self._stop.is_set():
+                spin(0.2)
 
     @staticmethod
     def _take(fn, msg):

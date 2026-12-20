@@ -10,7 +10,8 @@ import threading
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "labper", "src", "labper"))        # labper.pg_sink (rclpy 없이 읽힘)
 
-from labper.names import DEFAULT_DOMAIN, RECORD_TOPIC      # noqa: E402
+from labper.names import RECORD_TOPIC      # noqa: E402
+from labper.ros_side import latched, side_node      # noqa: E402
 
 
 class RecordListener:
@@ -41,29 +42,12 @@ class RecordListener:
             self.error = f"기록 처리 실패: {e}"
 
     def _run(self):
-        ctx = node = None
         try:
-            import rclpy
-            from rclpy.executors import SingleThreadedExecutor
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-            from rclpy.signals import SignalHandlerOptions
             from std_msgs.msg import String
-            ctx = rclpy.Context()
-            rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
-                       signal_handler_options=SignalHandlerOptions.NO)
-            node = rclpy.create_node("labper_record_listener", context=ctx)
-            node.create_subscription(String, RECORD_TOPIC, self._on_msg, QoSProfile(
-                depth=1000, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-            ex = SingleThreadedExecutor(context=ctx)
-            ex.add_node(node)
-            while not self._stop.is_set():
-                ex.spin_once(timeout_sec=0.2)
+            with side_node("labper_record_listener") as (node, spin):
+                node.create_subscription(String, RECORD_TOPIC, self._on_msg, latched(1000))
+                while not self._stop.is_set():
+                    spin(0.2)
         except Exception as e:
             self.error = f"수신 중단: {e}"
             print(f"[collector] {self.error}", flush=True)
-        finally:
-            for fn in (lambda: node and node.destroy_node(), lambda: ctx and ctx.shutdown()):
-                try:
-                    fn()
-                except Exception:
-                    pass

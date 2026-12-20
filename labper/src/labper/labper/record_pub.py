@@ -15,7 +15,7 @@ import socket
 import threading
 import time
 
-from labper.names import DEFAULT_DOMAIN, RECORD_TOPIC
+from labper.names import RECORD_TOPIC
 
 PC = socket.gethostname()
 _q = queue.Queue(maxsize=5000)
@@ -50,27 +50,16 @@ def publish(kind, row, name=""):
 
 def _run():
     global _pub
-    ctx = node = None
     try:
-        import rclpy
-        from rclpy.context import Context
-        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-        from rclpy.signals import SignalHandlerOptions
         from std_msgs.msg import String
-        ctx = Context()
-        rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
-                   signal_handler_options=SignalHandlerOptions.NO)
-        node = rclpy.create_node("labper_record_pub", context=ctx)
-        # 늦게 붙은 수집기도 받도록 transient_local (이 프로그램이 도는 동안 쌓아 둠)
-        pub = node.create_publisher(String, RECORD_TOPIC, QoSProfile(
-            depth=1000, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        _pub = pub
-        _ready.set()
-        while True:
-            m = String()
-            m.data = _q.get()
-            pub.publish(m)
-            _q.task_done()
+        from labper.ros_side import latched, side_node
+        with side_node("labper_record_pub") as (node, _):
+            # 늦게 붙은 수집기도 받도록 쌓아 둠 (이 프로그램이 도는 동안)
+            _pub = pub = node.create_publisher(String, RECORD_TOPIC, latched(1000))
+            _ready.set()
+            while True:
+                pub.publish(String(data=_q.get()))
+                _q.task_done()
     except Exception:
         _ready.set()
         try:                                      # 못 보내는 처지면 쌓이지 않게 비움

@@ -12,7 +12,7 @@ import os
 import threading
 import time
 
-from labper.names import DEFAULT_DOMAIN, RUN_TOPIC
+from labper.names import RUN_TOPIC
 
 try:
     from labper.runner_status import sig_fields
@@ -30,6 +30,23 @@ def phase(name, total=0):
     if _current:
         _current.total = int(total or 0)
         _current.phase = str(name)
+
+
+def body(run_id, event, name, phase, total=0, **extra):
+    """신호 하나의 내용. 실행 신호를 내는 곳(RunSignal, run_log.JointRecorder)이 같이 씀"""
+    d = {"run": run_id, "event": event, "name": name, "phase": phase, **extra}
+    d.update(sig_fields(phase))              # part·step·text (받는 쪽이 단계 이름을 다시 해석하지 않게)
+    if total:
+        d["total"] = total                   # 없으면 받는 쪽이 0 으로 봄 (옛 신호와 같음)
+    return d
+
+
+def publisher(node):
+    """/labper/run 으로 내용(dict)을 보내는 함수"""
+    from std_msgs.msg import String
+    from labper.ros_side import latched
+    pub = node.create_publisher(String, RUN_TOPIC, latched(50))
+    return lambda d: pub.publish(String(data=json.dumps(d, ensure_ascii=False)))
 
 
 class RunSignal:
@@ -63,52 +80,27 @@ class RunSignal:
         return self
 
     def _run(self):
-        ctx = node = ex = None
         try:
-            import rclpy
-            from rclpy.context import Context
-            from rclpy.executors import SingleThreadedExecutor
-            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-            from rclpy.signals import SignalHandlerOptions
-            from std_msgs.msg import String
-            ctx = Context()
-            rclpy.init(context=ctx, domain_id=int(os.environ.get("ROS_DOMAIN_ID", DEFAULT_DOMAIN)),
-                       signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C 는 건드리지 않음
-            node = rclpy.create_node("labper_run_signal", context=ctx)
-            # 늦게 붙은 구독자도 받도록 transient_local
-            pub = node.create_publisher(String, RUN_TOPIC, QoSProfile(
-                depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            from labper.ros_side import side_node
+            with side_node("labper_run_signal") as (node, spin):
+                send = publisher(node)
 
-            def announce(event, **extra):
-                m = String()
-                body = {"run": self.run_id, "event": event, "name": self.name, "phase": self.phase, **extra}
-                body.update(sig_fields(self.phase))      # part·step·text (받는 쪽이 단계 이름을 다시 해석하지 않게)
-                if self.total:
-                    body["total"] = self.total     # 없으면 받는 쪽이 0 으로 봄 (옛 신호와 같음)
-                m.data = json.dumps(body, ensure_ascii=False)
-                pub.publish(m)
-            announce("start")
-            ex = SingleThreadedExecutor(context=ctx)
-            ex.add_node(node)
-            alive = time.time() + ALIVE_S
-            while not self._stop.is_set():
-                ex.spin_once(timeout_sec=0.05)
-                if self._now.is_set() or time.time() >= alive:
-                    self._now.clear()
-                    alive = time.time() + ALIVE_S
-                    announce("alive")
-            announce("end", result=self.result)
-            end = time.time() + 0.5            # 끝 신호가 나갈 시간을 잠깐 줌
-            while time.time() < end:
-                ex.spin_once(timeout_sec=0.05)
+                def announce(event, **extra):
+                    send(body(self.run_id, event, self.name, self.phase, self.total, **extra))
+                announce("start")
+                alive = time.time() + ALIVE_S
+                while not self._stop.is_set():
+                    spin(0.05)
+                    if self._now.is_set() or time.time() >= alive:
+                        self._now.clear()
+                        alive = time.time() + ALIVE_S
+                        announce("alive")
+                announce("end", result=self.result)
+                end = time.time() + 0.5            # 끝 신호가 나갈 시간을 잠깐 줌
+                while time.time() < end:
+                    spin(0.05)
         except Exception as e:
             self.error = f"실행 신호 중단: {e}"
-        finally:
-            for fn in (lambda: node and node.destroy_node(), lambda: ctx and ctx.shutdown()):
-                try:
-                    fn()
-                except Exception:
-                    pass
 
     def stop(self, result="오류"):
         """result: 완료, 중단, 오류"""
