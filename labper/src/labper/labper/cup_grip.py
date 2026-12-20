@@ -24,7 +24,8 @@ import DR_init
 
 from labper import pour_move, run_signal
 from labper.cup_shape import GRIP_DOWN, SITE
-from labper.pour_move import OPEN_FORCE, OPEN_WIDTH, ROBOT_ID, RunLog, append_csv, r2, stop_robot
+from labper.pour_move import OPEN_FORCE, OPEN_WIDTH, RunLog
+from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
 
 FORCES = [10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0]      # N
 F_MIN, F_MAX = 3.0, 40.0                     # RG2 가 낼 수 있는 힘. 40 N 이 최대 (12-15 사용자가 100 N 을 원했으나 RG2 로는 안 됨, 120 N 은 RG6)

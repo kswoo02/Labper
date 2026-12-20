@@ -548,9 +548,9 @@ def run(node, auto, log, groups, opt, out):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     from labper.pour_move import (ACC_J, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                 POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP, TCP, TCP_SIM,
-                                 TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, append_csv, dsr_set_mode, dsr_set_tcp,
-                                 dsr_set_tool, pos_gap, rot_gap)
+                                  POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP, TCP, TCP_SIM,
+                                  TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap)
+    from labper.robot_common import append_csv, dsr_set_mode, dsr_set_tcp, dsr_set_tool
     from labper.lid_close import PLACE_J, PLACE_X
     from labper import collision, link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)
@@ -1177,7 +1177,7 @@ def plan(opt):
 
 def write_run(log, opt, groups, out, result, error, started_at, note=""):
     """wipe_runs.csv 에 실행 1 번당 1 줄"""
-    from labper.pour_move import append_csv, r2
+    from labper.robot_common import append_csv, r2
     append_csv("wipe_runs.csv", {
         "실행ID": log.id, "날짜": started_at, "로봇": log.mode, "결과": result, "오류": error + (f" ({note})" if note else ""),
         "방식": "check" if opt["check"] else "grab" if opt["grab"] else "dry" if opt["dry"] else "걸레질", "누르는 힘(N)": opt["press"], "줄 간격(mm)": opt["pitch"],
@@ -1214,7 +1214,7 @@ def main():
     groups = plan(opt)
     info = opt["info"]
     if "plan" in flags:
-        from labper.pour_move import LOG_DIR as plan_dir           # csv 기록과 같은 곳 (pour_move 는 위쪽에 표준 모듈만 불러옴)
+        from labper.robot_common import LOG_DIR as plan_dir           # csv 기록과 같은 곳 (pour_move 는 위쪽에 표준 모듈만 불러옴)
         os.makedirs(plan_dir, exist_ok=True)
         show_plan(groups, info, os.path.join(plan_dir, "wipe_plan.png"))
         return
@@ -1225,7 +1225,8 @@ def main():
     from rclpy.signals import SignalHandlerOptions
     import DR_init
     from labper import run_signal
-    from labper.pour_move import LOG_DIR, ROBOT_ID, RunLog, stop_robot
+    from labper.pour_move import RunLog
+    from labper.robot_common import LOG_DIR, ROBOT_ID, stop_robot
 
     started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)

@@ -179,3 +179,12 @@ def test_mix_and_wipe_parts_are_separate():
     from task_control import MIX_PARTS, WIPE_PARTS
     assert [k for k, _ in MIX_PARTS] == ["open", "pour", "lid", "shake", "hand"]
     assert [k for k, _ in WIPE_PARTS] == ["wipe"]
+
+
+def test_version_warning_once(monkeypatch):
+    import task_control
+    monkeypatch.setattr(task_control, "VERSION", "aaaa")
+    t = TaskState()
+    assert t.on_status(dict(IDLE, version="bbbb"), 1.0)[0][0] == "WARN"
+    assert t.on_status(dict(IDLE, version="bbbb"), 2.0) == []
+    assert TaskState().on_status(dict(IDLE, version="aaaa"), 1.0) == [] and TaskState().on_status(dict(IDLE), 1.0) == []

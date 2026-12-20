@@ -11,7 +11,11 @@ GOAL_DEFAULT = 50     # 컵마다 붓는 양 (g). 범위(GOAL_MIN~GOAL_MAX)는 l
 import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "labper", "src", "labper"))      # 앞에 둔다: 빌드된 옛 labper 설치본이 먼저 잡히면 새 파일(runner_status)을 못 찾는다 (backend 와 같은 방식)
-from labper.runner_status import ALIVE_S, GOAL_MAX, GOAL_MIN, PICK_N, RUNNER_TOPIC, part_of, restart_parts      # noqa: E402,F401  (웹 서버와 같은 해석)
+from labper.runner_status import ALIVE_S, GOAL_MAX, GOAL_MIN, PICK_N, RUNNER_TOPIC, part_of, restart_parts, version_differs      # noqa: E402,F401  (웹 서버와 같은 해석)
+from labper.code_version import code_version      # noqa: E402
+
+
+VERSION = code_version()     # 이 화면을 켤 때의 labper 코드 버전
 
 
 def make_runner_client(node, log):
@@ -39,6 +43,8 @@ class TaskState:
         """상태를 받아 두고, 알릴 일 [(레벨, 문구)] 를 돌려준다. 바뀔 때만 낸다."""
         prev, self.status, self.at = self.status, status, now
         out = []
+        if version_differs(VERSION, status) and status["version"] != (prev or {}).get("version"):
+            out.append(("WARN", f"코드 버전이 다릅니다: 로봇 PC {status['version']}, 이 화면 {VERSION}"))
         if status.get("waiting") and not (prev and prev.get("waiting")):
             out.append(("ERROR", f"작업이 멈춰 복구를 기다립니다: {status.get('wait_what', '')}"))
         if prev is None or status.get("state") != "idle":

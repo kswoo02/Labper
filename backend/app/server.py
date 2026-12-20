@@ -27,10 +27,12 @@ from history import History, HistoryError
 from run_status import PART_LABEL, describe, split_phase_name
 from signals import Signals
 from sequence import (DEFAULT_GOALS, DEFAULT_PICKED, GOAL_MAX, GOAL_MIN, MIX_PARTS, PICK_N, WIPE_PARTS, build_steps, check_goals, check_picked,
-                      part_of, restart_parts)
+                      part_of, restart_parts, version_differs)
 from robot import DsrDriver
+from labper.code_version import code_version      # labper 경로는 sequence.py 가 넣는다
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+VERSION = code_version()     # 켤 때의 labper 코드 버전. 로봇 PC 의 것과 다르면 화면에 알린다
 # 화면 파일은 저장소 루트의 frontend/ (환경변수 LABPER_FRONTEND 로 바꿀 수 있다)
 GRID_JSON = os.path.abspath(os.path.join(HERE, "..", "..", "labper", "grid_coordinates.json"))   # 15cm 격자 좌표 (mm)
 ACK_TIMEOUT_S = 5.0          # 시작 명령을 보낸 뒤 실행 노드가 답하기를 기다리는 시간
@@ -106,6 +108,8 @@ class Labper:
             "can_release": self._can_release(),              # '비상정지 해제' 를 누를 수 있는가
             "robot_ready": self.robot_state in (None, STANDBY),   # 대기 상태인가. 아니면 시작·이어서를 막는다 (HMI 와 같은 규칙). 아직 모르면 막지 않고 프로그램이 확인한다
             "runner": self._runner_status() is not None,   # 로봇 노트북의 실행 노드가 켜져 있는가
+            "versions": {"web": VERSION, "robot": (self._runner_status() or {}).get("version", "")},   # 도는 labper 코드 버전
+            "version_differs": version_differs(VERSION, self._runner_status()),   # 두 PC 의 코드가 다른가 (모르면 False)
             "restart": self._restart_parts(),                # 중단·오류로 끝난 작업을 이어 할 때 할 부분들, 없으면 []
             "waiting": self._waiting(), "wait_what": (self._runner_status() or {}).get("wait_what", "") if self._waiting() else "",
             "missing": self._missing(),      # 컵·통이 없어 기다리는 중이면 {"what", "web"}, 아니면 None (웹 알림 창)

@@ -6,7 +6,7 @@ full_process 한 번에 통 확인 -> 뚜껑 열기 -> 컵 붓기(A·B·C 중 �
 import os
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))
-from labper.runner_status import GOAL_MAX, GOAL_MIN, MIX_KEYS, PART_KEYS, PICK_N, WIPE_KEY, part_of, restart_parts      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
+from labper.runner_status import GOAL_MAX, GOAL_MIN, MIX_KEYS, PART_KEYS, PICK_N, WIPE_KEY, part_of, restart_parts, version_differs      # noqa: E402,F401  (HMI 와 같은 해석: labper/runner_status.py)
 
 PARTS = PART_KEYS  # full_process 의 part= 이름 (실행 노드에 보내는 것)
 MIX_PARTS = MIX_KEYS                             # '혼합 시작' 이 하는 부분. 12-17 사용자: 바닥 닦기는 빼고 '바닥 닦기' 버튼으로 따로

@@ -34,7 +34,8 @@ import DR_init
 
 from labper import collision, link, pour_db, pour_move, run_signal
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
-from labper.pour_move import POS_TOL, ROBOT_ID, ROT_TOL, RunLog, append_csv, pos_gap, r2, rot_gap, rot_zyz, stop_robot
+from labper.pour_move import POS_TOL, ROT_TOL, RunLog, pos_gap, rot_gap, rot_zyz
+from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
 
 EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (g). 저울 값에서 뺌
 

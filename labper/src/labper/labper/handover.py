@@ -256,10 +256,10 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     import rclpy
     from labper import collision, link, run_signal
     from labper.pour_move import (A_J, ACC_J, FAST, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                  POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP,
-                                  TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap,
-                                  rot_gap, rot_zyz, dsr_set_mode, dsr_set_tcp, dsr_set_tool, at,
+                                  POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP, TCP,
+                                  TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap, rot_zyz, at,
                                   LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
+    from labper.robot_common import dsr_set_mode, dsr_set_tcp, dsr_set_tool
     from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
     # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
     k_sp = P["speed"] / 100.0
@@ -1086,7 +1086,7 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
 def write_run(out, P, start, result, error):
     """logs/handover_runs.csv 에 한 줄"""
     import datetime
-    from labper.pour_move import append_csv, r2
+    from labper.robot_common import append_csv, r2
     append_csv("handover_runs.csv", {
         "날짜": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "로봇": out.get("mode", ""),
         "결과": result, "오류/중단 내용": error, "가짜 힘": "" if out.get("mode") == "실제" else P["fake"],
@@ -1107,7 +1107,7 @@ def main():
     import rclpy
     from rclpy.signals import SignalHandlerOptions
     import DR_init
-    from labper.pour_move import ROBOT_ID, stop_robot
+    from labper.robot_common import ROBOT_ID, stop_robot
     from labper.run_log import Log
 
     P, flags = options(sys.argv[1:])

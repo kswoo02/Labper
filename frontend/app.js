@@ -289,6 +289,7 @@ function renderHero() {
     }
     default: now = "동작이 중단되었습니다"; sub = snap.message;
   }
+  if (snap.version_differs && snap.state === "ready") sub = sub ? `${sub} · 코드 버전이 다릅니다` : "코드 버전이 다릅니다";
   setHero(snap.state, now, sub);
   $("pcount").textContent = snap.done; $("ptotal").textContent = total;
 }

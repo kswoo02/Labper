@@ -38,3 +38,6 @@ hmi/logs/
 labper/logs/
 .env
 labper/env.txt
+
+# 빌드할 때 자동으로 만드는 버전 파일
+labper/src/labper/labper/_version.py

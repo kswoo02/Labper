@@ -6,7 +6,7 @@ import importlib
 import pytest
 
 pytest.importorskip("rclpy")
-from labper import cup_pour, full_fast, full_process, job_worker, lid_open, link, pour_move, run_log, run_signal, shake_move, wipe_move  # noqa: E402
+from labper import cup_pour, full_fast, full_process, job_worker, lid_open, link, pour_move, robot_common, run_log, run_signal, shake_move, wipe_move  # noqa: E402
 
 MODULES = [importlib.import_module("labper." + n) for n in job_worker.PARTS]
 
@@ -16,6 +16,7 @@ def worker(monkeypatch, tmp_path):
     monkeypatch.setenv("LABPER_RECORD", "0")
     monkeypatch.setattr(run_log, "LOG_DIR", str(tmp_path))
     monkeypatch.setattr(pour_move, "LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(robot_common, "LOG_DIR", str(tmp_path))      # append_csv 가 보는 곳
     monkeypatch.setattr(full_process, "LID_FILE", str(tmp_path / "lid.txt"))
     monkeypatch.setattr(full_process, "append_csv", lambda *a: None)
     monkeypatch.setattr(full_process, "HAND_WAIT", 0)

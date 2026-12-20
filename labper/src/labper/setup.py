@@ -1,8 +1,25 @@
+import os
+import sys
 from glob import glob
 
 from setuptools import find_packages, setup
 
 package_name = "labper"
+
+
+def write_version():
+    """빌드한 코드의 버전을 설치본에 적어 둠 (labper/code_version.py 가 읽음). 못 적어도 빌드는 계속함"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    try:
+        sys.path.insert(0, here)
+        from labper.code_version import from_git
+        with open(os.path.join(here, package_name, "_version.py"), "w", encoding="utf-8") as f:
+            f.write(f'VERSION = "{from_git(here)}"      # 빌드할 때 자동으로 만듦. git 에 안 올림\n')
+    except Exception as e:
+        print(f"버전을 적지 못함: {e}", file=sys.stderr)
+
+
+write_version()
 
 setup(
     name=package_name,

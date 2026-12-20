@@ -27,9 +27,8 @@ import DR_init
 
 from labper import collision, run_signal
 
-from labper.pour_move import (
-    OPEN_FORCE, ROBOT_ID, START_J, TCP, TCP_SIM, TCP_SIM_POS, TOOL, Gripper, RunLog, append_csv, r2, stop_robot,
-    dsr_set_mode, dsr_set_tcp, dsr_set_tool)
+from labper.pour_move import OPEN_FORCE, START_J, TCP, TCP_SIM, TCP_SIM_POS, TOOL, Gripper, RunLog
+from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
 
 # --- 뚜껑 자리 (lid_open 의 LIDS 1번: 열 때 내려와서 잡는 곳). 닫을 때 위로 가는 길과 닫힌 높이를 여기서 정함 ---
 LID_X = [576.73, -219.56, 204.26, 45.79, 179.56, -112.06]

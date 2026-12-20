@@ -62,7 +62,8 @@ import DR_init
 
 from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, shake_move, wipe_move
 from labper.run_log import Log
-from labper.pour_move import ROBOT_ID, RunLog, append_csv, r2, stop_robot
+from labper.pour_move import RunLog
+from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
 
 
 # --- 좌표 시험: 줄 앞의 # 을 지우고 값을 바꾸면 이 파일에서만 바뀜 (지금 적힌 값 = 원래 값) ---

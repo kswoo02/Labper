@@ -196,7 +196,7 @@ def test_commands_from_the_old_web_server_still_work(tmp_path):
     script.write_text(FAKE_WAIT, encoding="utf-8")
     r = Runner([sys.executable, "-u", str(script)])
     r.on_command({"type": "start", "id": "web-1.0", "parts": ["open", "pour", "lid", "shake", "hand"], "a": 50, "b": 80, "resume": True})
-    assert set(wait_waiting(r)) == {"state", "id", "result", "message", "phase", "waiting", "wait_what"}
+    assert set(wait_waiting(r)) == {"state", "id", "result", "message", "phase", "waiting", "wait_what", "version"}
     r.on_command({"type": "resume"})
     assert wait_idle(r)["result"] == "완료"
     r.on_command({"type": "start", "id": "web-2.0", "parts": ["pour"], "a": 50, "resume": True})

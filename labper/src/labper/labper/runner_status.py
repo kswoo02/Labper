@@ -71,6 +71,12 @@ def alive(received_at, now):
     return received_at is not None and now - received_at < ALIVE_S
 
 
+def version_differs(mine, status):
+    """로봇 쪽(web_runner)이 다른 버전의 코드로 도는가. 어느 한쪽이라도 모르면 (옛 web_runner 는 안 알림) False"""
+    robot = (status or {}).get("version")
+    return bool(mine and robot and mine != robot)
+
+
 def restart_parts(status):
     """중단·오류로 끝난 작업의 남은 부분 (멈춘 부분의 처음부터). 이어 할 것이 없으면 [].
     붓기에서 끝났으면 []: 이미 부은 양을 몰라 목표량을 또 붓게 된다. 닦기는 따로 하는 일이라 닦기만 다시."""

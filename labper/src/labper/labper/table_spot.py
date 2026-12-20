@@ -114,7 +114,7 @@ def main():
     from rclpy.signals import SignalHandlerOptions
     import tf2_ros
     import DR_init
-    from labper.pour_move import ROBOT_ID, stop_robot
+    from labper.robot_common import ROBOT_ID, stop_robot
     from labper.run_log import Log
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
@@ -127,8 +127,8 @@ def main():
         from DR_common2 import posj, posx
         from labper import wipe_move, wipe_viz
         from labper.handover import BODY_ROT
-        from labper.pour_move import (A_J, POS_TOL, TCP_SIM, TCP_SIM_POS, TOOL, append_csv, dsr_set_mode, dsr_set_tcp, dsr_set_tool,
-                                      pos_gap, r2)
+        from labper.pour_move import A_J, POS_TOL, TCP_SIM, TCP_SIM_POS, TOOL, pos_gap
+        from labper.robot_common import append_csv, dsr_set_mode, dsr_set_tcp, dsr_set_tool, r2
         for c in (dr._ros2_get_robot_system, dr._ros2_ikin, dr._ros2_fkin, dr._ros2_movej, dr._ros2_check_motion,
                   dr._ros2_get_solution_space, dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
             while not c.wait_for_service(timeout_sec=2.0):

@@ -38,7 +38,8 @@ def main():
     from rclpy.signals import SignalHandlerOptions
     import DR_init
     from labper import shake_move
-    from labper.pour_move import ROBOT_ID, RunLog, stop_robot
+    from labper.pour_move import RunLog
+    from labper.robot_common import ROBOT_ID, stop_robot
     from labper.run_log import Log
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
