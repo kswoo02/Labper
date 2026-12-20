@@ -26,8 +26,8 @@ import DR_init
 
 from labper import collision, run_signal, settings
 
-from labper.pour_move import OPEN_FORCE, START_J, TCP, TCP_SIM, TCP_SIM_POS, TOOL, RunLog
-from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
+from labper.pour_move import OPEN_FORCE, START_J, RunLog
+from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, r2, set_tool_tcp, stop_robot, wait_ready
 
 # --- 뚜껑 자리 (lid_open 의 LIDS 1번: 열 때 내려와서 잡는 곳). 닫을 때 위로 가는 길과 닫힌 높이를 여기서 정함 ---
 LID_X = settings.LID.LID_X
@@ -123,22 +123,8 @@ def run(node, auto, log, speed=1.0, from_here=False):
     from labper import link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
-    for c in (dr._ros2_get_robot_state, dr._ros2_set_current_tool, dr._ros2_set_current_tcp,
-              dr._ros2_movej, dr._ros2_movel, dr._ros2_ikin, dr._ros2_fkin, dr._ros2_check_motion,
-              dr._ros2_get_current_posj, dr._ros2_get_current_posx):
-        while not c.wait_for_service(timeout_sec=2.0):
-            print(f"기다리는 중: {c.srv_name}", flush=True)
-    for _ in range(15):
-        state = dr.get_robot_state()
-        if state == 1:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError(f"로봇이 대기 상태가 아님 (상태 {state}): 펜던트 확인")
-    system = dr.get_robot_system()
-    if system not in (0, 1):
-        raise RuntimeError("실제 로봇인지 가상 로봇인지 확인하지 못함")
-    real = system == 0
+    real = wait_ready(dr, ("get_robot_state", "set_current_tool", "set_current_tcp", "movej", "movel", "ikin", "fkin",
+                           "check_motion", "get_current_posj", "get_current_posx"))
     log.mode = "실제" if real else "가상"
 
     rg = Gripper()
@@ -146,28 +132,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
     if holding and abs(float(dr.get_current_posx(dr.DR_BASE)[0][4])) < UPRIGHT:
         raise RuntimeError("그리퍼가 누운 채 무언가를 잡고 있음 (통?): 놓고 다시 실행")
 
-    # 툴/TCP 는 수동 모드(0)에서만 설정됨. 가상 로봇은 pour_move 와 같은 가상용 TCP 를 등록해서 씀
-    tcp = TCP
-    dsr_set_mode(node, 0)
-    if not real:
-        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
-            while not c.wait_for_service(timeout_sec=2.0):
-                print(f"기다리는 중: {c.srv_name}", flush=True)
-        dr.del_tcp(TCP_SIM)
-        if dr.add_tcp(TCP_SIM, TCP_SIM_POS) != 0:
-            dsr_set_mode(node, 1)
-            raise RuntimeError(f"가상 로봇 TCP {TCP_SIM} 등록 실패")
-        tcp = TCP_SIM
-    for attempt in range(3):
-        failed = [n for n, ok in (("툴", dsr_set_tool(node, TOOL) == 0), ("TCP", dsr_set_tcp(node, tcp) == 0),
-                                  ("자동 모드", dsr_set_mode(node, 1) == 0)) if not ok]
-        if not failed:
-            break
-        print(f"   !! {', '.join(failed)} 설정 실패 -> 다시 시도 ({attempt + 1}/2)", flush=True)
-        time.sleep(1.0)
-        dsr_set_mode(node, 0)
-    else:
-        raise RuntimeError(f"{', '.join(failed)} 설정 실패")
+    set_tool_tcp(node, dr, real)
 
     # 관절값과 좌표가 서로 맞는지 확인 (TCP 가 다르면 여기서 걸림)
     grip_x, grip_j = LID_X, same_pose(LID_J)

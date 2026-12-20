@@ -41,7 +41,7 @@ import DR_init
 
 from labper import collision, pour_db, run_signal, settings
 from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
-                                 dsr_set_tcp, dsr_set_tool, r2, stop_robot)
+                                 dsr_set_tcp, dsr_set_tool, r2, set_tool_tcp, stop_robot, wait_ready)
 
 TOOL, TCP = settings.TOOL, settings.TCP
 TCP_SIM = settings.TCP_SIM
@@ -274,47 +274,11 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     from labper import link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
-    for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_set_current_tool,
-              dr._ros2_set_current_tcp, dr._ros2_movej, dr._ros2_movel, dr._ros2_fkin, dr._ros2_ikin,
-              dr._ros2_get_solution_space, dr._ros2_check_motion,
-              dr._ros2_get_current_posj, dr._ros2_get_current_posx):
-        while not c.wait_for_service(timeout_sec=2.0):
-            print(f"기다리는 중: {c.srv_name}", flush=True)
-    # 서비스가 막 연결된 직후 첫 응답이 틀릴 때가 있어 3 초 동안 다시 확인
-    for _ in range(15):
-        state = dr.get_robot_state()
-        if state == 1:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError(f"로봇이 대기 상태가 아님 (상태 {state}): 펜던트 확인")
-    real = dr.get_robot_system() == 0
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
     log.mode = "실제" if real else "가상"
 
-    # 툴/TCP 는 수동 모드(0)에서만 설정됨
-    tcp = TCP
-    dsr_set_mode(node, 0)
-    if not real:
-        # 가상 로봇: 그리퍼 길이를 넣은 TCP 를 (다시) 등록해서 사용
-        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
-            while not c.wait_for_service(timeout_sec=2.0):
-                print(f"기다리는 중: {c.srv_name}", flush=True)
-        dr.del_tcp(TCP_SIM)   # 이전 실행에서 등록한 것 정리 (없으면 실패해도 무시)
-        if dr.add_tcp(TCP_SIM, TCP_SIM_POS) != 0:
-            dsr_set_mode(node, 1)
-            raise RuntimeError(f"가상 로봇 TCP {TCP_SIM} 등록 실패")
-        tcp = TCP_SIM
-    # 컨트롤러가 막 켜진 직후에는 첫 설정이 실패할 때가 있어 최대 3번 시도
-    for attempt in range(3):
-        failed = [n for n, ok in (("툴", dsr_set_tool(node, TOOL) == 0), ("TCP", dsr_set_tcp(node, tcp) == 0),
-                                  ("자동 모드", dsr_set_mode(node, 1) == 0)) if not ok]
-        if not failed:
-            break
-        print(f"   !! {', '.join(failed)} 설정 실패 -> 다시 시도 ({attempt + 1}/2)", flush=True)
-        time.sleep(1.0)
-        dsr_set_mode(node, 0)
-    else:
-        raise RuntimeError(f"{', '.join(failed)} 설정 실패")
+    tcp = set_tool_tcp(node, dr, real)
     print(f"툴 {TOOL} / TCP {tcp}" + ("" if real else f" (가상 로봇 전용, 오프셋 {TCP_SIM_POS[:3]})"), flush=True)
 
     # 관절값과 좌표가 서로 맞는지 확인 (TCP 가 다르면 여기서 걸림)
@@ -391,40 +355,12 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     print("경로 검사 통과", flush=True)
     log.check_s = time.monotonic() - t_check
 
-    finish = Arm(node, dr).finish
+    arm = Arm(node, dr)
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
-    def arrived(check, msg):
-        # 도착 확인. 아직 움직이는 중이면 최대 3초 더 기다린 뒤 판단
-        t0 = time.monotonic()
-        while not check():
-            if dr.check_motion() != 0:
-                t0 = time.monotonic()   # 아직 움직이는 중이면 계속 기다림 (다시 보내면 동작이 끊김)
-            elif time.monotonic() - t0 > 3.0:
-                raise RuntimeError(msg)
-            time.sleep(0.1)
-
     def move(send, gap, tol, what):
-        # 이동 명령을 보내고 도착 확인. 이동이 알람 없이 목표 앞에서 끝나는 경우가 있음
-        # (가상 로봇: A 뒤 -> B 뒤 관절 이동이 매번 8.5° 앞, 직선 이동도 가끔 몇 mm 앞).
-        # 같은 목표를 다시 보내면 도착하므로, 정상 상태로 멈춰 있으면 최대 2번 다시 보냄
-        for attempt in range(3):
-            if attempt and log.cur:
-                log.cur["retry"] += 1
-            collision.check(node, dr, what)
-            if send() != 0:
-                raise RuntimeError(f"{what} 실패")
-            while not finish(what):   # 멈췄다가 복구했으면 같은 목표를 다시 보냄 (재시도 횟수에 안 셈)
-                if send() != 0:
-                    raise RuntimeError(f"{what} 실패")
-            try:
-                arrived(lambda: gap() <= tol, f"{what}: 목표에 도착하지 못함 (차이 {gap():.1f})")
-                return
-            except RuntimeError:
-                if attempt == 2:
-                    raise
-                print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
+        arm.go(send, gap, tol, what, log)
 
     def joint(target, vmax=None, free=False):
         vel, acc = (VEL_J, ACC_J) if vmax is None else (min(VEL_J, vmax), min(ACC_J, vmax))

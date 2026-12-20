@@ -150,3 +150,51 @@ def test_finish(press, monkeypatch, name):
     press.dr.get_robot_state = lambda: 3
     with pytest.raises(RuntimeError, match="이동 중 로봇이 멈춤"):
         getattr(press.arm, name)("이동")
+
+
+def test_override_restores_after_error():
+    """값 바꾸기는 with 안에서만. 오류가 나도 되돌리고, 없는 이름이면 아무것도 안 바꿈"""
+    m = NS(A=1, B=[2])
+    with pytest.raises(ValueError):
+        with robot_common.override(m, A=5, B=[6]):
+            assert (m.A, m.B) == (5, [6])
+            raise ValueError
+    assert (m.A, m.B) == (1, [2])
+    with pytest.raises(AttributeError):
+        with robot_common.override(m, A=5, TYPO=1):
+            pass
+    assert m.A == 1
+
+
+def ready_robot(monkeypatch, log, tool=(0,), system=0):
+    monkeypatch.setattr(robot_common, "time", NS(sleep=lambda s: None, monotonic=lambda: 0.0))
+    tool = list(tool)
+    monkeypatch.setattr(robot_common, "dsr_set_mode", lambda n, m: log.append(("모드", m)) or 0)
+    monkeypatch.setattr(robot_common, "dsr_set_tool", lambda n, t: tool.pop(0) if len(tool) > 1 else tool[0])
+    monkeypatch.setattr(robot_common, "dsr_set_tcp", lambda n, t: log.append(("TCP", t)) or 0)
+    return NS(get_robot_state=lambda: 5, get_robot_system=lambda: system, _ros2_movej=Cli("movej", log),
+              _ros2_config_create_tcp=Cli("c", log), _ros2_config_delete_tcp=Cli("d", log),
+              del_tcp=lambda n: 0, add_tcp=lambda n, p: log.append(("등록", n)) or 0)
+
+
+def test_set_tool_retries_then_stops(monkeypatch):
+    log = []
+    dr = ready_robot(monkeypatch, log, tool=(-1, 0))
+    assert robot_common.set_tool_tcp(None, dr, True) == robot_common.settings.TCP      # 첫 번째만 실패 -> 다시 해서 됨
+    assert [m for k, m in log if k == "모드"] == [0, 1, 0, 1]
+    with pytest.raises(RuntimeError, match="툴 설정 실패"):
+        robot_common.set_tool_tcp(None, ready_robot(monkeypatch, [], tool=(-1,)), True)
+    log.clear()
+    assert robot_common.set_tool_tcp(None, ready_robot(monkeypatch, log), False) == robot_common.settings.TCP_SIM
+    assert ("등록", robot_common.settings.TCP_SIM) in log
+
+
+def test_wait_ready_needs_standby(monkeypatch):
+    dr = ready_robot(monkeypatch, [])
+    with pytest.raises(RuntimeError, match="대기 상태가 아님"):
+        robot_common.wait_ready(dr, ("movej",))
+    dr.get_robot_state = lambda: 1
+    assert robot_common.wait_ready(dr, ("movej",)) is True
+    dr.get_robot_system = lambda: -1
+    with pytest.raises(RuntimeError, match="확인하지 못함"):
+        robot_common.wait_ready(dr, ("movej",))

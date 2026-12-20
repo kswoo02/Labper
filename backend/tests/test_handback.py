@@ -614,6 +614,10 @@ class SoftRobot:
 
     def __init__(self, drift=0.0, fail=False):
         self.calls, self.p, self.n, self.drift, self.fail = [], [564.67, -221.91, 153.0, 0, 0, 0], 0, drift, fail
+        self.crash, self.state = None, 1                  # crash: 다음 내려가기가 이 Z 에서 충돌로 멈춤
+
+    def get_robot_state(self):
+        return self.state
 
     def get_current_posx(self, ref):
         return list(self.p), 0
@@ -630,6 +634,8 @@ class SoftRobot:
     def amovel(self, pose, **kw):
         self.calls.append("down")
         self.n, self.p[2] = 12, 137.0
+        if self.crash:
+            self.n, self.p[2], self.crash, self.state = 3, self.crash, None, 5
         return -1 if self.fail else 0
 
     def check_motion(self):
@@ -637,7 +643,7 @@ class SoftRobot:
         return 2 if self.n else 0
 
 
-def soft_io(monkeypatch, robot):
+def soft_io(monkeypatch, robot, line=None):
     pytest.importorskip("DR_common2")
     pytest.importorskip("dsr_msgs2.srv")
     import sys
@@ -650,7 +656,7 @@ def soft_io(monkeypatch, robot):
                            call_async=lambda r: robot.calls.append("halt"))
     node = SimpleNamespace(create_client=lambda *a: stop)
     rg = SimpleNamespace(status=lambda: Gripper.GRIPPED)
-    return handover.make_io(node, robot, True, rg, None, None, None, None, lambda: [0.0, 0.0, 0.0], P0, {}, {})
+    return handover.make_io(node, robot, True, rg, None, line, None, None, lambda: [0.0, 0.0, 0.0], P0, {}, {})
 
 
 def test_compliance_is_always_released(monkeypatch):
@@ -669,6 +675,35 @@ def test_compliance_is_always_released(monkeypatch):
     r = SoftRobot()
     soft_io(monkeypatch, r).descend(pose, 8.0, 15.0)               # 책상에 세울 때는 순응제어를 안 켬
     assert "soft" not in r.calls
+
+
+def crash_io(monkeypatch, r, z):
+    """한 번 충돌로 멈추는 로봇. 복구(recover)는 사람이 확인한 것으로 치고 순서만 적음"""
+    from labper import collision
+    io = soft_io(monkeypatch, r, line=lambda p, v: (r.calls.append(("line", p[2])), r.p.__setitem__(2, p[2])))
+    r.crash = z
+
+    def recover(*a):
+        r.calls.append("recover")
+        r.state = 1
+    monkeypatch.setattr(collision, "recover", recover)
+    return io
+
+
+def test_crash_while_seating_is_not_pressed_again(monkeypatch):
+    """12-20: 받침에 넣다 충돌로 멈추면 걸린 것으로 봄. 멈춘 동안은 명령을 안 보내고, 복구한 뒤 순응제어를 끔. 더 누르지 않음"""
+    r = SoftRobot()
+    io = crash_io(monkeypatch, r, 145.0)
+    assert io.descend([564.67, -221.91, 111.0, 90.0, 90.0, 90.0], 15.0, soft=True) == (145.0, True)
+    assert r.calls == ["soft", "down", "recover", "release"] and io.side is None
+
+
+def test_crash_in_the_air_is_not_taken_as_table(monkeypatch):
+    """12-20: 책상으로 내려가다 충돌로 멈추면 (공중일 수 있음) 닿았다고 안 보고, 출발 높이로 올라가 다시 내려감"""
+    r = SoftRobot()
+    io = crash_io(monkeypatch, r, 145.0)
+    assert io.descend([564.67, -221.91, 111.0, 90.0, 90.0, 90.0], 8.0, 15.0) == (137.0, False)
+    assert r.calls == ["down", "recover", ("line", 153.0), "down"]
 
 
 def test_take_option():

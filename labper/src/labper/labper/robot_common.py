@@ -88,6 +88,63 @@ def stop_robot(node):
     print("!! 정지를 확인하지 못함: 비상정지 버튼을 누르세요 !!", flush=True)
 
 
+def wait_ready(dr, names):
+    """names 의 서비스(dr._ros2_이름)가 모두 켜지고 로봇이 대기 상태가 되기를 기다림. 대기가 아니면 RuntimeError. 실제 로봇이면 True"""
+    for c in [getattr(dr, "_ros2_" + n) for n in names]:
+        while not c.wait_for_service(timeout_sec=2.0):
+            print(f"기다리는 중: {c.srv_name}", flush=True)
+    # 서비스가 막 연결된 직후 첫 응답이 틀릴 때가 있어 3 초 동안 다시 확인
+    for _ in range(15):
+        state = dr.get_robot_state()
+        if state == 1:
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError(f"로봇이 대기 상태가 아님 (상태 {state}): 펜던트 확인")
+    system = dr.get_robot_system()
+    if system not in (0, 1):
+        raise RuntimeError("실제 로봇인지 가상 로봇인지 확인하지 못함")
+    return system == 0
+
+
+def set_tool_tcp(node, dr, real):
+    """툴·TCP 를 정하고 자동 모드로. 쓴 TCP 이름을 돌려줌. 가상 로봇은 그리퍼 길이를 넣은 TCP 를 (다시) 등록해서 씀"""
+    tcp = settings.TCP
+    dsr_set_mode(node, 0)                    # 툴/TCP 는 수동 모드(0)에서만 설정됨
+    if not real:
+        tcp = settings.TCP_SIM
+        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
+            while not c.wait_for_service(timeout_sec=2.0):
+                print(f"기다리는 중: {c.srv_name}", flush=True)
+        dr.del_tcp(tcp)                      # 이전 실행에서 등록한 것 정리 (없으면 실패해도 무시)
+        if dr.add_tcp(tcp, settings.TCP_SIM_POS) != 0:
+            dsr_set_mode(node, 1)
+            raise RuntimeError(f"가상 로봇 TCP {tcp} 등록 실패")
+    # 컨트롤러가 막 켜진 직후에는 첫 설정이 실패할 때가 있어 최대 3번 시도
+    for attempt in range(3):
+        failed = [n for n, ok in (("툴", dsr_set_tool(node, settings.TOOL) == 0), ("TCP", dsr_set_tcp(node, tcp) == 0),
+                                  ("자동 모드", dsr_set_mode(node, 1) == 0)) if not ok]
+        if not failed:
+            return tcp
+        print(f"   !! {', '.join(failed)} 설정 실패 -> 다시 시도 ({attempt + 1}/2)", flush=True)
+        time.sleep(1.0)
+        dsr_set_mode(node, 0)
+    raise RuntimeError(f"{', '.join(failed)} 설정 실패")
+
+
+@contextlib.contextmanager
+def override(module, **values):
+    """with 안에서만 module 의 설정 값을 바꿈. 오류가 나도 끝나면 원래 값으로 되돌림"""
+    keep = {n: getattr(module, n) for n in values}       # 없는 이름이면 여기서 오류 (잘못 적은 것)
+    try:
+        for n, v in values.items():
+            setattr(module, n, v)
+        yield
+    finally:
+        for n, v in keep.items():
+            setattr(module, n, v)
+
+
 class Arm:
     """움직이는 중의 정지, 힘 읽기, 이동 끝 기다리기, 순응제어. 단계마다 따로 있던 것을 합침 (2026-12-20, 동작은 그대로)
     poll: 멈췄는지 묻는 간격 (s), rest_gap: 힘 평균을 낼 때 읽는 사이에 쉬는 시간 (s). 단계마다 쓰던 값을 그대로 넘김"""
@@ -168,6 +225,33 @@ class Arm:
         if dr.get_robot_state() != 1:
             raise RuntimeError(f"{what} 중 로봇이 멈춤: 펜던트 알람 확인")
         return True
+
+    def go(self, send, gap, tol, what, log=None, retry=True):
+        """이동 명령(send)을 보내고 도착을 확인함. gap: 목표와의 차이를 재는 함수, tol: 허용. log.cur 가 있으면 다시 보낸 횟수를 적음
+        이동이 알람 없이 목표 앞에서 끝나는 경우가 있음 (가상 로봇: A 뒤 -> B 뒤 관절 이동이 매번 8.5° 앞, 직선 이동도 가끔 몇 mm 앞).
+        같은 목표를 다시 보내면 도착하므로, 정상 상태로 멈춰 있으면 최대 2번 다시 보냄 (retry=False 면 안 보냄)"""
+        dr = self.dr
+        for attempt in range(3):
+            if attempt and log is not None and log.cur:
+                log.cur["retry"] += 1
+            collision.check(self.node, dr, what)
+            if send() != 0:
+                raise RuntimeError(f"{what} 실패")
+            while not self.finish(what):         # 멈췄다가 복구했으면 같은 목표를 다시 보냄 (재시도 횟수에 안 셈)
+                if send() != 0:
+                    raise RuntimeError(f"{what} 실패")
+            t0 = time.monotonic()
+            while gap() > tol:
+                if dr.check_motion() != 0:
+                    t0 = time.monotonic()        # 아직 움직이는 중이면 계속 기다림 (다시 보내면 동작이 끊김)
+                elif time.monotonic() - t0 > 3.0:
+                    break
+                time.sleep(0.1)
+            else:
+                return
+            if attempt == 2 or not retry:
+                raise RuntimeError(f"{what}: 목표에 도착하지 못함 (차이 {gap():.1f})")
+            print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
 
     def finish_lid(self, what):
         """finish 와 같은 일. 뚜껑 열기·닫기가 써 온 기다리는 방식 (출발을 따로 기다리지 않고, moving 이 끝날 때까지)"""

@@ -50,7 +50,6 @@
 # ============================================================
 import datetime
 import builtins
-import contextlib
 import os
 import re
 import sys
@@ -63,7 +62,7 @@ import DR_init
 from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, settings, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import RunLog
-from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
+from labper.robot_common import ROBOT_ID, append_csv, override, r2, stop_robot
 
 
 # --- 좌표 시험: 줄 앞의 # 을 지우고 값을 바꾸면 이 파일에서만 바뀜 (지금 적힌 값 = 원래 값) ---
@@ -102,18 +101,10 @@ def choose_lid(chosen, want):
     return want or (None if "open" in chosen else saved_lid()) or "23"
 
 
-@contextlib.contextmanager
 def lid_place(module):
     """lid_open / lid_close 의 뚜껑 놓는 자리를 이 안에서만 바꿈 (걸레질도 lid_close 의 옛 값을 기준 자세로 써서 되돌려야 함)"""
-    names = ("PLACE_X", "PLACE_J", "PLACE_BACK", "PLACE_HIGH")
-    keep = [getattr(module, n) for n in names]
-    for n, v in zip(names, LID_PLACES[lid_at[0]]):
-        setattr(module, n, list(v) if isinstance(v, list) else v)
-    try:
-        yield
-    finally:
-        for n, v in zip(names, keep):
-            setattr(module, n, v)
+    x, j, back, high = LID_PLACES[lid_at[0]]
+    return override(module, PLACE_X=list(x), PLACE_J=list(j), PLACE_BACK=back, PLACE_HIGH=high)
 
 
 def open_lid(node, auto, log, short=False):
@@ -123,12 +114,11 @@ def open_lid(node, auto, log, short=False):
         from labper import lid_open
     except ImportError:
         raise RuntimeError("labper 패키지를 못 찾음: source ~/ws_cobot_pjt/R_D2/labper/install/setup.bash")
-    lid_open.BODIES = {}
     run_signal.phase("open 뚜껑 열고 내려놓기")    # lid_open 은 자기 단계 신호를 내지 않음
     os.makedirs(pour_move.LOG_DIR, exist_ok=True)
     with open(LID_FILE, "w") as f:                # 놓기 전에 적음 (놓은 뒤 멈춰도 남게)
         f.write(lid_at[0])
-    with lid_place(lid_open):
+    with lid_place(lid_open), override(lid_open, BODIES={}):
         lid_open.run(node, 1, auto, None, 1.0, None, short=short)
 
 

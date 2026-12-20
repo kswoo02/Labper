@@ -20,7 +20,6 @@
 # [기록] logs/cup_pour6.csv (붓기마다 한 줄: 컵에 있던 양, 각도, 나온 양. 다음 실행부터 각도를 고치는 데 씀), logs/cup_steps.csv (단계), logs/cup_force.csv (기울이는 중 Fz), 화면 내용은 run_logs/
 #        pour.db 의 cup_pours: cup_pour6.csv 와 같은 줄 (통합 full_process 의 컵 붓기도)
 # ============================================================
-import contextlib
 import csv
 import math
 import os
@@ -35,7 +34,7 @@ import DR_init
 from labper import collision, link, pour_db, pour_move, run_signal, settings
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROT_TOL, RunLog, pos_gap, rot_gap, rot_zyz
-from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
+from labper.robot_common import ROBOT_ID, append_csv, override, r2, stop_robot
 
 EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (g). 저울 값에서 뺌
 
@@ -632,27 +631,18 @@ def new_state(**kw):
     return {"est": 0.0, "n": 0, "deep": 0.0, "pick": FIRST, "gain": 0.0, "why": "", **kw}
 
 
-@contextlib.contextmanager
 def cup_coords(lift=None):
     """pour_move 의 잡는 좌표·붓는 좌표·힘을 이 안에서만 컵 값으로 바꿈 (cup_pour 와 통합 실행이 같이 씀). 끝나면 되돌림
     lift: 드는 높이도 바꿀 때 (통합 실행)"""
-    names = ("B_X", "C_X", "PUT_X", "NEAR_UP", "A_DOWN", "POUR_X", "POUR_ABOVE", "GRIP_FORCE", "LIFT")
-    keep = {n: getattr(pour_move, n) for n in names}
     pour = stand(YAW, GRIP_TO_LIP)
-    try:
-        pour_move.B_X = pour_move.at(keep["B_X"], 0, 0, -GRIP_DOWN)
-        pour_move.C_X = keep["C_X"][:2] + [pour_move.A_X[2] - GRIP_DOWN + C_HIGHER] + keep["C_X"][3:]
-        pour_move.PUT_X = {"C": pour_move.at(pour_move.C_X, C_PUT_DX)} if C_PUT_DX else {}
-        pour_move.A_DOWN = GRIP_DOWN
-        pour_move.NEAR_UP = 80.0            # 컵 입구는 잡는 곳보다 45 mm 위
-        pour_move.POUR_X, pour_move.POUR_ABOVE = list(pour), list(pour)   # 위에 들르지 않고 든 자리에서 붓는 위치로 바로 감 (12-15 사용자)
-        pour_move.GRIP_FORCE = GRIP_N
-        if lift is not None:
-            pour_move.LIFT = lift
-        yield
-    finally:
-        for n, v in keep.items():
-            setattr(pour_move, n, v)
+    c_x = pour_move.C_X[:2] + [pour_move.A_X[2] - GRIP_DOWN + C_HIGHER] + pour_move.C_X[3:]
+    return override(
+        pour_move,
+        B_X=pour_move.at(pour_move.B_X, 0, 0, -GRIP_DOWN), C_X=c_x, PUT_X={"C": pour_move.at(c_x, C_PUT_DX)} if C_PUT_DX else {},
+        A_DOWN=GRIP_DOWN,
+        NEAR_UP=80.0,                                    # 컵 입구는 잡는 곳보다 45 mm 위
+        POUR_X=list(pour), POUR_ABOVE=list(pour),        # 위에 들르지 않고 든 자리에서 붓는 위치로 바로 감 (12-15 사용자)
+        GRIP_FORCE=GRIP_N, LIFT=pour_move.LIFT if lift is None else lift)
 
 
 def full_coords():

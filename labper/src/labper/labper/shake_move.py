@@ -34,9 +34,9 @@ from labper import collision, run_signal, settings
 
 from labper.pour_move import (A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
                               OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X,
-                              MOUTH_Z, SLOW, START_J, STEP_JUMP, TCP, TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper,
+                              MOUTH_Z, SLOW, START_J, STEP_JUMP, TOOL, VEL_J, WRIST_MIN, Gripper,
                               RunLog, at, feel, pos_gap, rot_gap, rot_zyz)
-from labper.robot_common import ROBOT_ID, Arm, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
+from labper.robot_common import ROBOT_ID, Arm, append_csv, r2, set_tool_tcp, stop_robot, wait_ready
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
 # A/B 처럼 -X 쪽 50 mm 앞에서 밀고 들어가면 몸통에 가까워 J3 136° (실제 로봇 한계 넘음).
@@ -104,44 +104,11 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     from labper import link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
 
-    for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_set_current_tool,
-              dr._ros2_set_current_tcp, dr._ros2_movej, dr._ros2_movel,
-              dr._ros2_fkin, dr._ros2_ikin, dr._ros2_get_solution_space, dr._ros2_check_motion,
-              dr._ros2_get_current_posj, dr._ros2_get_current_posx):
-        while not c.wait_for_service(timeout_sec=2.0):
-            print(f"기다리는 중: {c.srv_name}", flush=True)
-    for _ in range(15):
-        state = dr.get_robot_state()
-        if state == 1:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError(f"로봇이 대기 상태가 아님 (상태 {state}): 펜던트 확인")
-    real = dr.get_robot_system() == 0
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
     log.mode = "실제" if real else "가상"
 
-    # 툴/TCP 는 수동 모드(0)에서만 설정됨
-    tcp = TCP
-    dsr_set_mode(node, 0)
-    if not real:
-        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
-            while not c.wait_for_service(timeout_sec=2.0):
-                print(f"기다리는 중: {c.srv_name}", flush=True)
-        dr.del_tcp(TCP_SIM)
-        if dr.add_tcp(TCP_SIM, TCP_SIM_POS) != 0:
-            dsr_set_mode(node, 1)
-            raise RuntimeError(f"가상 로봇 TCP {TCP_SIM} 등록 실패")
-        tcp = TCP_SIM
-    for attempt in range(3):
-        failed = [n for n, ok in (("툴", dsr_set_tool(node, TOOL) == 0), ("TCP", dsr_set_tcp(node, tcp) == 0),
-                                  ("자동 모드", dsr_set_mode(node, 1) == 0)) if not ok]
-        if not failed:
-            break
-        print(f"   !! {', '.join(failed)} 설정 실패 -> 다시 시도 ({attempt + 1}/2)", flush=True)
-        time.sleep(1.0)
-        dsr_set_mode(node, 0)
-    else:
-        raise RuntimeError(f"{', '.join(failed)} 설정 실패")
+    tcp = set_tool_tcp(node, dr, real)
     print(f"툴 {TOOL} / TCP {tcp}", flush=True)
 
     f = dr.fkin(posj(A_J), dr.DR_BASE)
@@ -288,36 +255,12 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
           flush=True)
 
     # --- 움직이는 함수 (pour_move 와 같음) ---
-    finish = Arm(node, dr).finish
+    arm = Arm(node, dr)
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
-    def arrived(check, msg):
-        t0 = time.monotonic()
-        while not check():
-            if dr.check_motion() != 0:
-                t0 = time.monotonic()
-            elif time.monotonic() - t0 > 3.0:
-                raise RuntimeError(msg)
-            time.sleep(0.1)
-
     def move(send, gap, tol, what, retry=True):
-        for attempt in range(3 if retry else 1):
-            if attempt and log.cur:
-                log.cur["retry"] += 1
-            collision.check(node, dr, what)
-            if send() != 0:
-                raise RuntimeError(f"{what} 실패")
-            while not finish(what):   # 멈췄다가 복구했으면 같은 목표를 다시 보냄 (재시도 횟수에 안 셈)
-                if send() != 0:
-                    raise RuntimeError(f"{what} 실패")
-            try:
-                arrived(lambda: gap() <= tol, f"{what}: 목표에 도착하지 못함 (차이 {gap():.1f})")
-                return
-            except RuntimeError:
-                if attempt == 2 or not retry:
-                    raise
-                print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
+        arm.go(send, gap, tol, what, log, retry)
 
     def now_j():
         return [float(v) for v in dr.get_current_posj()]

@@ -549,55 +549,22 @@ def run(node, auto, log, groups, opt, out):
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     from labper.pour_move import (ACC_J, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                  POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP, TCP, TCP_SIM,
+                                  POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP,
                                   TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap)
-    from labper.robot_common import append_csv, dsr_set_mode, dsr_set_tcp, dsr_set_tool
+    from labper.robot_common import append_csv, dsr_set_mode, dsr_set_tcp, set_tool_tcp, wait_ready
     from labper.lid_close import PLACE_J, PLACE_X
     from labper import collision, link
     link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)
     dry, press, vel = opt["dry"], opt["press"], opt["vel"]
     wacc = max(vel * WIPE_ACC_K, WIPE_ACC_MIN)
 
-    for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_set_current_tool,
-              dr._ros2_set_current_tcp, dr._ros2_movej, dr._ros2_movel, dr._ros2_fkin, dr._ros2_ikin,
-              dr._ros2_get_solution_space, dr._ros2_check_motion,
-              dr._ros2_get_current_posj, dr._ros2_get_current_posx):
-        while not c.wait_for_service(timeout_sec=2.0):
-            print(f"기다리는 중: {c.srv_name}", flush=True)
-    for _ in range(15):
-        state = dr.get_robot_state()
-        if state == 1:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError(f"로봇이 대기 상태가 아님 (상태 {state}): 펜던트 확인")
-    real = dr.get_robot_system() == 0
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
     log.mode = "실제" if real else "가상"
     out["real"] = real
     touch_on = real and not dry                            # 힘·그리퍼를 쓰는지
 
-    # 툴/TCP (pour_move 와 같음)
-    tcp = TCP
-    dsr_set_mode(node, 0)
-    if not real:
-        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
-            while not c.wait_for_service(timeout_sec=2.0):
-                print(f"기다리는 중: {c.srv_name}", flush=True)
-        dr.del_tcp(TCP_SIM)
-        if dr.add_tcp(TCP_SIM, TCP_SIM_POS) != 0:
-            dsr_set_mode(node, 1)
-            raise RuntimeError(f"가상 로봇 TCP {TCP_SIM} 등록 실패")
-        tcp = TCP_SIM
-    for attempt in range(3):
-        failed = [k for k, ok in (("툴", dsr_set_tool(node, TOOL) == 0), ("TCP", dsr_set_tcp(node, tcp) == 0),
-                                  ("자동 모드", dsr_set_mode(node, 1) == 0)) if not ok]
-        if not failed:
-            break
-        print(f"   !! {', '.join(failed)} 설정 실패 -> 다시 시도 ({attempt + 1}/2)", flush=True)
-        time.sleep(1.0)
-        dsr_set_mode(node, 0)
-    else:
-        raise RuntimeError(f"{', '.join(failed)} 설정 실패")
+    tcp = set_tool_tcp(node, dr, real)
     print(f"툴 {TOOL} / TCP {tcp}", flush=True)
     gap = pos_gap(dr.fkin(posj(PLACE_J), dr.DR_BASE), PLACE_X)
     if gap > (5.0 if real else 10.0):                     # 실제 5 mm: PLACE_J 가 12-16 부터 계산값이라 실제 로봇에서 2.9 mm 차이 (lid_open, lid_close 의 허용과 같게). 가상 로봇 TCP 는 역산한 근사값이라 몇 mm 어긋남 (pour_move 의 SIM 허용과 같은 이유)
@@ -762,30 +729,10 @@ def run(node, auto, log, groups, opt, out):
 
     from labper.robot_common import Arm
     arm = Arm(node, dr, rest_gap=0.1)
-    where, finish = arm.where, arm.finish
+    where = arm.where
 
     def move(send, gap_fn, tol, what):
-        for attempt in range(3):
-            if attempt and log.cur:
-                log.cur["retry"] += 1
-            collision.check(node, dr, what)
-            if send() != 0:
-                raise RuntimeError(f"{what} 실패")
-            while not finish(what):                     # 멈췄다가 복구했으면 같은 목표를 다시 보냄 (재시도 횟수에 안 셈)
-                if send() != 0:
-                    raise RuntimeError(f"{what} 실패")
-            t0 = time.monotonic()
-            while gap_fn() > tol:
-                if dr.check_motion() != 0:
-                    t0 = time.monotonic()
-                elif time.monotonic() - t0 > 3.0:
-                    break
-                time.sleep(0.1)
-            else:
-                return
-            if attempt == 2:
-                raise RuntimeError(f"{what}: 목표에 도착하지 못함 (차이 {gap_fn():.1f})")
-            print(f"   !! 목표 {gap_fn():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄 ({attempt + 1}/2)", flush=True)
+        arm.go(send, gap_fn, tol, what, log)
 
     def joint(target):
         move(lambda: dr.amovej(posj(target), vel=VEL_J, acc=ACC_J),

@@ -50,7 +50,6 @@
 # [기록] 화면 run_logs/, 한 번에 한 줄 logs/handover_runs.csv
 # ============================================================
 import os
-import contextlib
 import math
 import random
 import sys
@@ -256,12 +255,12 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     import rclpy
-    from labper import collision, link, run_signal
+    from labper import link, run_signal
     from labper.pour_move import (A_J, ACC_J, FAST, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                  POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP, TCP,
-                                  TCP_SIM, TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap, rot_zyz, at,
+                                  POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP,
+                                  VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap, rot_zyz, at,
                                   LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
-    from labper.robot_common import dsr_set_mode, dsr_set_tcp, dsr_set_tool
+    from labper.robot_common import Arm, set_tool_tcp, wait_ready
     from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
     # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
     k_sp = P["speed"] / 100.0
@@ -283,18 +282,9 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         P = dict(P, take_s=0.0)                            # 가져갈 통이 없음
     link.guard(node, dr)
 
-    for c in (dr._ros2_get_robot_state, dr._ros2_get_robot_system, dr._ros2_movej, dr._ros2_movel, dr._ros2_fkin,
-              dr._ros2_ikin, dr._ros2_get_solution_space, dr._ros2_check_motion, dr._ros2_get_current_posj,
-              dr._ros2_get_current_posx, dr._ros2_task_compliance_ctrl, dr._ros2_release_compliance_ctrl):
-        while not c.wait_for_service(timeout_sec=2.0):
-            print(f"기다리는 중: {c.srv_name}", flush=True)
-    for _ in range(15):
-        if dr.get_robot_state() == 1:
-            break
-        time.sleep(0.2)
-    else:
-        raise RuntimeError("로봇이 대기 상태가 아님: 펜던트 확인")
-    real = dr.get_robot_system() == 0
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "movej", "movel", "fkin", "ikin", "get_solution_space",
+                           "check_motion", "get_current_posj", "get_current_posx", "task_compliance_ctrl",
+                           "release_compliance_ctrl"))
     mode = "실제" if real else "가상"
     print(f"로봇: {mode}", flush=True)
 
@@ -311,19 +301,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
             raise RuntimeError(f"통을 잡고 있지 않음 (폭 {w:.1f} mm, 잡음 표시 {bool(st & Gripper.GRIPPED)})")
         held_w[0] = w
 
-    tcp = TCP
-    dsr_set_mode(node, 0)
-    if not real:
-        for c in (dr._ros2_config_create_tcp, dr._ros2_config_delete_tcp):
-            while not c.wait_for_service(timeout_sec=2.0):
-                print(f"기다리는 중: {c.srv_name}", flush=True)
-        dr.del_tcp(TCP_SIM)
-        if dr.add_tcp(TCP_SIM, TCP_SIM_POS) != 0:
-            dsr_set_mode(node, 1)
-            raise RuntimeError(f"가상 로봇 TCP {TCP_SIM} 등록 실패")
-        tcp = TCP_SIM
-    if dsr_set_tool(node, TOOL) != 0 or dsr_set_tcp(node, tcp) != 0 or dsr_set_mode(node, 1) != 0:
-        raise RuntimeError("툴/TCP/자동 모드 설정 실패")
+    set_tool_tcp(node, dr, real)
 
     sim_grip = None
     if not real:
@@ -613,29 +591,7 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     # --- 움직이기 (충돌로 멈추면 collision 이 복구한 뒤 같은 목표로 다시) ---
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
-    from labper.robot_common import Arm
-    finish = Arm(node, dr).finish
-
-    def move(send, gap, tol, what):
-        for attempt in range(3):
-            collision.check(node, dr, what)
-            if send() != 0:
-                raise RuntimeError(f"{what} 실패")
-            while not finish(what):
-                if send() != 0:
-                    raise RuntimeError(f"{what} 실패")
-            t0 = time.monotonic()
-            while gap() > tol:
-                if dr.check_motion() != 0:
-                    t0 = time.monotonic()
-                elif time.monotonic() - t0 > 3.0:
-                    break
-                time.sleep(0.1)
-            else:
-                return
-            if attempt == 2:
-                raise RuntimeError(f"{what}: 목표에 도착하지 못함 (차이 {gap():.1f})")
-            print(f"   !! 목표 {gap():.1f} 앞에서 멈춤 -> 같은 목표로 다시 보냄", flush=True)
+    move = Arm(node, dr).go
 
     def joint(target, free=False):
         vj, aj = (FREE_J, FREE_A) if free else (VEL_J, ACC_J)
@@ -923,7 +879,7 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
     import os
     from types import SimpleNamespace
     from DR_common2 import posx
-    from labper import run_signal
+    from labper import collision, run_signal
     from labper.pour_move import GRIP_FORCE, OPEN_FORCE, SIM_MISSING, Gripper
 
     def pos():
@@ -941,42 +897,46 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
     if real:
         arm.ready()
 
-    @contextlib.contextmanager
-    def compliant():
-        """with 안에서만 순응제어 (바닥 기준, lid_close 의 soft 와 같음). 오류나 Ctrl+C 여도 나갈 때 반드시 끔"""
-        released = False
-        try:
+    def descend(pose, stop_n, v=None, soft=False):
+        """soft: 순응제어로 (받침에 넣을 때). 멈춘 자리는 순응제어를 끄기 전에 잼 -> (멈춘 Z, 닿아서 멈췄나)
+        12-20: 충돌 등으로 제어기가 로봇을 세우면 전에는 끝까지 내려간 것으로 봤음. 이제 사람 확인을 받아 복구한 뒤
+        받침: 걸린 것으로 돌려줌 (들어간 깊이로 판단해, 모자라면 위로 올라가 다시 넣음. 걸린 자리에서 더 누르지 않음)
+        그 밖 (책상 등): 공중에서 멈춘 것일 수 있어 닿았다고 안 봄. 출발 높이로 올라가 다시 내려감"""
+        io.side = None
+        if not real:
+            return go_down(pose, stop_n, v)
+        what = "힘을 보며 내려가기"
+        if not soft:
             p0 = pos()
-            if dr.task_compliance_ctrl(SEAT_STIFF, 0.5) != 0:
-                raise RuntimeError("순응제어를 켜지 못함: 통을 잡은 채 멈춤")
-            time.sleep(0.6)
+            return collision.step(node, dr, what, lambda: go_down(pose, stop_n, v), after=lambda: line(p0, P["down_v"]))
+        collision.check(node, dr, what)
+        try:
+            return soft_down(pose, stop_n, v)
+        except RuntimeError as e:
+            if not collision.stopped(dr):
+                raise
+            print(f"   ({e})", flush=True)
+            collision.recover(node, dr, what)
+            dr.release_compliance_ctrl()                         # 멈춘 동안 못 끈 것. 복구하며 이미 꺼졌으면 실패해도 됨
+            time.sleep(0.3)
+            if not rg.status() & Gripper.GRIPPED:
+                raise RuntimeError("내려가다 통을 놓침") from None
+            io.side = None
+            return pos()[2], True
+
+    def soft_down(pose, stop_n, v):
+        p0 = pos()
+        with arm.soft(SEAT_STIFF):
             p = pos()
             print(f"   순응제어 켬: 옆으로 X {p[0] - p0[0]:+.1f}, Y {p[1] - p0[1]:+.1f}, 위아래 {p[2] - p0[2]:+.1f} mm 움직임", flush=True)
             if math.dist(p[:3], p0[:3]) > SOFT_DRIFT:
                 raise RuntimeError(f"순응제어를 켜자 {math.dist(p[:3], p0[:3]):.1f} mm 밀림: 통을 잡은 채 멈춤")
-            yield
-        finally:
-            try:
-                halt()
-            finally:
-                time.sleep(0.4)
-                released = dr.release_compliance_ctrl() == 0
-                time.sleep(0.3)
-                if not released:
-                    print("!! 순응제어를 끄지 못함: 펜던트 확인 !!", flush=True)
-        if not released:
-            raise RuntimeError("순응제어를 끄지 못해 잡은 채 멈춤")
-
-    def descend(pose, stop_n, v=None, soft=False):
-        """soft: 순응제어로 (받침에 넣을 때). 멈춘 자리는 순응제어를 끄기 전에 잼"""
-        io.side = None
-        if not (real and soft):
-            return go_down(pose, stop_n, v)
-        with compliant():
             z, hit = go_down(pose, stop_n, v)
             p = pos()
             io.side = (p[0] - pose[0], p[1] - pose[1])
             print(f"   목표와 옆으로 X {p[0] - pose[0]:+.1f}, Y {p[1] - pose[1]:+.1f} mm 에서 끝남", flush=True)
+        if collision.stopped(dr):                                # 끄는 사이에 멈춤: 순응제어가 남아 있음
+            raise RuntimeError("순응제어를 끄는 중 로봇이 멈춤")
         return z, hit
 
     def go_down(pose, stop_n, v=None):
@@ -1017,6 +977,8 @@ def make_io(node, dr, real, rg, sim_width, line, carry, step, force3, P, speeds,
                 halt()
                 raise RuntimeError("내려가기가 60 초 안에 안 끝남")
             time.sleep(0.1)
+        if not hit and collision.stopped(dr):                    # 제어기가 세운 것: 다 내려간 것으로 보면 안 됨
+            raise RuntimeError("내려가는 중 로봇이 멈춤")
         if not rg.status() & Gripper.GRIPPED:
             raise RuntimeError("내려가다 통을 놓침")
         return pos()[2], hit
