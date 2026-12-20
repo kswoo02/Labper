@@ -3,8 +3,7 @@
 # lid_close: 뚜껑 놓는 곳(PLACE_X)에 놓아 둔 뚜껑을 잡아 빈 통 위로 가져가 내려놓고,
 #            윗부분을 톡톡 눌러 바로 앉힌 뒤 다시 잡고, 순응제어로 살짝 누르며 오른쪽으로 돌려 잠금
 #            -> 그리퍼 열고 위로 올라감
-# (labper 의 lid_open go=close 를 그대로 옮긴 것. labper 에서 가져오던 시작좌표, TCP, 그리퍼, 정지 명령은
-#  pour_move 것을 쓰고, 위로 빠질 때 팔꿈치 검사(key_move) 대신 ikin 으로 갈 수 있는지 확인함)
+# (lid_open 과 같은 동작은 lid_common.py 에 있음. 위로 빠질 때는 팔꿈치 검사(key_move) 대신 ikin 으로 갈 수 있는지 확인함)
 # !! 로봇과 그리퍼가 움직임. 비상정지 버튼에 손을 두고 실행할 것 !!
 #
 # [실행] (준비는 pour_move 와 같음)
@@ -26,6 +25,7 @@ import DR_init
 
 from labper import collision, run_signal, settings
 
+from labper.lid_common import arrive, holder, lowerer, same_pose, soft_gripper, solver, spun, turner
 from labper.pour_move import OPEN_FORCE, START_J, RunLog
 from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, open_wide, r2, set_tool_tcp, stop_robot, wait_ready
 
@@ -70,24 +70,16 @@ DROP_MAX, RISE_MAX = settings.LID.DROP_MAX, settings.LID.RISE_MAX
 POLL = settings.LID.POLL
 
 # --- 그 밖의 값 (lid_open 과 같음) ---
-TURN = settings.LID.TURN
 OPEN_STIFF = settings.LID.OPEN_STIFF
-SHIFT_MAX = settings.LID.SHIFT_MAX
 LID_CLOSE = settings.LID.LID_CLOSE
-GRIP_TRY = settings.LID.GRIP_TRY
-HOLD_GAP = settings.LID.HOLD_GAP
 DOWN_STIFF = settings.LID.DOWN_STIFF
-DOWN_VEL, DOWN_N, DOWN_GAP = settings.LID.DOWN_VEL, settings.LID.DOWN_N, settings.LID.DOWN_GAP
 OPEN_WIDTH = settings.LID.OPEN_WIDTH
 VIA_BACK, VIA_UP = settings.LID.VIA_BACK, settings.LID.VIA_UP
 VEL_J, ACC_J = settings.LID.VEL_J, settings.LID.ACC_J
 FAST, SLOW = settings.LID.FAST, settings.LID.SLOW
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
-# 뚜껑을 잡고 돌릴 때의 직선 속도·가속도. full_fast 가 SLOW, ACC_J 를 올려도 돌리기는 그대로
-TURN_LINE, TURN_ACC = SLOW, ACC_J
 SPEED_MAX, SLOW_MAX = settings.LID.SPEED_MAX, settings.LID.SLOW_MAX
-J3_MAX = settings.LID.J3_MAX
 J3_MIN = 15.0  # 팔꿈치가 다 펴지면(J3 0도) 특이점 구역이라 제어기가 직선 이동을 중간에 멈춤 -> 이만큼은 굽힌 채로
 MAX_GAP = settings.LID.MAX_GAP
 J5_MIN = 14.0          # 누운 그리퍼로 똑바로 올라갈 때 손목(J5)이 이보다 펴지면 특이점 근처라 직선 이동이 목표 앞에서 멈춤 (12-16 14:56 C 자리 위 Z 500: 계산 10°)
@@ -106,15 +98,6 @@ def upright(x):
     """좌표 x 에서 위치(X Y Z)와 손목 방향은 그대로 두고 그리퍼만 똑바로 아래로 세움 (B = ±180).
     12-17 사용자: 잡는 좌표는 맞는데 그리퍼가 기울어 뚜껑이 삐뚤어짐 (key_move 로 딴 닫는 자리가 2.8도, 집는 자리가 0.9도 기울어 있었음)"""
     return list(x[:4]) + [math.copysign(180.0, x[4]), x[5]]
-
-
-def same_pose(j):
-    """J4 가 180 근처면, 손끝 자세는 같고 손목만 반대로 꺾인 관절값으로 바꿈 (lid_open 과 같음)"""
-    if abs(j[3]) <= 90:
-        return list(j)
-    turn = math.copysign(180.0, j[3])
-    j6 = j[5] + (180.0 if j[5] < 90.0 else -180.0)
-    return [j[0], j[1], j[2], j[3] - turn, -j[4], j6]
 
 
 def run(node, auto, log, speed=1.0, from_here=False):
@@ -144,17 +127,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
     if gap > MAX_GAP:
         raise RuntimeError(f"뚜껑 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
 
-    def solve(x, near, limit, what):
-        """좌표 x 의 관절값. near 와 같은 팔 모양으로 풀고, limit(deg) 보다 다르면 오류"""
-        sol = dr.get_solution_space(posj(near))
-        q = [float(v) for v in dr.ikin(posx(x), int(sol), dr.DR_BASE)]
-        q = [v + 360.0 * round((n - v) / 360.0) for v, n in zip(q, near)]
-        if max(abs(v - n) for v, n in zip(q, near)) > limit:
-            raise RuntimeError(f"{what}의 관절값이 이상함: {q}")
-        if abs(q[2]) > J3_MAX:
-            raise RuntimeError(f"{what}: 로봇에 너무 가까워 팔이 다 접힘 (J3 {q[2]:.0f}도)")
-        return q
-
+    solve = solver(dr)
     above_x = grip_x[:2] + [grip_x[2] + WAIT_UP] + grip_x[3:]
     above_j = solve(above_x, grip_j, 60, "대기하는 곳")
     r = math.hypot(above_x[0], above_x[1])
@@ -172,7 +145,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
     place_up = place_x[:2] + [place_x[2] + PLACE_UP] + place_x[3:]
     place_via = [place_x[0] * (1 - PLACE_BACK / r), place_x[1] * (1 - PLACE_BACK / r),
                  place_x[2] + PLACE_HIGH] + place_x[3:]
-    place_up_j = solve(place_up, PLACE_J, 30, "놓을 자리 위")
+    solve(place_up, PLACE_J, 30, "놓을 자리 위")
     place_via_j = solve(place_via, PLACE_J, 60, "놓을 자리 앞")
 
     close_via_x = via_x[:3] + close_up_x[3:]
@@ -180,17 +153,6 @@ def run(node, auto, log, speed=1.0, from_here=False):
 
     arm = Arm(node, dr, poll=POLL)
     moving, finish, where, j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
-
-    def arrive(read, target, limit, what):
-        now = read()
-        while True:
-            left = max(abs(a - b) for a, b in zip(now, target))
-            if left <= limit:
-                return left
-            time.sleep(0.4)
-            before, now = now, read()
-            if max(abs(a - b) for a, b in zip(now, before)) < 0.1:
-                raise RuntimeError(f"목표 {what}에 도착하지 못함 ({left:.1f} 남음)")
 
     def scaled(vel):
         return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
@@ -275,37 +237,17 @@ def run(node, auto, log, speed=1.0, from_here=False):
 
     arm.ready(press=True)
     force, rest_force, halt, soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
-
-    def turn(total, done, every, rise=0.0):
-        """순응제어 중에 total 도 돌림 (- 왼쪽, + 오른쪽). done() 이 True 면 거기서 멈추고 True.
-        순응제어 중에는 관절 이동이 안 되고 직선 이동은 한 번에 180도까지라, 직선 이동으로 90도씩 나눠 돌림"""
-        k = min(speed, SLOW_MAX)
-        left = abs(total)
-        while left > 0.5:
-            part_turn = math.copysign(min(90.0, left), total)
-            before = j6()
-            up = rise * abs(part_turn / total)
-            if dr.amovel(posx([0.0, 0.0, -up, 0.0, 0.0, part_turn]), vel=[TURN_LINE, 20 * k],
-                         acc=[TURN_LINE, TURN_ACC * k], ref=dr.DR_TOOL, mod=dr.DR_MV_MOD_REL) != 0:
-                raise RuntimeError("돌리는 동작 실패")
-            time.sleep(0.2)
-            while moving():
-                if done():
-                    halt()
-                    return True
-                time.sleep(every)
-            if dr.get_robot_state() != 1:
-                raise RuntimeError("돌리는 중 로봇이 멈춤: 펜던트 알람 확인")
-            if abs(j6() - before - part_turn) > 10.0:
-                raise RuntimeError(f"{part_turn:g}도 돌리려 했는데 {j6() - before:.0f}도 돌아감")
-            left -= abs(part_turn)
-        return False
+    turn = turner(dr, arm, speed)
+    slipped, still_held = holder(rg, real, held)
+    lower = lowerer(dr, arm, still_held)
 
     def open_first():
         if real:
             open_wide(rg, OPEN_WIDTH, OPEN_FORCE)
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
+
+    grip_soft = soft_gripper(rg, real, held, where, open_first, slipped)
 
     def grip():
         if real:
@@ -318,73 +260,17 @@ def run(node, auto, log, speed=1.0, from_here=False):
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
 
-    def slipped():
-        return real and (not rg.status() & rg.GRIPPED or abs(rg.width() - held[0]) > HOLD_GAP)
-
-    def still_held():
-        if real:
-            w = rg.width()
-            if not rg.status() & rg.GRIPPED or abs(w - held[0]) > HOLD_GAP:
-                raise RuntimeError(f"잡은 것을 놓침 (폭 {held[0]:.1f} -> {w:.1f} mm)")
-
-    def grip_soft(a, power):
-        """순응제어 중에 뚜껑 잡기. 한쪽 손가락이 먼저 닿으면 통을 미는 대신 팔이 따라감. 안 잡히면 벌렸다 다시 잡음"""
-        b = where()
-        if math.hypot(b[0] - a[0], b[1] - a[1]) > 3.0:
-            raise RuntimeError("잡기 전인데 팔이 옆으로 흐름: 툴 무게 설정 확인")
-        for n in range(1, GRIP_TRY + 1):
-            ok = not real or rg.move(LID_CLOSE, power)
-            if real:
-                held[0] = rg.width()
-                print(f"   {'잡음' if ok else '안 잡힘'}: 폭 {held[0]:.1f} mm", flush=True)
-            time.sleep(0.5)
-            if ok and not slipped():
-                break
-            if n == GRIP_TRY:
-                raise RuntimeError(f"{n}번 해도 뚜껑이 안 잡힘")
-            print(f"   벌렸다가 다시 잡음 ({n + 1}/{GRIP_TRY})", flush=True)
-            open_first()
-            time.sleep(0.5)
-        b = where()
-        shift = (b[0] - a[0], b[1] - a[1])
-        print(f"   뚜껑을 따라 옆으로 X {shift[0]:+.1f}, Y {shift[1]:+.1f} mm 움직임", flush=True)
-        if math.hypot(*shift) > SHIFT_MAX:
-            raise RuntimeError("뚜껑이 너무 치우쳐 있음: 통 위치 확인")
-        return b
-
     def carry(move, *a):
         move(*a)
         still_held()
 
     def down(target):
         """뚜껑을 든 채 순응제어로 천천히 내려감. 일찍 닿으면 멈추고 물어봄"""
+        if real:
+            return lower(target)
         still_held()
-        if not real:
-            print("   (가상 로봇: 닿는지 느낄 수 없어 그냥 내려감)")
-            line(target, SLOW)
-            return
-        hit, over = None, 0
-        with soft(DOWN_STIFF):
-            rest = rest_force()
-            if dr.amovel(posx(target), vel=DOWN_VEL, acc=DOWN_VEL, ref=dr.DR_BASE) != 0:
-                raise RuntimeError("내려가는 동작 실패")
-            time.sleep(0.2)
-            while moving():
-                push = math.dist(force()[:3], rest[:3])
-                over = over + 1 if push > DOWN_N else 0
-                if over >= 2:
-                    halt()
-                    hit = push
-                    break
-                time.sleep(POLL)
-            if dr.get_robot_state() != 1:
-                raise RuntimeError("내려가는 중 로봇이 멈춤: 펜던트 알람 확인")
-            gap = where()[2] - target[2]
-        print(f"   {f'{hit:.0f} N 으로 닿아서 멈춤' if hit else '끝까지 내려감'} (목표보다 {gap:+.1f} mm)", flush=True)
-        still_held()
-        if gap > DOWN_GAP:
-            input("   !! 목표보다 높은 곳에서 멈춤. 통이나 그리퍼가 닿았는지 확인 !!  "
-                  "여기서 다음 단계로 가도 되면 Enter, 아니면 Ctrl+C (잡은 채 멈춤)")
+        print("   (가상 로봇: 닿는지 느낄 수 없어 그냥 내려감)")
+        line(target, SLOW)
 
     def let_go():
         if real:
@@ -395,9 +281,6 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 log.cur["width"] = log.release["뚜껑"] = w
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
-
-    def spun(j):
-        return j[:5] + [j[5] - TURN]
 
     def tap():
         """뚜껑을 놓고 위로 올라가, 손가락을 오므려 윗부분의 가운데와 작은 원 둘레를 TAP_N 으로 조금씩 누르고 다시 올라옴"""
@@ -542,7 +425,7 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 why = "손가락이 뚜껑에서 미끄러짐"
         return why, gap
 
-    # lid_open 의 go=close 와 같은 순서 (이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀)
+    # 이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀
     # from_here (full_process, 붓기 다음 12-14 저녁 사용자): 시작좌표에 안 들름. 그리퍼가 누운 채(병 위)라 먼저 똑바로 SAFE_Z 까지
     # 올라간 뒤 뚜껑 쪽으로 관절 이동 (to_start 가 누운 그리퍼에서 하는 것과 같은 올라가기, 시작좌표만 뺌)
     steps = [("", "준비", f"똑바로 위로 올라가기 (Z {SAFE_Z:g})", lambda: rise_to(SAFE_Z)) if from_here and not holding

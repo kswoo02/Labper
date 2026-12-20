@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 full_process = pytest.importorskip("labper.full_process")
-from labper import lid_close, lid_open, pour_move, shake_move  # noqa: E402
+from labper import lid_close, lid_common, lid_open, pour_move, shake_move  # noqa: E402
 
 MODS = (lid_open, lid_close, pour_move, shake_move)
 KEEP = ("VEL_J", "ACC_J", "FAST", "SLOW", "CARRY", "WEIGH_J", "WEIGH_LINE", "POUR_SLOW", "POUR_DOWN", "TWIST_VEL", "DOWN_VEL")
@@ -80,7 +80,7 @@ def test_full_fast_keeps_pour_weigh_turn_and_touch():
     try:
         full_fast.apply(1.0)
         assert before == {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
-        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 200 and lid_open.TURN_LINE == 20 == lid_close.TURN_ACC
+        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 200 and lid_common.TURN_LINE == 20 == lid_common.TURN_ACC
     finally:
         for m, v in old:
             for n, x in v.items():

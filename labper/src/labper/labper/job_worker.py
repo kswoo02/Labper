@@ -25,7 +25,7 @@ ENV_FD = "LABPER_JOB_FD"
 LOST_S = 15.0                   # web_runner 가 꺼진 뒤 이만큼 지나도 작업이 안 멈추면 프로그램을 끔 (web_runner 의 STOP_S 와 같음)
 TAIL = 6                        # 결과에 붙이는 마지막 화면 글 줄 수
 PLAIN = (bool, int, float, str, bytes, type(None))
-PARTS = ("collision", "cup_pour", "cup_shape", "full_fast", "full_process", "handback", "handover", "lid_close", "lid_open", "link",
+PARTS = ("collision", "cup_pour", "cup_shape", "full_fast", "full_process", "handback", "handover", "lid_close", "lid_common", "lid_open", "link",
          "pour_move", "robot_common", "shake_move", "slot_move", "wipe_move")   # 작업 중 값이 바뀔 수 있는 모듈
 
 
