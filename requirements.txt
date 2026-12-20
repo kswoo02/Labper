@@ -1,0 +1,12 @@
+# 로봇 제어 PC
+numpy<2
+pymodbus==3.6.9        # RG2 그리퍼 Modbus TCP 제어
+
+# 관제 PC
+fastapi
+uvicorn[standard]
+
+# 선택 기능
+PyQt5                  # HMI
+matplotlib             # 청소 경로 시각화
+psycopg2-binary        # PostgreSQL 기록 저장 (또는 psycopg)
