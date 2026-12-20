@@ -80,7 +80,7 @@ Python 패키지를 `requirements.txt` 형식으로 정리하면 다음과 같�
  
 ```text
 # 로봇 제어 PC
-numpy
+numpy<2
 pymodbus==3.6.9        # RG2 그리퍼 Modbus TCP 제어
  
 # 관제 PC
