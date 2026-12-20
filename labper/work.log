@@ -1727,3 +1727,8 @@
 2026-12-19 16:42 | 해결 | 관제 PC .env 7번째 줄에 글자 '120' 만 있어 웹 서버를 켤 때마다 '명령어를 찾을 수 없음' 이 나왔음. 그 줄만 지움 (백업: 관제 PC ~/rd2_backup_env_1219_1641) | 읽어 들인 설정값은 전과 같고 오류 문구 없음. 왜 들어갔는지는 확인 안 됨
 2026-12-19 16:42 | 변경 | labper/logs 와 backend/data 를 git 추적에서 뺌 (.gitignore 에는 이미 있었음). 파일은 두 PC 에 그대로 둠 (cup_weigh*.csv 는 cup_pour 가 읽음) | 되돌리기: 이 커밋을 revert. 새로 받은 PC 에는 이 기록이 없으니 필요하면 복사할 것
 2026-12-19 16:45 | 변경 | (사용자 요청) 시스템에서 아쉬운 점과 개선 방법을 docs/system-improvements.md 에 적음 | 문서만, 코드 변경 없음
+2026-12-19 16:47 | 변경 | (사용자 요청) labper/logs 의 pour_target_before_clean_2112.py(옛 코드 백업), 빈 파일 pour.db·tilt_step.csv 삭제. ws_dsr/build·install 은 사용자가 이 경로를 source 해 온 기록이 있고, logs/screen 은 docs/pour_target_report.py 가 읽어서 안 지움 | 3개 삭제 완료, 나머지는 사용자에게 다시 물음
+2026-12-19 16:49 | 변경 | (사용자: 여기까지, 나머지는 내일) 시스템 아쉬운 점 개선을 하다가 멈춤: 코드 버전 표시, deploy.sh(두 PC 에 한 번에 적용), pour_move 공통 기능을 robot_common.py 로 분리. 로봇 PC 의 git stash '진행 중: 아쉬운 점 개선' 에 넣어 둠 | 적용·빌드·push 안 함. 임시 폴더 빌드가 실패했고, test_web_runner 1개 실패와 test_job_worker 불러오기 오류(옛 설치본이 먼저 잡힘)가 남음. 실제 로봇 시험 안 함
+2026-12-20 13:02 | 해결 | 12-19 의 임시 폴더 빌드 실패 원인: labper 만 골라 빌드해 labper_msgs 가 없었음 (코드 문제 아님). test_web_runner 1개는 상태에 version 칸이 늘어 시험을 맞춤, test_job_worker 오류는 새로 빌드하니 없어짐 | 임시 폴더에서 두 패키지 빌드 성공, 모든 labper 모듈 불러오기 정상
+2026-12-20 13:02 | 변경 | 시스템 아쉬운 점 개선: deploy.sh(두 PC 에 한 번에 적용), 코드 버전이 다르면 웹·HMI 에 알림, pour_move 의 공통 기능을 robot_common.py 로 옮김, 붓기 기록의 기준을 PostgreSQL 로 정함(docs/system-improvements.md, 기록 코드는 그대로) | 커밋·push. 설치본 빌드와 두 PC 적용은 아직
+2026-12-20 13:02 | 시험 | hmi·backend 시험 전체(로봇 PC, 임시 환경에 uvicorn 설치)와 deploy.sh(가짜 관제 PC: 확인, 적용, 작업 중, 상태 모름, 커밋 안 된 수정, push 안 한 커밋) | 모두 통과. 진짜 관제 PC 로 deploy.sh 를 돌려 보지 않았고 실제 로봇 시험도 안 함 (각 단계를 한 번씩 확인할 것)

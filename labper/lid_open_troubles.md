@@ -756,3 +756,8 @@
 ### 12-19 16:42 건네기 시험이 계속 실패하던 것, 웹 서버를 켤 때 .env 오류 문구
 - 건네기 시험: 12-17 에 건네는 자리를 y -550 -> -255 로 바꿨는데 시험은 옛 값을 기대했다. 시험을 지금 값에 맞춤.
 - .env: 관제 PC 의 7번째 줄에 '120' 만 있어 명령으로 읽혔다. 그 줄을 지움. 들어간 까닭은 확인 안 됨.
+
+### 12-20 13:02 임시 폴더에 labper 를 빌드하면 바로 실패
+- 증상: `Failed to find the following files: .../labper_msgs/share/labper_msgs/package.sh`, `1 package failed: labper`.
+- 원인: 빈 폴더에 `--packages-select labper` 로 하나만 빌드함. labper 는 labper_msgs 가 먼저 있어야 함.
+- 해결: `--packages-select labper_msgs labper` 로 둘 다 빌드. deploy.sh 도 이렇게 함.
