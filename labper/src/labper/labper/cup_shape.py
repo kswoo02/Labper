@@ -8,18 +8,20 @@ import math
 import os
 import struct
 
+from labper import settings
+
 # --- 컵 (mm, 사용자 알림) ---
 CUP_H, CUP_D0, CUP_D1 = 95.0, 55.0, 78.0      # 높이, 밑 지름, 맨 위 지름 (바깥)
 CUP_WALL = 2.0                                # 벽·바닥 두께. 어림
 # --- 놓는 자리 ---
 SITE = "B"                                    # pour_move 의 B_X 자리 (격자 (0,1))
-CUP_XY = (717.55, 71.38)                      # 컵 가운데 = pour_move.B_X 의 X, Y
+CUP_XY = tuple(settings.POUR.B_X[:2])         # 컵 가운데 = B 자리
 
-GRIP_DOWN = 40.0                              # 병 잡던 높이(Z 104.7)보다 이만큼 아래를 잡음 (사용자)
-GRIP_N = 25.0                                 # 잡는 힘 (12-17 21:05 사용자: 30 -> 25. 컵이 가벼워진 뒤(자갈 100~135 g) 잡은 폭이 8 mm 줄어 멈춤 6 번, 벽이 눌리는 것으로 보임 (확인 안 됨). 12-15 cup_grip 으로 20, 12-16 사용자: 30. RG2 최대 40)
+GRIP_DOWN = settings.CUP.GRIP_DOWN
+GRIP_N = settings.CUP.GRIP_N
 CUP_G = 18.0                                  # 빈 컵 무게 (g, 사용자가 알려 줌, 12-15)
 GRIP_TO_LIP = 45.0                            # 잡은 손가락 가운데 ~ 컵 입구 (사용자가 잰 값, 12-15)
-CUP_BOTTOM_Z = 104.70 - GRIP_DOWN - (CUP_H - GRIP_TO_LIP)   # 그래서 컵 바닥 Z = 14.7
+CUP_BOTTOM_Z = settings.POUR.B_X[2] - GRIP_DOWN - (CUP_H - GRIP_TO_LIP)   # 그래서 컵 바닥 Z = 14.7
 
 
 def cup_d(h):

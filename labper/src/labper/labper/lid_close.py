@@ -24,78 +24,76 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, run_signal
+from labper import collision, run_signal, settings
 
 from labper.pour_move import OPEN_FORCE, START_J, TCP, TCP_SIM, TCP_SIM_POS, TOOL, RunLog
 from labper.robot_common import ROBOT_ID, Arm, Gripper, append_csv, r2, stop_robot, dsr_set_mode, dsr_set_tcp, dsr_set_tool
 
 # --- 뚜껑 자리 (lid_open 의 LIDS 1번: 열 때 내려와서 잡는 곳). 닫을 때 위로 가는 길과 닫힌 높이를 여기서 정함 ---
-LID_X = [576.73, -219.56, 204.26, 45.79, 179.56, -112.06]
-LID_J = [-21.73, 38.80, 39.01, 180.24, -102.02, 0.71]
-WAIT_UP = 60.0         # 대기 높이: 잡는 곳에서 이만큼 위 (mm)
+LID_X = settings.LID.LID_X
+LID_J = settings.LID.LID_J
+WAIT_UP = settings.LID.WAIT_UP
 
 # --- 뚜껑 내려놓는 곳 (key_move 에서 딴 값) ---
-# 12-16 사용자: 뚜껑 놓는 곳을 0,2 칸 -> 1,2 칸으로 (x -150). 옛 값 PLACE_X x 723.25, PLACE_J [-5.23, 58.48, 31.34, -2.37, 88.54, -179.18] (key_move 로 딴 값)
-# 새 PLACE_J 는 가상 로봇 ikin 으로 구함 (옛 PLACE_J 의 fkin 이 옛 좌표와 3 mm 안으로 맞는 것을 확인한 같은 설정). 실제 로봇에서 key_move 로 다시 따서 바꿀 것
-PLACE_X = [573.25, -71.21, 20.44, 122.66, -177.32, -51.45]
-PLACE_J = [-6.52, 33.04, 77.84, -2.25, 67.44, -179.80]
-PLACE_UP = 55.0        # 놓을 자리 바로 위 (mm). 팔이 다 펴지는 곳이라 70 이 한계
-PLACE_BACK, PLACE_HIGH = 200.0, 225.0   # 놓을 자리로 비스듬히 들어가기 시작하는 곳: 로봇 쪽, 위로 (mm)
-PLACE_GAP = 15.0       # 뚜껑을 놓을 때 잡은 폭보다 더 벌리는 양 (mm)
+PLACE_X = settings.LID.PLACE_X
+PLACE_J = settings.LID.PLACE_J
+PLACE_UP = settings.LID.PLACE_UP
+PLACE_BACK, PLACE_HIGH = settings.LID.PLACE_BACK, settings.LID.PLACE_HIGH
+PLACE_GAP = settings.LID.PLACE_GAP
 
 # --- 뚜껑 닫는 곳 (key_move 에서 딴 값): 통 위 / 내려가서 돌리기 시작하는 곳 ---
-CLOSE_UP_X = [574.18, -218.87, 244.83, 123.78, -177.26, -50.32]
-CLOSE_UP_J = [-20.68, 38.04, 33.45, -1.86, 106.28, -195.14]
-CLOSE_X = [573.88, -218.76, 214.69, 124.22, -177.23, -49.86]
-CLOSE_J = [-20.70, 36.12, 41.58, -1.81, 100.04, -194.93]
+CLOSE_UP_X = settings.LID.CLOSE_UP_X
+CLOSE_UP_J = settings.LID.CLOSE_UP_J
+CLOSE_X = settings.LID.CLOSE_X
+CLOSE_J = settings.LID.CLOSE_J
 # 윗부분을 누른 뒤 다시 잡을 때는 CLOSE_X 보다 이만큼 아래에서 잡음 (mm). 12-17: 손가락이 자꾸 미끄러짐. 열 때 뚜껑은 7 mm 올라오는데
 # 닫기는 닫힌 높이 +11 mm 에서 물어서, 열 때보다 뚜껑 위쪽 4 mm 를 얕게 잡고 있었음. 그래도 열 때 잡는 높이(LID_X)보다는 6 mm 위라 통에 안 닿음
 GRAB_LOW = 4.0
-CLOSE_TURN = 390.0     # 오른쪽으로 돌리는 최대 각도 (deg). 그 전에 다 잠기면 멈춤
-CLOSED_Z = 3.0         # 열기 전에 잡았던 높이보다 이만큼(mm) 안으로 내려와야 닫힌 것으로 봄
+CLOSE_TURN = settings.LID.CLOSE_TURN
+CLOSED_Z = settings.LID.CLOSED_Z
 TIGHT_GAP = 5.0        # 뻑뻑해져(TIGHT_NM) 멈췄으면 이만큼(mm) 떠 있어도 잠긴 것 (12-17 16:04: 1.7 Nm, +4.4 mm 에서 멈춘 뚜껑이 잘 닫혀 있었음, 사용자 확인)
 SLIP_Z = 5.0           # 닫힌 높이보다 이만큼(mm) 넘게 내려가면 미끄러진 것으로 봄 (12-17, 전 3: 뚜껑이 3 mm 높게 얹히면 그만큼 깊게 물어, 잘 닫혀도 -2.7 까지 내려감)
-STALL_TURN, STALL_MM = 60.0, 0.3   # 이 각도를 도는 동안 이만큼(mm)도 안 내려가면 더 잠기지 않는 것으로 봄
-TAP_WIDTH = 10.0       # 윗부분을 누를 때 손가락 폭 (mm). 0 으로 오므리면 손가락끼리 부딪혀 충돌 알람이 남
-TAP_N, TAP_LOW = 15.0, 5.0   # 누르는 힘 (N) / 잡는 높이보다 이만큼 위(mm)까지 내려가도 안 닿으면 뚜껑이 없는 것
-TAP_VEL, TAP_UP = 10.0, 8.0  # 누르러 내려가는 속도 (mm/s) / 누르고 다시 올라오는 높이 (mm)
+STALL_TURN, STALL_MM = settings.LID.STALL_TURN, settings.LID.STALL_MM
+TAP_WIDTH = settings.LID.TAP_WIDTH
+TAP_N, TAP_LOW = settings.LID.TAP_N, settings.LID.TAP_LOW
+TAP_VEL, TAP_UP = settings.LID.TAP_VEL, settings.LID.TAP_UP
 TAP_R, TAP_POINTS = 10.0, 9  # 가운데를 누른 뒤, 이 반지름(mm)의 작은 원을 따라 이만큼 나눠 누름. 가운데 1 + 둘레 9 = 10번 (12-15 사용자, 이전 둘레 6 = 7번)
 # 다 앉았으면 남은 곳은 안 누르고 올라감 (12-17 사용자): 잇달아 TAP_SAME 곳의 윗면 높이 차이가 TAP_FLAT 안이고, 잡는 높이보다 TAP_SEAT 위까지 내려와 있으면.
 # 값은 지난 닫기 12번 기록으로 정함: 앉은 뚜껑 윗면은 Z 238~240, 덜 앉았을 때는 241~245 거나 곳마다 0.4 넘게 다름
 # 12-17 15:25: 윗면이 241.2~241.5 로 고르면 (나사산 위에 반듯이 얹힘) 잘 닫혔음 -> TAP_SEAT 36 -> 38
 TAP_SAME, TAP_FLAT, TAP_SEAT = 3, 0.3, 38.0
-CLOSE_GRIP = 40.0      # 닫을 뚜껑을 잡는 힘 (N, RG2 최대 40)
-TIGHT_NM = 1.5         # 돌리는 힘이 이만큼(Nm) 늘면 다 잠긴 것으로 보고 멈춤
-PRESS_N = 10.0         # 돌리는 동안 아래로 누르는 힘 (N)
-CLOSE_STIFF = [1500.0, 1500.0, 3000.0, 200.0, 200.0, 100.0]   # 순응제어 강성 (N/m, Nm/rad)
-DROP_MAX, RISE_MAX = 20.0, 10.0   # 누르며 돌리는 동안 이보다 내려가거나 올라가면 오류로 멈춤 (mm)
-POLL = 0.1             # 돌리는 동안 힘을 읽는 간격 (s)
+CLOSE_GRIP = settings.LID.CLOSE_GRIP
+TIGHT_NM = settings.LID.TIGHT_NM
+PRESS_N = settings.LID.PRESS_N
+CLOSE_STIFF = settings.LID.CLOSE_STIFF
+DROP_MAX, RISE_MAX = settings.LID.DROP_MAX, settings.LID.RISE_MAX
+POLL = settings.LID.POLL
 
 # --- 그 밖의 값 (lid_open 과 같음) ---
-TURN = 360.0           # 열 때 푼 각도 (deg). 윗부분을 누르러 갈 때의 손목 각도 계산에 씀
-OPEN_STIFF = [1000.0, 1000.0, 500.0, 200.0, 200.0, 200.0]
-SHIFT_MAX = 8.0        # 잡으면서 팔이 옆으로 이보다 밀리면 오류로 멈춤 (mm)
-LID_CLOSE = 50.0       # 뚜껑을 잡을 때 이 폭(mm)까지만 오므림 (뚜껑은 58 쯤)
-GRIP_TRY = 3           # 뚜껑이 안 잡히면 벌렸다 다시 잡아 보는 최대 횟수
-HOLD_GAP = 3.0         # 폭이 잡았을 때와 이만큼(mm) 다르면 놓친 것
-DOWN_STIFF = [1000.0, 1000.0, 1000.0, 200.0, 200.0, 200.0]
-DOWN_VEL, DOWN_N, DOWN_GAP = 10.0, 10.0, 6.0   # 속도(mm/s), 닿은 것으로 보는 힘(N), 목표까지 이만큼(mm) 안에서 닿으면 정상
-OPEN_WIDTH = 110.0
-VIA_BACK, VIA_UP = 150.0, 50.0   # 뚜껑 위로 가기 전에 거치는 곳: 로봇 쪽으로 이만큼, 위로 이만큼 (mm)
-VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
-FAST, SLOW = 60, 20    # 직선 이동 (mm/s)
+TURN = settings.LID.TURN
+OPEN_STIFF = settings.LID.OPEN_STIFF
+SHIFT_MAX = settings.LID.SHIFT_MAX
+LID_CLOSE = settings.LID.LID_CLOSE
+GRIP_TRY = settings.LID.GRIP_TRY
+HOLD_GAP = settings.LID.HOLD_GAP
+DOWN_STIFF = settings.LID.DOWN_STIFF
+DOWN_VEL, DOWN_N, DOWN_GAP = settings.LID.DOWN_VEL, settings.LID.DOWN_N, settings.LID.DOWN_GAP
+OPEN_WIDTH = settings.LID.OPEN_WIDTH
+VIA_BACK, VIA_UP = settings.LID.VIA_BACK, settings.LID.VIA_UP
+VEL_J, ACC_J = settings.LID.VEL_J, settings.LID.ACC_J
+FAST, SLOW = settings.LID.FAST, settings.LID.SLOW
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 # 뚜껑을 잡고 돌릴 때의 직선 속도·가속도. full_fast 가 SLOW, ACC_J 를 올려도 돌리기는 그대로
 TURN_LINE, TURN_ACC = SLOW, ACC_J
-SPEED_MAX, SLOW_MAX = 3.0, 1.5
-J3_MAX = 133.0
+SPEED_MAX, SLOW_MAX = settings.LID.SPEED_MAX, settings.LID.SLOW_MAX
+J3_MAX = settings.LID.J3_MAX
 J3_MIN = 15.0  # 팔꿈치가 다 펴지면(J3 0도) 특이점 구역이라 제어기가 직선 이동을 중간에 멈춤 -> 이만큼은 굽힌 채로
-MAX_GAP = 5.0          # 딴 좌표와 관절값 계산의 허용 차이 (mm). 실제 로봇은 보정값 때문에 2~3 mm 다름
+MAX_GAP = settings.LID.MAX_GAP
 J5_MIN = 14.0          # 누운 그리퍼로 똑바로 올라갈 때 손목(J5)이 이보다 펴지면 특이점 근처라 직선 이동이 목표 앞에서 멈춤 (12-16 14:56 C 자리 위 Z 500: 계산 10°)
-SAFE_Z = 500.0         # 그리퍼가 누워 있을 때, 시작좌표로 가기 전에 똑바로 올라가는 높이 (mm)
-UPRIGHT = 150.0        # 자세 B 의 크기가 이보다 작으면 그리퍼가 누운 것으로 봄
-NEAR = 200.0           # 시작할 때 뚜껑에서 이 거리(mm) 안이면 먼저 위로 빠짐
+SAFE_Z = settings.LID.SAFE_Z
+UPRIGHT = settings.LID.UPRIGHT
+NEAR = settings.LID.NEAR
 
 
 def seated(tops, grip_z):

@@ -47,14 +47,16 @@ import os
 import sys
 import time
 
+from labper import settings
+
 # --- 바닥·병 (사진의 칸 좌표, DR_BASE mm) ---
-TABLE_Z = 25.77                    # 손끝이 바닥에 닿는 TCP Z (사용자가 펜던트로 잰 값)
-ROW_X = {0: 718.0, 1: 568.0, 2: 418.0, 3: 268.0}   # 3 = 로봇 쪽 한 줄 더 (2026-12-15 사용자 알림, x 는 2 줄에서 150 mm 로봇 쪽으로 어림)
-COL_Y = {0: 221.0, 1: 71.0, 2: -79.0, 3: -229.0}
+TABLE_Z = settings.WIPE.TABLE_Z
+ROW_X = settings.WIPE.ROW_X
+COL_Y = settings.WIPE.COL_Y
 CELL = 150.0                       # 칸 간격
 BOTTLES = {(1, 3): (571.0, -225.0), (0, 1): (718.0, 71.0), (0, 0): (718.0, 221.0)}   # 병(받침) 가운데
 NO_WIPE = {(0, 1), (0, 2), (0, 3), (1, 3)}   # 병이 없어도 안 닦는 칸 (2026-12-16 사용자 요청: (0,1)(0,2)(0,3)(1,3) 빼고 닦음. (0,0) 은 병이라 원래 빠짐)
-RAG_CELL = (2, 0)                  # 걸레가 놓인 칸, 끝나면 여기에 다시 놓음
+RAG_CELL = settings.WIPE.RAG_CELL
 HOLDER_W, HOLDER_H = 75.0, 40.0    # 초록 받침 폭·높이
 BOTTLE_W, BOTTLE_H = 65.0, 190.0   # 병 폭·높이
 TOP_Z = TABLE_Z + HOLDER_H + BOTTLE_H   # 병 꼭대기 (병 바닥이 받침 윗면에 있다고 보고 넉넉히)
@@ -74,7 +76,7 @@ APPROACH = 20.0                    # 이 높이(바닥 위 mm)까지는 보통 �
 # --- 힘·속도 ---
 DOWN_VEL, TOUCH_N, TOUCH_LOW = 10.0, 6.0, 20.0  # 내려가는 속도 mm/s, 닿은 것으로 보는 힘 N, 목표 = 바닥보다 이만큼 아래
                                                  # (순응제어 강성 1000 N/m 라 바닥에 막히면 목표까지 남은 mm 만큼 N 이 걸림: 20 mm 면 최대 약 20 N)
-GRIP_PRESS = 5.0                   # 걸레를 집는 동안 아래로 누르는 힘 (N)
+GRIP_PRESS = settings.WIPE.GRIP_PRESS
 RAG_MIN_W = 0.5                    # 닫은 폭이 이보다 작으면 걸레를 못 집은 것 (손가락끼리 맞닿음)
 SIM_OPEN_RAD, SIM_CLOSED_RAD = -0.558505, 0.785398   # 가상 그리퍼(gripper_virtual_node) 손가락 관절: 벌림 / 닫힘 (URDF 한계)
 SIM_RAG_W = 5.0                    # 가상 로봇에서 걸레를 집었을 때 보여 줄 폭 (mm, 그림용)
@@ -83,7 +85,7 @@ WIPE_STIFF = [3000.0, 3000.0, 500.0, 200.0, 200.0, 200.0]    # 문지를 때: �
 SIDE_N, SIDE_N_FAST, FAST_RUB = 30.0, 40.0, 250.0   # 문지르는 동안 옆 힘이 이보다 크면 걸린 것으로 보고 멈춤 (N). 문지르는 속도가 FAST_RUB 보다 빠르면 옆 힘 기준 40 N (12-16 사용자: 36 -> 40). 12-16 350 mm/s 에서 묶음 1 줄 4 가 늘 26~31 N (걸린 것 없이 18:23 에 31 N 으로 멈춤)
 RISE_MAX, SINK_MAX = 15.0, 8.0     # 문지르는 동안 바닥보다 이만큼 위로 뜨거나 아래로 들어가면 멈춤 (mm)
 POLL = 0.15                        # 문지르는 동안 읽는 간격 (s). 힘과 위치를 번갈아 읽어 각각 약 3 번/s
-FAST, SLOW = 120.0, 50.0           # 빈 공간 직선 이동 / 바닥·받침 근처 (mm/s). pour_move 의 FAST·SLOW 와 같음 (12-15 80/30 에서 올림)
+FAST, SLOW = settings.WIPE.FAST, settings.WIPE.SLOW
 WIPE_ACC_K, WIPE_ACC_MIN = 2.0, 200.0   # 문지를 때 가속도 = max(속도 x 2, 200) mm/s². 예전엔 가속도 = 속도라 70 mm/s 까지 1 초 걸려
                                         # 30 mm 옆 이동은 최고 속도에 못 닿고 평균 34 mm/s 였음 (가상 12-15)
 SIM_TIP = 28.1                     # 가상 로봇: pour_move 의 TCP_SIM 끝보다 손가락 모형(inner_finger) 끝이 이만큼 더 아래 (wipe_viz 로 잰 값 12-15)

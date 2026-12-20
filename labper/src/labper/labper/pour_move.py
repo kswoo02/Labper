@@ -39,50 +39,36 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, pour_db, run_signal
+from labper import collision, pour_db, run_signal, settings
 from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
                                  dsr_set_tcp, dsr_set_tool, r2, stop_robot)
 
-TOOL, TCP = "Tool Weight", "GripperDA_v1"
-# 가상 로봇(sodvir)의 GripperDA_v1 은 그리퍼 길이가 빠져 있음(fkin 이 205mm 어긋남).
-# 그래서 가상 로봇에서만 아래 TCP 를 새로 등록해서 씀. 값은 실제 로봇에서 딴 A_X / A_J 로 역산한
-# 플랜지 기준 오프셋 (x, y, z mm, a, b, c deg). 실제 로봇에서는 쓰지 않음
-TCP_SIM = "GripperDA_v1_sim"
-TCP_SIM_POS = [2.22, -1.77, 205.46, 0.0, 0.0, 0.0]
+TOOL, TCP = settings.TOOL, settings.TCP
+TCP_SIM = settings.TCP_SIM
+TCP_SIM_POS = settings.TCP_SIM_POS
 
 # --- 좌표 (DR_BASE, TCP GripperDA_v1) ---
-START_J = [0.00, 0.01, 90.01, 0.00, 90.00, 0.00]
-A_X = [717.55, 221.38, 104.70, 178.07, -90.82, -89.55]    # 격자 (0,0)
-A_J = [29.79, 43.12, 108.75, 35.43, -65.73, 74.41]
+START_J = settings.START_J
+A_X = settings.POUR.A_X
+A_J = settings.POUR.A_J
 A_DOWN = 0.0     # A 자리에서 이만큼 더 아래를 잡음 (mm). cup_pour site=a 만 40 으로 바꿔 씀 (A_X 는 TCP 확인에도 쓰여서 못 바꿈)
-B_X = [717.55, 71.38, 104.70, 178.07, -90.82, -89.55]     # 격자 (1,0) = A 에서 -Y 150mm
-C_X = [717.52, -77.03, 103.77, 178.03, -90.83, -89.53]    # 격자 (2,0) (걸레질·웹 표기로는 (0,2)). 12-15 사용자가 key_move 로 딴 값. 컵 통합(full_process)만 씀
-                                                           # (뚜껑 놓는 옛 자리와 같은 곳: full_process 는 뚜껑을 격자 (1,2) 에 놓음)
+B_X = settings.POUR.B_X
+C_X = settings.POUR.C_X
 # B·C 관절값은 실행할 때 A_J 와 같은 solution space 로 ikin 해서 구함
 PUT_X = {}                     # 부은 뒤 놓는 자리가 잡는 자리와 다를 때만: 이름 -> posx (cup_pour 가 C 컵에 씀). 없으면 잡은 자리에 그대로
-EMPTY_XY = [567.55, -228.62]   # 빈 병 = 격자 (3,1): 그 병을 A 와 같은 자세로 잡을 때의 TCP X, Y
-MOUTH_Z = 230.95               # 병 입구 맨 위 Z (펜던트로 잰 값. 병은 박스에 꽂혀 바닥에서 떠 있음)
+EMPTY_XY = settings.POUR.EMPTY_XY
+MOUTH_Z = settings.POUR.MOUTH_Z
 
 # --- 바꿔 쓰는 값 (mm, deg, s) ---
-LIFT = 240.0           # 잡은 뒤 드는 높이. 들고 있는 병 바닥이 다른 병 입구보다 약 47mm 위
-                       # (200 이면 다른 병 위를 2~8mm 차이로 지나감)
+LIFT = settings.POUR.LIFT
 TQ_MNM_PER_G = 13.39    # A 무게(g) = -(J2+J3 관절 토크 변화 mNm) / 이 값. 빈손 영점을 관절 이동으로 도착해 잴 때의 값
                        # (12-15: B 21 번(400~600 g)으로만 맞춰 A 19 번(443~450 g)에 쓰니 평균 -1, rms 8 g)
-BACK = 50.0            # 자리에 들어가기 전/나온 뒤 -X 로 떨어지는 거리
-                       # B(1,0) 는 몸통에 더 가까워 팔을 더 접음: B 앞 J3 = 50mm 126.7° / 60mm 128.3° / 100mm 134.6°(실제 NOT REACHABLE)
-TURN_X, TURN_Z = 80.0, 250.0    # 그리퍼 방향을 돌리는 곳: 자리에서 이만큼 뒤, 이만큼 위 (앞 지점보다 30mm 뒤)
-                                # 250/200 이면 B 쪽 J3 144.7° 로 실제 로봇에서 NOT REACHABLE
+BACK = settings.POUR.BACK
+TURN_X, TURN_Z = settings.POUR.TURN_X, settings.POUR.TURN_Z
 TILT_DEG = 123.88      # (J6 71.42 -> 195.30 로 돌린 값. 이전 117.94, 89.75, 88.16, 원본 120)
                        # 최종 기울기: 툴 Z축(그리퍼가 향한 축) 기준 회전. + 이면 병 입구가 -Y 쪽으로 넘어감
-POUR_X = [605.13, -130.49, 271.59, 155.59, -88.06, -93.56]   # 12-15 사용자: pour_test 좌표로 되돌림. pour_target(+dz 10) 이 도착하는 곳 = pour_test TEST_POS posx(605.13, -130.49, 281.59, 155.59, -88.06, -93.56)
-                       # 12-15 잠깐 Y -135.49 ("내리기 전 자세 y -0.5cm") 였다가 되돌림
-                       # (key_move 로 딴 Y -132.49, J [-0.89, 7.95, 129.29, 30.09, -53.44, 66.46] 에서 Y 만 +2 mm)
-                       # 12-14 값 [600.92, -140.21, 272.0, 154.78, -87.85, -89.79] (key_move 로 딴 세운 자세 Z 273.02, J [-1.56, 9.01, 130.26, 29.44, -55.45, 71.42]) Z 272 (pour_target 은 +dz 10 = 282)
-                       # 이전 [595.56, -138.71, 270.40, 154.79, -87.73, -83.82], [617.49, -118.79, 230.35, 154.83, -87.77, -89.98], 그 전 [615.76, -114.01, 230.28, 154.83, -87.77, -86.85]
-                       # 원본 [589.54, -136.80, 320.77, 164.03, -92.56, -90.04]. 붓기 위치 (펜던트에서 맞춘 세운 자세).
-                       # 여기서 C 만 TILT_DEG 더해 그 자리에서 기울임. None 이면 아래 FUNNEL_DZ 등으로 계산
-POUR_ABOVE = [615.73, -114.08, 372.28, 154.82, -87.72, -91.00]   # 붓기 위치 바로 위 경유점: 곧장 내려가면 통에 부딪혀서
-                       # 여기로 먼저 간 뒤 똑바로 내려감. 돌아올 때도 여기를 거침. J [3.12, 0.26, 119.98, 45.03, -42.45, 51.26]
+POUR_X = settings.POUR.POUR_X
+POUR_ABOVE = settings.POUR.POUR_ABOVE
 WEIGH_N, WEIGH_DT, WEIGH_SETTLE = 6, 0.2, 0.5   # 로봇 무게 측정: 읽는 횟수, 간격(s), 멈춘 뒤 기다림(s). 힘 서비스는 느리게 부름
 TILT_HOLD = 2.0        # 기울인 채 유지하는 시간
 POUR_YAW = -60.0       # 붓기 전에 그리퍼를 수평으로 돌리는 각도. 0 이면 J3 130~136° 로 실제 로봇 한계를 넘음
@@ -95,22 +81,21 @@ MOUTH_SHIFT = 6.0      # 그 가장 낮은 점을 빈 병 중심에서 들고 �
 MOUTH_R = 25.0         # 병 입구 반지름 (지름 50mm)
 BOTTLE_DEPTH = 0.0     # 잡은 병의 중심이 TCP 에서 그리퍼가 향한 쪽으로 떨어진 거리 (mm). 병 중심이 TCP 와
                        # 같으면 0. 그리퍼를 돌려서 붓기 때문에 이 값이 틀리면 입구 위치가 그만큼 어긋남
-POUR_DOWN = 40         # 경유점(POUR_ABOVE)에서 붓기 위치로 내려가는 직선 속도 (mm/s)
-POUR_SLOW = 7          # 붓는(기울이기/되돌리기) 속도: 회전 deg/s, 직선 mm/s
+POUR_DOWN = settings.POUR.POUR_DOWN
+POUR_SLOW = settings.POUR.POUR_SLOW
 
-EMPTY_WIDTH = 55.0     # 빈손 기준 재기 (empty_probe) 때 좁히는 폭 (mm): 컵을 잡은 폭(약 55)과 비슷하게, 늘 같게
-OPEN_WIDTH = 110.0     # 잡기 전에 벌리는 폭 (110 = RG2 최대)
-RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
-GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
-VEL_J, ACC_J = 30, 30  # 관절 이동 (deg/s)  (이전 20)
-FAST, SLOW = 120, 50   # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때, 내려놓을 때  (이전 80, 30)
+EMPTY_WIDTH = settings.POUR.EMPTY_WIDTH
+OPEN_WIDTH = settings.POUR.OPEN_WIDTH
+RELEASE_GAP = settings.POUR.RELEASE_GAP
+GRIP_FORCE, OPEN_FORCE = settings.POUR.GRIP_FORCE, settings.POUR.OPEN_FORCE
+VEL_J, ACC_J = settings.POUR.VEL_J, settings.POUR.ACC_J
+FAST, SLOW = settings.POUR.FAST, settings.POUR.SLOW
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
-NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위 (컵은 45 mm 위라 cup_pour 가 80 으로 바꿈)
-WEIGH_J, WEIGH_LINE = 30, 120   # 무게 재는 두 동작(빈손 영점 자리로 관절 이동 deg/s, 병 들기 mm/s)의 최대 속도. full_fast 도 안 넘음:
-                       # 멈춘 뒤 재도 도착 속도에 따라 관절 토크가 달라짐 (12-15). TQ_MNM_PER_G 를 맞춘 속도라 바꾸면 다시 맞출 것
-CARRY = 120            # 병을 들고 옮길 때 (들기, 붓기 위치로, 자리 위로 돌아가기) 직선 속도 (mm/s)  (이전 50 -> 80)
+NEAR_UP = settings.POUR.NEAR_UP
+WEIGH_J, WEIGH_LINE = settings.POUR.WEIGH_J, settings.POUR.WEIGH_LINE
+CARRY = settings.POUR.CARRY
 
 
 POS_TOL, ROT_TOL = 1.0, 1.0   # 도착/도달 가능 판정: 위치 mm, 자세 deg

@@ -11,11 +11,11 @@ import time
 import rclpy
 import DR_init
 
-from labper import collision
+from labper import collision, settings
 
-ROBOT_ID, ROBOT_MODEL = "dsr01", "m0609"
+ROBOT_ID, ROBOT_MODEL = settings.ROBOT_ID, settings.ROBOT_MODEL
 DR_init.__dsr__id, DR_init.__dsr__model = ROBOT_ID, ROBOT_MODEL
-RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
+RG_IP, RG_PORT, RG_UNIT = settings.RG_IP, settings.RG_PORT, settings.RG_UNIT
 LOG_DIR = os.path.expanduser("~/ws_cobot_pjt/R_D2/labper/logs")   # csv 기록 (12-14 rokey -> labper 로 합치며 한곳에, run_log 와 같은 방식)
 
 

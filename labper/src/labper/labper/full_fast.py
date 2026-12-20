@@ -15,17 +15,17 @@
 # ============================================================
 import sys
 
-from labper import full_process, lid_close, lid_open, pour_move, shake_move, wipe_move
+from labper import full_process, lid_close, lid_open, pour_move, settings, shake_move, wipe_move
 
-JOINT_V, JOINT_A = 90.0, 180.0   # 관절 이동 (deg/s, deg/s²). 12-16 사용자: 70 % (105) -> 60 % 로 (처음 150, 300). 직선 이동은 그대로 100 %
-LID = {"VEL_J": JOINT_V, "ACC_J": JOINT_A, "FAST": 1000.0, "SLOW": 200.0}     # 뚜껑 든 이동도 이 속도. 원래 20, 20, 60, 20
-RUB = 350.0         # 걸레로 문지르는 속도 (mm/s). speed= 와 상관없이 늘 이 값 (12-16 사용자). full_process 는 70. 명령에 vel= 을 주면 그 값
+JOINT_V, JOINT_A = settings.FAST.JOINT_V, settings.FAST.JOINT_A
+LID = {"VEL_J": JOINT_V, "ACC_J": JOINT_A, "FAST": settings.FAST.LINE, "SLOW": settings.FAST.NEAR}     # 뚜껑 든 이동도 이 속도. 원래 20, 20, 60, 20
+RUB = settings.FAST.RUB
 FAST_VALUES = [
     (lid_open, LID),
     (lid_close, LID),
-    (pour_move, {"SLOW": 200.0, "CARRY": 300.0, "QUICK_PUT": 1.0, "VEL_J": JOINT_V, "ACC_J": JOINT_A}),   # 컵. 원래 120, 관절 30 (걸레질의 관절 이동도 이 값을 씀)
-    (shake_move, {"SLOW": 200.0, "FAST": 1000.0, "LIFT_V": 120.0, "QUICK_PUT": 1.0}),    # 통 든 이동. 원래 120, 들기 50
-    (wipe_move, {"FAST": 1000.0, "SLOW": 200.0}),                         # 걸레 든 이동은 SLOW. 원래 120, 50
+    (pour_move, {"SLOW": settings.FAST.NEAR, "CARRY": settings.FAST.CUP_LINE, "QUICK_PUT": 1.0, "VEL_J": JOINT_V, "ACC_J": JOINT_A}),   # 컵. 원래 120, 관절 30 (걸레질의 관절 이동도 이 값을 씀)
+    (shake_move, {"SLOW": settings.FAST.NEAR, "FAST": settings.FAST.LINE, "LIFT_V": settings.FAST.LIFT, "QUICK_PUT": 1.0}),    # 통 든 이동. 원래 120, 들기 50
+    (wipe_move, {"FAST": settings.FAST.LINE, "SLOW": settings.FAST.NEAR}),                         # 걸레 든 이동은 SLOW. 원래 120, 50
 ]
 
 

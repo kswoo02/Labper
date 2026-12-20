@@ -57,10 +57,12 @@ import sys
 import threading
 import time
 
+from labper import settings
+
 G = 9.80665
-DEFAULTS = {"x": 568.0, "y": -255.0, "z": 450.0, "yaw": -50.0, "drop": 0.5, "hold": 0.4, "timeout": 30.0, "dt": 0.1,
+DEFAULTS = {"x": settings.HAND.X, "y": settings.HAND.Y, "z": settings.HAND.Z, "yaw": settings.HAND.YAW, "drop": 0.5, "hold": 0.4, "timeout": 30.0, "dt": 0.1,
             "settle": 0.4, "base_n": 3, "back": 100.0, "load_g": 300.0, "speed": 100.0,
-            "open_wait": 1.0, "grip_n": 25.0}
+            "open_wait": 1.0, "grip_n": settings.HAND.GRIP_N}
 # 12-17 사용자:
 #   open_wait 1.0: 놓기로 판단한 뒤(받쳐 든 힘이 hold 0.4 초 이어짐, 판단은 원래대로) 1 초 더 쥐고 있다가 벌림
 #                  (바로 벌리니 사람이 힘으로 빼는 느낌. 11:58 에 hold 를 1.0 으로 늘렸던 것은 되돌림)
@@ -73,18 +75,18 @@ DEFAULTS = {"x": 568.0, "y": -255.0, "z": 450.0, "yaw": -50.0, "drop": 0.5, "hol
 #          통 든 이동 1000, 자리 가까이 200, 들기 120). 1~100 = 원래 속도와 그 값 사이
 DESK_Y = -304.0                 # 책상 -Y 쪽 끝 (wipe_move 칸 (·,3) y -229 에서 칸 반 75 mm. 펜던트로 잰 값 아님, 확인 안 됨)
 DESK_REACH = 45.0               # 통(한 변 63.3 사각)이 TCP 에서 가로로 가장 멀리 나가는 거리 (대각선 반)
-FULL_J, FULL_A, FULL_LINE, FULL_NEAR, FULL_LIFT = 90.0, 180.0, 1000.0, 200.0, 120.0   # full_fast 값과 같음
+FULL_J, FULL_A, FULL_LINE, FULL_NEAR, FULL_LIFT = settings.FAST.JOINT_V, settings.FAST.JOINT_A, settings.FAST.LINE, settings.FAST.NEAR, settings.FAST.LIFT   # full_fast 값과 같음
 HANG = 190.0      # 받은 빈 통(높이 200)이 TCP 아래로 매달릴 수 있는 길이: 맨 위를 쥐었을 때 (경로 검사에서 컵과 뗌)
 BASE_LAG = 0.8    # 내려갈 때 힘을 이 초만큼 전 값과 비교 (12-17 위에서 놓은 문제)
-SEAT_STIFF = [1000.0, 1000.0, 3000.0, 200.0, 200.0, 200.0]   # 받침에 넣을 때 순응제어 강성 (바닥 X Y Z N/m, 회전 Nm/rad): 옆 1 mm 에 1 N
+SEAT_STIFF = settings.HAND.SEAT_STIFF
 #   Z 는 단단히 (3000 = 최대). 무르면 닿은 힘이 천천히 올라 BASE_LAG 초 전과의 비교로 못 느낌 (1000 이면 0.8 초에 6.4 N)
 AT_HAND = 3.0            # take: 관절이 모두 이 안(deg)이면 이미 받는 자세로 봄
 PUSH_MAX = 40.0          # 내려가기 시작할 때보다 이만큼(N) 넘게 걸리면 멈춤 (조금씩 커지는 힘은 BASE_LAG 초 전과의 비교로 못 느낌. 12-17 16:51 38.6 N 까지 감)
 SOFT_DRIFT = 5.0         # 순응제어를 켰을 때 이만큼(mm) 넘게 밀리면 내려가지 않고 멈춤
 RECV_J3 = 136.0   # 받침에 넣는 길만 J3 검사 한계 (12-17 사용자 받침 자리 펜던트 자세 J3 132.13°, 앉는 높이는 더 굽음)
-NEAR_UP = 160.0                 # 자리에서 이 높이(mm) 안은 자리 가까이 속도 (shake_move 와 같음)
-BODY_ROT = (178.07, -90.82, -89.55)   # 섞는 통을 잡는 자세 (shake_move.BODY_X 의 A, B, C = pour_move.A_X). 건네는 자세는 A 에 yaw 를 더함
-FLANGE = 205.46                 # TCP 에서 손목(플랜지)까지 (pour_move.TCP_SIM_POS 의 Z)
+NEAR_UP = settings.HAND.NEAR_UP
+BODY_ROT = tuple(settings.POUR.A_X[3:])   # 섞는 통을 잡는 자세 (shake_move.BODY_X 의 A, B, C = pour_move.A_X). 건네는 자세는 A 에 yaw 를 더함
+FLANGE = settings.TCP_SIM_POS[2]                 # TCP 에서 손목(플랜지)까지 (pour_move.TCP_SIM_POS 의 Z)
 WRIST_R_MIN = 330.0             # 건네는 자세의 손목이 로봇 중심에서 이보다 가까우면 시작 안 함 (mm). 실제로 된 가장 가까운 것 337,
                                 # 안 된 것 278 (J3 한계). 경로 중간은 출발 전 경로 검사가 봄
 
@@ -93,7 +95,7 @@ def wrist_r(x, y, yaw, rot=BODY_ROT, flange=FLANGE):
     """건네는 자세 (x, y, yaw) 에서 손목이 로봇 중심(바닥 Z 축)에서 떨어진 가로 거리 (mm). 그리퍼는 누운 채 툴 Z 가 가로"""
     a, b = math.radians(rot[0] + yaw), math.radians(rot[1])
     return math.hypot(x - flange * math.cos(a) * math.sin(b), y - flange * math.sin(a) * math.sin(b))
-NEAR = 120.0                    # 사람에게 내밀 때 마지막 이만큼(mm) 은 천천히
+NEAR = settings.HAND.NEAR
 HELD_W = (40.0, 90.0)           # 실제 로봇 held: 이 폭 사이로 잡혀 있어야 통을 든 것으로 봄 (통 지름 63.3)
 SIM_W = 63.3                    # 가상 그리퍼: 통을 잡은 폭으로 그림
 SIM_OPEN_RAD, SIM_CLOSED_RAD = -0.558505, 0.785398

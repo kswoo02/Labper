@@ -30,7 +30,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, run_signal
+from labper import collision, run_signal, settings
 
 from labper.pour_move import (A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
                               OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X,
@@ -41,25 +41,23 @@ from labper.robot_common import ROBOT_ID, Arm, append_csv, r2, stop_robot, dsr_s
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
 # A/B 처럼 -X 쪽 50 mm 앞에서 밀고 들어가면 몸통에 가까워 J3 136° (실제 로봇 한계 넘음).
 # 그래서 LIFT(240 mm) 위에서 똑바로 내려가 잡고, 놓을 때도 똑바로 내려놓음 (lid_open 과 같은 방식)
-BODY_X = [567.55, -228.62, A_X[2]] + A_X[3:]
+BODY_X = [*settings.SHAKE.BODY_XY, A_X[2]] + A_X[3:]
 # 잡는 곳의 J3 가 130.7° 라 이 프로그램만 J3 검사 한계를 132° 로 (실제 로봇: 131.4° 통과, 134.8° 거부)
 LIMIT = JOINT_LIMIT[:2] + [132.0] + JOINT_LIMIT[3:]
 
 # --- 섞는 곳: 잡은 자세 그대로 가는 TCP 위치 (mm) ---
-# 통 바로 위에서 시작좌표 쪽으로 조금 옮긴 곳 (모델 계산: 가는 길 J3 120° 이하, |J5| 43° 이상).
-# 높이 520 은 J6 160° 회전(통 끝이 TCP 에서 약 130 mm 까지 휘둘러짐) 때도 병 입구(Z 231)보다 한참 위
-MIX_XYZ = [525.0, -200.0, 520.0]
-HIGH_Z = 520.0         # 통 위 높은 곳: 시작좌표에서 여기로 관절 이동한 뒤 똑바로 내려감
-START_UP_Z = 450.0     # 시작좌표에서 손목을 돌리기 전에 먼저 똑바로 올라가는 높이
+MIX_XYZ = settings.SHAKE.MIX_XYZ
+HIGH_Z = settings.SHAKE.HIGH_Z
+START_UP_Z = settings.SHAKE.START_UP_Z
 
-TWIST_DEG = 160.0      # J6 을 돌리는 각도. 세운 자세에서 시계방향(+) 160 -> 세움 -> 반시계방향(-) 160 -> 세움
-TWIST_REPEAT = 2       # 위 동작을 몇 번 할지
-TWIST_VEL, TWIST_ACC = 220.0, 600.0   # J6 회전 속도 (deg/s, deg/s^2). M0609 J6 최대 225 deg/s (이전 150, 300)
+TWIST_DEG = settings.SHAKE.TWIST_DEG
+TWIST_REPEAT = settings.SHAKE.TWIST_REPEAT
+TWIST_VEL, TWIST_ACC = settings.SHAKE.TWIST_VEL, settings.SHAKE.TWIST_ACC
 # 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
 FREE_J, FREE_LINE = VEL_J, FAST
 LIFT_V = SLOW          # 통을 잡아 드는 속도 (mm/s). full_fast 만 올림
 QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
-NEAR_UP = 160.0        # speed= 로 빨리 내려가고 올라올 때, 자리에서 이 높이(mm) 안은 SLOW. 병 입구가 잡는 곳보다 약 126 mm 위
+NEAR_UP = settings.SHAKE.NEAR_UP
 
 # --- 부딪힘 검사 ---
 CLEAR = 30.0           # 이동하는 동안 그리퍼(와 잡은 통)가 병과 이만큼(mm) 이상 떨어져야 함

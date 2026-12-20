@@ -25,25 +25,26 @@ import DR_init
 
 from labper.robot_common import ROBOT_ID, Gripper, stop_robot
 from labper.run_log import Log, phase
+from labper import settings
 
-TOOL, TCP = "Tool Weight", "GripperDA_v1"
+TOOL, TCP = settings.TOOL, settings.TCP
 
 # --- 좌표 (key_move 에서 딴 값) ---
-START_J = [0.00, 0.01, 90.01, 0.00, 90.00, 0.00]
-PICK_X = [717.55, 221.38, 104.70, 178.07, -90.82, -89.55]
-PICK_J = [29.79, 43.12, 108.75, 35.43, -65.73, 74.41]
+START_J = settings.START_J
+PICK_X = settings.POUR.A_X
+PICK_J = settings.POUR.A_J
 
 # --- 바꿔 쓰는 값 (mm) ---
-SLOT = 4               # 넣을 자리 번호 (1번 = 잡는 자리)
-PITCH = -150.0         # 자리 간격. -Y 쪽이라 음수 (반대쪽이면 150.0)
-BACK = 100.0           # -X 로 빼는 거리
-LIFT = 210.0           # 잡은 자리에서 바로 드는 높이. 이 높이로 빼고, 옮기고, 넣은 뒤 내려놓음
-TURN_X, TURN_Z = 250.0, 200.0   # 그리퍼 방향을 돌리는 곳: 자리에서 이만큼 뒤, 이만큼 위 (선반과 떨어진 곳)
-OPEN_WIDTH = 110.0     # 잡기 전에 벌리는 폭 (110 = RG2 최대)
-RELEASE_GAP = 10.0     # 놓을 때 잡은 폭보다 더 벌리는 양
-GRIP_FORCE, OPEN_FORCE = 20.0, 10.0   # N
-VEL_J, ACC_J = 20, 20  # 관절 이동 (deg/s)
-FAST, SLOW = 80, 30    # 직선 이동 (mm/s). SLOW 는 자리에 넣고 뺄 때
+SLOT = settings.SLOT.SLOT
+PITCH = settings.SLOT.PITCH
+BACK = settings.SLOT.BACK
+LIFT = settings.SLOT.LIFT
+TURN_X, TURN_Z = settings.SLOT.TURN_X, settings.SLOT.TURN_Z
+OPEN_WIDTH = settings.SLOT.OPEN_WIDTH
+RELEASE_GAP = settings.SLOT.RELEASE_GAP
+GRIP_FORCE, OPEN_FORCE = settings.SLOT.GRIP_FORCE, settings.SLOT.OPEN_FORCE
+VEL_J, ACC_J = settings.SLOT.VEL_J, settings.SLOT.ACC_J
+FAST, SLOW = settings.SLOT.FAST, settings.SLOT.SLOW
 
 
 

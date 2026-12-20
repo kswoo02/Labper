@@ -32,7 +32,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, link, pour_db, pour_move, run_signal
+from labper import collision, link, pour_db, pour_move, run_signal, settings
 from labper.cup_shape import CUP_D1, CUP_G, GRIP_DOWN, GRIP_N, GRIP_TO_LIP, SITE
 from labper.pour_move import POS_TOL, ROT_TOL, RunLog, pos_gap, rot_gap, rot_zyz
 from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
@@ -41,22 +41,22 @@ EMPTY_G = 80.0          # 받는 병(빈 병) 무게 (g). 저울 값에서 뺌
 
 # 붓는 자리: 병 때 자리를 안 쓰고 컵 크기와 받는 통 자리로 계산 (12-15 사용자: 컵 크기가 달라졌으니, 더 내려가고, 찌그러진 쪽이 향하게)
 #   두 손가락이 누르면 컵은 그 90° 옆(그리퍼 앞쪽)이 뾰족해짐 -> 그리퍼 앞쪽으로 숙여 부음. 손가락은 컵 양옆이라 받는 통에 안 걸림
-TEACH, TEACH_C = [576.91, -173.11, 267.10], 77.8   # 12-16 사용자가 key_move 로 딴 붓는 자리 (손끝 X Y Z, 자세 84.20 -165.85 -93.78 = 컵을 77.8° 숙인 자세). 기울일 때 꼭 지남
-LIP_XY = (572.9, -225.2)       # 그 자세에서 계산한 컵 입구의 가장 낮은 점. 기울이는 내내 여기에 둠 (받는 통 가운데 567.55, -228.62 에서 5~6 mm)
+TEACH, TEACH_C = settings.CUP.TEACH, settings.CUP.TEACH_C
+LIP_XY = settings.CUP.LIP_XY
 LIP_BACK = 0.0                 # 기울이는 내내 입구의 가장 낮은 점을 LIP_XY 보다 이만큼 뒤(그리퍼 쪽)에 둠. 12-16 사용자: 앞으로 움직이며 쏟지 말고 가운데에서 바로 기울여 쏟기 (전에는 21 뒤에서 20 앞으로). 옵션 back=
 STAND_BACK = 21.0              # 세우고 있을 때만 이만큼 뒤로 물러나 있음: 가운데에 세우면 계산상 컵 옆면이 받는 통에 닿음
 LIP_Z = 187.7                  # 병으로 부을 때(125.8°) 입구 높이 (계산)
 LIP_UP = 42.0                  # 컵 입구 높이를 LIP_Z 보다 이만큼 위로 (mm) -> Z 229.7 (12-16 사용자: 통에 닿으면 안 됨 -> 32 에서 1 cm 더 띄움, 계산상 간격 3 -> 13 mm. 09:22 실제 로봇: 32 로 안 닿고 자갈 나옴. 12-16: 12 로 내렸더니 입구 Z 218~212 에서 힘이 450 g 올라 멈춤 -> 사용자: 위로). 12-15 실제 로봇: 입구 Z 214(61°)·192(82°) 에서 닿음
                                # 받는 통 윗면은 약 216~218 로 봄 (힘이 오르기 시작한 높이, 재지 않음). 옵션 up=
-STAND_Z = 235.0                # 세운 채 멈추는 손끝 높이 (병 때 281.6, 12-15 사용자: 더 내려가야 -> 250 -> 225, 12-16 사용자: 내려왔을 때 1 cm 위로 -> 235). 컵 바닥은 50 mm 아래. 옵션 stand=
+STAND_Z = settings.CUP.STAND_Z
 SEG = 15.0                     # MID 부터는 이만큼씩 나눠 기울임 (한 번에 크게 가면 중간에 입구가 내려감)
 YAW = -70.0                    # 붓는 방향을 병 때 그리퍼 방향에서 이만큼 돌림 (deg). 0 쪽이면 세울 때 J3 가 한계를 넘고, -80 을 넘으면 앞줄 병에 가까움
 PRE, MID = 60.0, 90.0          # 세운 자세에서 바로 가는 각도, 중간에 거치는 각도
 PRE_UP = 21.6                  # PRE 에서는 입구를 이만큼 더 위로 (MID 까지 고르게 줄임). TEACH 자세에서 입구 Z 238.5 가 되는 값
 FIRST, FIRST_MAX, STEP_MAX, MAX = 90.0, 120.0, 10.0, 135.0   # 첫 추천 각도 (12-16: 09:13 110° 에서 안 나오고 09:22 112° 쯤에서 쏟아짐, 09:27 은 110° 에서 182 g 이 다 나옴, 09:34 는 100° 에서도 다 나옴 -> 90 부터 2° 씩), 처음에 넣을 수 있는 가장 큰 각도, 그 뒤 한 번에 더 갈 수 있는 각도, 가장 깊은 각도
 TILT_V, MOVE_V, LIN_V, LIN_MOVE = 5.0, 30.0, 20.0, 40.0   # 붓는 회전·옮기는 회전 (deg/s), 붓는·옮기는 손끝 속도 (mm/s)
-GRAB_C_J = [-10.8, 44.4, 118.2, -9.2, -72.0, 93.3]      # C 자리 (모형으로 계산한 값, 12-16)
-GRAB_J = [10.8, 45.55, 117.74, 13.5, -72.97, 86.4]   # B 자리에서 컵을 잡을 때 관절값 (실제 로봇 기록)
+GRAB_C_J = settings.CUP.GRAB_C_J
+GRAB_J = settings.CUP.GRAB_J
 GUARD, GUARD_T = 120.0, 0.5    # 기울이는 중 Fz 가 GUARD_T 초 사이에 이만큼(g) 갑자기 늘면 멈추고 돌아옴 (닿음·한꺼번에 나옴)
 GUARD_ALL = 400.0              # 서서히 늘어도 이만큼(g) 넘으면 멈춤. 자세가 바뀌면 Fz 가 저절로 밀림: 12-15 21:36 자갈 든 컵이 70° 에서 두 번 잘못 멈춤
 SLIP = 4.0                     # 잡은 폭이 이만큼(mm) 넘게 바뀌면 컵이 움직인 것으로 봄

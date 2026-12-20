@@ -60,7 +60,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, shake_move, wipe_move
+from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, settings, shake_move, wipe_move
 from labper.run_log import Log
 from labper.pour_move import RunLog
 from labper.robot_common import ROBOT_ID, append_csv, r2, stop_robot
@@ -80,14 +80,7 @@ wipe_move.BOTTLES[(0, 2)] = (718.0, -79.0)           # 걸레질은 C 받침을 
 wipe_move.BOTTLES[(0, 3)] = (handback.DEFAULTS["pick_x"], handback.DEFAULTS["pick_y"])   # 빈 통이 서 있던 2 cm 받침 (12-17 사용자). 어차피 안 닦는 칸
 
 # --- 뚜껑 놓는 자리: 예전 자리 (0,2) 가 C 자리라 옮김 (12-16 사용자). 높이·손목 방향은 예전 자리와 같고 관절값은 계산값 ---
-# 늘 (2,3) (12-16 14:56 뒤 사용자. 그 전에는 (1,2) 였고, 거기는 C 컵을 잡을 때 그리퍼가 뚜껑 위 약 10 mm, 계산). lid=12 를 주면 (1,2)
-# (2,3) 은 바로 앞이 받는 통이라 물러나는 곳이 로봇 쪽이 아니라 똑바로 340 mm 위 (200, 225 면 통에 걸림, 계산)
-# 이름 -> (좌표, 관절값, 로봇 쪽으로 물러나는 거리, 위로). 관절값은 실행할 때 fkin 으로 5 mm 안인지 다시 봄 (lid_open, lid_close)
-LID_PLACES = {
-    "12": ([568.0, -79.0, 20.44, 122.66, -177.32, -51.45], [-7.62, 32.47, 78.34, -2.19, 67.47, -180.93], 200.0, 225.0),
-    # 12-17 사용자가 뚜껑을 잡고 내려와 key_move 로 딴 값. 옛 값(계산) [418.0, -229.0, 20.44, 122.66, -177.32, -51.45], [-28.82, 19.78, 97.86, -1.45, 60.01, -202.24]
-    "23": ([424.12, -218.24, 22.49, 4.68, 179.12, -152.96], [-28.52, 20.72, 96.05, 0.40, 62.49, -186.11], 0.0, 340.0),
-}
+LID_PLACES = settings.LID.PLACES
 LID_FILE = os.path.join(pour_move.LOG_DIR, "lid_place.txt")   # 열 때 놓은 자리. 다 닫으면 지움 (part=lid 로 따로 닫을 때 씀)
 lid_at = ["23"]                                               # 이번 실행의 뚜껑 자리 (main 에서 정함)
 
@@ -272,7 +265,7 @@ def wait_bottles(node, auto, chosen, goals, cups=False):
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
 WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup")   # = 없이 쓰는 옵션
-RUB = 350.0           # 걸레 문지르는 속도 (mm/s). vel= 을 안 주면 늘 이 값 (12-16 사용자: 350 고정). wipe_move 따로 돌릴 때는 70
+RUB = settings.FAST.RUB
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
 

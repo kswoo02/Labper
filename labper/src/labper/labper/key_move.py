@@ -82,10 +82,11 @@ from dsr_msgs2.srv import (CheckMotion, GetCurrentPosx, GetLastAlarm, GetRobotSt
                            SetRobotControl, SetRobotMode)
 
 from labper.run_log import Log
+from labper import settings
 
 # ===== 설정 =====
-ROBOT_ID = "dsr01"
-TOOL, TCP = "Tool Weight", "GripperDA_v1"
+ROBOT_ID = settings.ROBOT_ID
+TOOL, TCP = settings.TOOL, settings.TCP
 MIN_Z = 0.0              # TCP 최저 높이(mm). 0 = 로봇 받침 면. 바닥이나 물체에 닿는 것은 막지 못함
 MIN_R = 250.0            # 로봇 중심축에서 TCP 까지 최소 수평 거리(mm)
 # 이동 키로 갈 수 있는 J3(팔꿈치) 범위(deg). 다 펴지면 0 이고, 거의 펴지면 제어기가 경로를 옆으로 틂. 실제 로봇은 약 135 에서 거부
@@ -104,7 +105,7 @@ START_SPEED = 40              # 시작 속도 (0 ~ 100)
 ACC_L, ACC_R = 200.0, 60.0    # 가속: 직선(mm/s2), 회전과 관절(deg/s2)
 HOLD_MM, HOLD_DEG = 100.0, 30.0  # 누르고 있을 때 한 번에 보내는 최대 거리. 프로그램이 죽어도 여기까지만 감
 # 그리퍼 (OnRobot RG2, Compute Box 에 랜으로 직접 연결)
-RG_IP, RG_PORT, RG_UNIT = "192.168.1.1", 502, 65
+RG_IP, RG_PORT, RG_UNIT = settings.RG_IP, settings.RG_PORT, settings.RG_UNIT
 GRIP_FORCE, OPEN_FORCE = 20.0, 10.0       # 오므릴 때 / 벌릴 때 힘(N), RG2 최대 40
 GRIP_MAX = 110.0              # H 로 벌리는 폭(mm). 110 = RG2 최대 (손가락 끝 보정 때문에 실제 표시는 더 작을 수 있음)
 
