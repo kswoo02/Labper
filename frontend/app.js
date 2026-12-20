@@ -1,4 +1,5 @@
 import { createBench } from "./scene.js";
+import { openLink } from "./link.js";
 import { HAND_SUBS, handSub, needsHuman } from "./hand_steps.js";
 // 랩퍼 화면. 명령은 REST(/api/...)로 보내 답을 받고, 상태는 WebSocket(/ws)으로 받는다.
 // /ws 는 두 가지를 보낸다: state(바뀔 때와 1초마다, 화면 전체를 다시 그림) / motion(관절·그리퍼, 10Hz, 3D 만 움직임)
@@ -9,12 +10,12 @@ const CHIP = { connecting: "연결 중", disconnected: "연결 안 됨", ready: 
 
 const bench = createBench($("bench"));
 let snap = null;
-let ws = null;
+let link = null;
 
 let motion = { joints: null, gripper: null };
 
 // ---------- 명령 ----------
-const COMMAND_TIMEOUT_MS = 5000, NOTICE_MS = 6000;
+const COMMAND_TIMEOUT_MS = 5000, ESTOP_TIMEOUT_MS = 2000, NOTICE_MS = 6000;
 let noticeTimer = null;
 function notice(text) {                              // 명령이 거부되거나 안 갔을 때 잠깐 보이는 짧은 문구
   clearTimeout(noticeTimer);
@@ -22,10 +23,10 @@ function notice(text) {                              // 명령이 거부되거�
   if (text) noticeTimer = setTimeout(() => notice(""), NOTICE_MS);
 }
 // 명령을 보내고 받아들여졌으면 true. 거부되면 서버가 준 짧은 이유를 보여 준다
-async function call(method, path, body) {
+async function call(method, path, body, timeout = COMMAND_TIMEOUT_MS) {
   let text = "서버가 응답하지 않습니다";
   try {
-    const r = await fetch("/api/" + path, { method, signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS),
+    const r = await fetch("/api/" + path, { method, signal: AbortSignal.timeout(timeout),
       ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
     if (r.ok) { notice(""); return true; }
     if (r.status === 401 && path !== "login") askLogin();
@@ -41,26 +42,30 @@ const saveSettings = (body) => { settingsQueue = settingsQueue.then(() => call("
 const confirmed = () => ({ confirmed: Object.fromEntries(snap.picked.map((k) => [k, snap.goals[k]])) });
 // 비상정지는 두 길(REST, WebSocket)로 같이 보낸다: 한쪽이 막혀도 가게. 서버는 같은 것이 두 번 와도 한 번만 처리한다
 async function estop() {
-  let sent = false;
-  if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "estop" })); sent = true; }
-  if (!await call("POST", "estop") && !sent) notice("비상정지를 보내지 못했습니다 · 펜던트 비상정지를 누르세요");
+  if (link) link.send({ type: "estop" });
+  if (await call("POST", "estop", undefined, ESTOP_TIMEOUT_MS)) return;
+  // 연결이 조용히 끊기면 WebSocket 으로 보낸 것도 안 갔을 수 있다. 서버가 받았다는 상태가 온 때만 경고를 뺀다
+  if (!snap || !(snap.estop_pending || snap.state === "estop")) notice("비상정지를 보내지 못했습니다 · 펜던트 비상정지를 누르세요");
 }
 
 function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onmessage = (e) => {
-    const { type, ...msg } = JSON.parse(e.data);
-    if (type === "motion") { motion = msg; if (snap) renderBench(); }
-    else if (type === "state") { snap = msg; render(); }
-  };
-  ws.onclose = (e) => {
-    snap = null; ws = null; motion = { joints: null, gripper: null };
-    setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중입니다");
-    for (const id of ["start", "wipe", "reset", "release", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
-    for (const btn of PICK_BTNS) btn.disabled = true;
-    if (e.code === 4401) { setHero("disconnected", "로그인이 필요합니다", ""); askLogin(); }
-    else setTimeout(connect, 1500);
-  };
+  if (link) { link.open(); return; }
+  link = openLink({
+    url: `ws://${location.host}/ws`,
+    onMessage: ({ type, ...msg }) => {
+      if (type === "motion") { motion = msg; if (snap) renderBench(); }
+      else if (type === "state") { snap = msg; render(); }
+    },
+    onDown: (code) => {
+      snap = null; motion = { joints: null, gripper: null };
+      setHero("disconnected", "서버와 연결이 끊어졌습니다", "다시 연결하는 중 · 급하면 펜던트 비상정지를 누르세요");
+      for (const id of ["start", "wipe", "reset", "release", "goal-a", "goal-b", "goal-c"]) $(id).disabled = true;
+      for (const btn of PICK_BTNS) btn.disabled = true;
+      if (code !== 4401) return true;
+      setHero("disconnected", "로그인이 필요합니다", ""); askLogin();
+      return false;
+    },
+  });
 }
 
 // ---------- 로그인 (서버에 비밀번호를 걸었을 때만) ----------
@@ -72,7 +77,7 @@ $("login").onsubmit = async (e) => {
   e.preventDefault();
   if (!await call("POST", "login", { password: $("password").value })) { $("password").select(); return; }
   $("login").hidden = true; $("password").value = "";
-  if (!ws) connect();
+  connect();
 };
 
 function setHero(state, now, sub) {

@@ -14,6 +14,8 @@ from labper.names import RECORD_TOPIC      # labper 경로는 run_listener.py �
 from labper.ros_side import latched, side_node
 
 RUN_TIMEOUT_S = 10.0         # 진행 신호는 1초마다 온다. 이만큼 안 오면 도는 작업이 없는 것으로 본다
+MISSING_WORD = "통이 없음"     # full_process 가 컵·통을 기다릴 때 단계 이름에 넣는 말
+MISSING_KEEP_S = 4.0         # 신호는 1초마다 온다. 이만큼 안 오면 기다리는 것으로 보지 않음
 RETRY_S = 5.0                # 구독이 끊기면 다시 시도하기까지
 
 
@@ -53,6 +55,14 @@ class Signals:
             if not r or now - r["last"] > RUN_TIMEOUT_S:
                 return None
             return {**describe(r["name"], r["phase"], r["sig"]), "name": r["name"], "elapsed": round(now - r["started"], 1)}
+
+    def missing(self, now=None):
+        """컵·통이 없어 기다리는 중이면 그 말("통이 없음: C 자리 .."), 아니면 빈 글 (터미널에서 돌린 것도 보임)."""
+        now = time.time() if now is None else now
+        with self._lock:
+            r = self._run
+            at = r["phase"].find(MISSING_WORD) if r and now - r["last"] < MISSING_KEEP_S else -1
+            return r["phase"][at:] if at >= 0 else ""
 
     def cup_estimate(self):
         with self._lock:

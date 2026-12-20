@@ -10,7 +10,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "labper", "src", "labper"))      # labper.runner_client, runner_status
-from labper.runner_status import QOS_DEPTH, RUN_TOPIC, RUNNER_TOPIC, alive as runner_alive, parse as parse_run      # noqa: E402  (HMI 와 같은 기준)
+from labper.runner_status import RUNNER_TOPIC, alive as runner_alive      # noqa: E402  (HMI 와 같은 기준)
 
 
 
@@ -124,10 +124,6 @@ class DsrDriver:
         from labper.runner_client import RunnerClient
         self._runner_client = RunnerClient(self._stop_node, log=lambda t: print(f"[robot] {t}", flush=True))      # 시작·중단·이어서
         self._stop_node.create_subscription(String, RUNNER_TOPIC, self._on_runner, 10)
-        # 컵·통이 없어 기다리는 중인지: 로봇 프로그램의 실행 신호를 직접 듣는다 (터미널에서 돌린 것도, 수집기가 없어도 보이게)
-        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-        self._stop_node.create_subscription(String, RUN_TOPIC, self._on_run, QoSProfile(
-            depth=50, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._stop_exec = SingleThreadedExecutor()
         self._stop_exec.add_node(self._stop_node)
         threading.Thread(target=self._stop_exec.spin, daemon=True).start()
@@ -173,24 +169,6 @@ class DsrDriver:
         """컨트롤러가 낸 가장 최근 경고·오류 {id, level, group, code, text}. 없거나 오래됐으면 None"""
         a = getattr(self, "_alarm", None)
         return a if a and time.time() - a["id"] < self.ALARM_KEEP_S else None
-
-    MISSING_WORD = "통이 없음"                # full_process 가 컵·통을 기다릴 때 단계 이름에 넣는 말
-    MISSING_KEEP_S = 4.0                      # 신호는 1초마다 온다. 이만큼 안 오면 기다리는 것으로 보지 않음
-
-    def _on_run(self, msg):
-        d = parse_run(msg.data)
-        if d is None:
-            return
-        run, phase = d["run"], d["phase"]
-        if d.get("event") != "end" and self.MISSING_WORD in phase:
-            self._missing = {"run": run, "what": phase[phase.index(self.MISSING_WORD):], "at": time.time()}
-        elif (getattr(self, "_missing", None) or {}).get("run") == run:
-            self._missing = None
-
-    def missing(self):
-        """컵·통이 없어 기다리는 중이면 그 말("통이 없음: C 자리 .."), 아니면 빈 글."""
-        m = getattr(self, "_missing", None)
-        return m["what"] if m and time.time() - m["at"] < self.MISSING_KEEP_S else ""
 
     def joints(self):
         """실제 로봇 관절각 [rad] 6개. 아직 못 받았으면 None."""

@@ -297,7 +297,7 @@ class Labper:
         if self._waiting():
             what = (self._runner_status() or {}).get("wait_what", "")
             return {"what": what, "web": True} if what.startswith("통이 없음") else None
-        what = self.driver.missing() if self.driver and self.state not in ("connecting", "running") and hasattr(self.driver, "missing") else ""
+        what = self.signals.missing() if self.state not in ("connecting", "running") else ""
         return {"what": what, "web": False} if what else None
 
     def _restart_parts(self):
