@@ -493,7 +493,7 @@ class Labper:
                 time.sleep(gap)
                 with self.lock:
                     n = self.driver.robot_state()
-                if n == STANDBY or self.estop_pending:
+                if n is None or n == STANDBY or self.estop_pending:      # None: 이미 두 번 물었는데 답이 없음. 더 기다리지 않음
                     break
         except Exception as e:
             print(f"[server] 비상정지를 풀지 못함 ({type(e).__name__}): {e}", flush=True)

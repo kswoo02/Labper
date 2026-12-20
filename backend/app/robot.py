@@ -30,7 +30,7 @@ class DsrDriver:
     ROBOT_ID, ROBOT_MODEL = "dsr01", "m0609"
 
     def __init__(self):
-        self._dsr = None
+        self._dsr = self._node = None
         self._connected = False
         self._joints = None
         self._runner, self._runner_at = None, 0.0
@@ -51,7 +51,7 @@ class DsrDriver:
         node = rclpy.create_node("labper_motion", namespace=self.ROBOT_ID)
         setattr(DR_init, "__dsr__node", node)
         import DSR_ROBOT2 as dsr
-        self._dsr = dsr
+        self._dsr, self._node = dsr, node
 
         self.connect_step = "서비스 찾기"
         for client in (dsr._ros2_set_current_tool, dsr._ros2_set_current_tcp):
@@ -200,11 +200,14 @@ class DsrDriver:
         """dsr_controller2 의 system/get_robot_state 로 묻는다. 번호(0~15), 못 받으면 None."""
         if not self._connected:
             return None
+        # DSR_ROBOT2.get_robot_state() 는 답이 올 때까지 끝없이 기다린다. 묻는 중에 로봇 연결(sodreal)이 꺼지면 서버의 lock 을 쥔 채 굳어 비상정지 해제도 못 보냈다 (12-20)
+        cli = self._dsr._ros2_get_robot_state
         try:
-            n = self._dsr.get_robot_state()
+            if not cli.service_is_ready():
+                return None
+            return int(self._ask(self._node, cli, "로봇 상태 묻기", tries=2).robot_state)
         except Exception:
             return None
-        return None if n == -1 else n
 
     def release(self, state):
         """비상정지·보호 정지 풀기 = 서보 켜기. HMI 의 '비상정지 해제' 와 같은 서비스와 값이다. 로봇은 움직이지 않는다.

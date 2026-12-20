@@ -61,3 +61,21 @@ def test_failure_still_goes_back_to_auto(monkeypatch, bad):
 def test_moving_robot_is_not_switched_to_manual(monkeypatch):
     log, error = prepare(monkeypatch, tool="", state=2)
     assert error and not any(x[0] == "mode" for x in log)
+
+
+def ask_state(monkeypatch, lost=0, ready=True):
+    waits = []
+    monkeypatch.setattr("rclpy.spin_until_future_complete", lambda *a, **k: waits.append(k["timeout_sec"]))
+    cli = Client([], "state", NS(robot_state=1, success=True), lost)
+    cli.service_is_ready = lambda: ready
+    d = robot.DsrDriver()
+    d._dsr, d._connected = NS(_ros2_get_robot_state=cli), True
+    return d.robot_state(), waits
+
+
+def test_state_question_never_waits_forever(monkeypatch):
+    """묻는 중에 로봇 연결이 꺼져도 돌아와야 비상정지 해제를 보낼 수 있다 (12-20)"""
+    assert ask_state(monkeypatch) == (1, [3.0])
+    assert ask_state(monkeypatch, lost=1) == (1, [3.0, 3.0])        # 답 하나가 사라진 것으로는 끊긴 것으로 보지 않음
+    assert ask_state(monkeypatch, lost=9) == (None, [3.0, 3.0])
+    assert ask_state(monkeypatch, ready=False) == (None, [])        # 연결이 꺼져 있으면 바로
