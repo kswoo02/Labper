@@ -4,6 +4,7 @@
 파일을 못 써도 로봇 동작에는 영향이 없음"""
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -149,16 +150,38 @@ def phase(name):
         _current.phase(name)
 
 
+# 화면에서 뺄 줄: 시험하며 값을 보려고 넣은 측정·계산 과정 (12-20 사용자: 필요한 것만 나오게). 기록 파일에는 다 남음
+# 보일 것을 고르지 않고 뺄 것을 고름: 새로 생긴 글이나 처음 보는 오류가 숨지 않게
+QUIET = re.compile(r"""^\s*(?:
+    $ | │ | \|[-─]
+    | (?:lid_open|lid_close|pour_move|shake_move|wipe_move|cup_pour)\s+[A-Z_]+\ [\d.]
+    | 빠른\ 시험\ | 이동\ 속도\ \d | 병·받침\ 여유\ | 건네기:\ 통\ .*로\ 봄 | 뚜껑\ 놓는\ 자리:
+    | 툴\ .*\ /\ TCP\ | 경로\ 검사\ | 경로\ 문제없음 | 짧은\ 길\ 검사: | 길\ 검사: | 닫기\ 끝\ 자리\ Z
+    | 실제\ 로봇\ \| | 로봇:\ 실제 | auto:\ 바로\ 출발 | nonstop:\ | 완료$
+    | [A-C]\ 관절값\ \[ | .*좌표와\ 관절값\ 차이\ | \d번은\ 통\ 잡는\ 좌표가\ 없어서 | 그리퍼\ 세움:
+    | 지그재그\ 줄\ | 넓이\ X\ | 묶음\ \d+:\ 점\ 
+    | (?:그리퍼\ |닫은\ |잡은\ )?폭\ -?[\d.]+\ mm | \d+\ N\ 으로\ 쥠: | 잡음:\ 폭 | 놓음:\ 폭
+    | \[잡기\ 전\ 빈손\] | 뚜껑을\ 따라\ 옆으로 | (?:왼쪽|오른쪽)으로\ \d+도\ 돌림 | \d+도:\ 
+    | 끝까지\ 내려감\ \( | 누르기\ \d+/ | \d+\ N\ 으로\ (?:누름|닿아서\ 멈춤): | 닫힌\ 높이까지\ 내려옴
+    | 빈손\ 기준 | 기준\ 무게\ 재기 | 안정됨\ \( | 관절\ ->\ 저울\ 환산 | 각도\ 식: | 손목으로\ 잰\ 컵\ 무게
+    | [\d.]+\ 초\ +Fz\ | 기준\ Fz\ | 순응제어\ 켬: | 목표와\ 옆으로\ 
+    )""", re.X)
+ALARM = re.compile(r"!!|>>|오류|실패|중단|못|잠김|충돌|늦|미끄러")     # 이 말이 있으면 QUIET 여도 보임
+
+
 NO_RECORD = ("key_move", "web_runner")     # 손으로 움직이는 프로그램, 다른 프로그램을 띄우기만 하는 노드: 관절값 녹화와 /labper/run 신호를 내지 않음 (화면 기록 .log 는 그대로 남음)
 
 
 class Log:
+    quiet = False
+
     def __init__(self, name):
         """여기서부터 화면에 나오는 글을 기록함. 끝날 때 close 를 부를 것"""
         self.screen, self.file, self.path = sys.stdout, None, None
         self.command, self.t0 = " ".join([name] + sys.argv[1:]), time.time()
         self.last_error = ""
         self.brief, self._buf = None, ""   # brief: 화면에 보일 줄만 고르는 정규식 (파일에는 다 남김). None = 다 보임
+        # self.quiet: True 면 QUIET 줄을 화면에서 뺌 (brief 가 있으면 그것을 따름)
         try:
             os.makedirs(LOG_DIR, exist_ok=True)
             self.path = os.path.join(LOG_DIR, time.strftime("%Y%m%d_%H%M%S") + f"_{name}_{os.getpid()}.log")
@@ -208,18 +231,18 @@ class Log:
 
     def write(self, text):
         self.note(text)
-        if self.brief is None:
+        if self.brief is None and not self.quiet:
             self._show(text)
             return len(text)
         self._buf += text
         while "\n" in self._buf:
             line, self._buf = self._buf.split("\n", 1)
-            if self.brief.search(line):
+            if self.brief.search(line) if self.brief else ALARM.search(line) or not QUIET.search(line):
                 self._show(line + "\n")
         return len(text)
 
     def flush(self):
-        if self.brief is not None and self._buf:      # 줄바꿈 없이 끝난 글 = input() 의 질문: 그대로 보임
+        if (self.brief is not None or self.quiet) and self._buf:      # 줄바꿈 없이 끝난 글 = input() 의 질문: 그대로 보임
             self._show(self._buf)
             self._buf = ""
         self._show()

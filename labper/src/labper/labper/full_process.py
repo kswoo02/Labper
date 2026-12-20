@@ -254,7 +254,7 @@ def wait_bottles(node, auto, chosen, goals, cups=False):
 
 FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
-WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup")   # = 없이 쓰는 옵션
+WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup", "log")   # = 없이 쓰는 옵션
 RUB = settings.FAST.RUB
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
@@ -542,6 +542,7 @@ def logged(name="full_process", run=None):
     old = os.environ.get("LABPER_RECORD")
     os.environ["LABPER_RECORD"] = "0"
     run_log = Log(name)
+    run_log.quiet = "log" not in sys.argv                # 화면은 필요한 줄만. log 를 붙이면 시험 때처럼 다 보임 (파일에는 늘 다 남음)
     if old is None:
         del os.environ["LABPER_RECORD"]
     else:

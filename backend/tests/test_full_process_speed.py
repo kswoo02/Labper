@@ -1,4 +1,5 @@
 """full_process speed= : 이동은 빨라지고(든 이동도 full_fast 값까지), 무게 재기·붓기·돌리기·닿기 속도는 그대로여야 한다."""
+import sys
 import re
 from pathlib import Path
 
@@ -146,3 +147,34 @@ def test_brief_screen_shows_only_weight_lines_and_prompts(tmp_path, monkeypatch)
     out = screen.getvalue()
     assert "A 잡기" not in out and "비교 (병 포함)" not in out and "│    1 │" in out and "받는 병 저울 값: " in out
     assert "A 잡기" in next(tmp_path.glob("*_완료.log")).read_text(encoding="utf-8")
+
+
+def test_screen_hides_test_values_but_never_warnings(tmp_path, monkeypatch):
+    """12-20 사용자: 화면에는 필요한 것만. 파일에는 다 남고, 경고·사람에게 하는 말·처음 보는 글은 늘 보임"""
+    import io
+    from labper import run_log
+    monkeypatch.setattr(run_log, "LOG_DIR", str(tmp_path))
+    hidden = ["   폭 100.1 mm", "   3.0 초  Fz  -2.29 N  받친 힘     7 %", "pour_move  SLOW 200, CARRY 300, VEL_J 90, ACC_J 180",
+              "   │    1 │  91.0° │", "   |---|---|", "경로 검사 중...", "툴 Tool Weight / TCP GripperDA_v1", "   67도: 0.4 Nm, 3 N, 위로 +2.3 mm, 옆으로 1.7 mm"]
+    shown = ["[3/20] A 잡기", "========== [2/5] 컵 붓기 ==========", "   통: !! 없음 (그리퍼가 빈손으로 닫힘)  폭 -0.3 mm",
+             "   >> 이제 통을 잡고 위로 들어 올리세요", "!! 직선 이동 중 로봇이 멈춤: 안전 정지 !!", "   복구됨 (대기, 자동 모드). 이어서 함",
+             "경로 검사 실패", "   처음 보는 글", "오류로 멈춤: 툴, TCP 설정 실패", "   오른쪽으로 80도 돌림: 손가락이 뚜껑에서 미끄러짐", "컵 붓기 끝: A 79/80 g (4 번)"]
+    for argv, quiet in ((["full_fast", "nonstop"], True), (["full_fast", "nonstop", "log"], False)):
+        screen = io.StringIO()
+        monkeypatch.setattr("sys.stdout", screen)
+        monkeypatch.setattr("sys.argv", argv)
+
+        def job():
+            for line in hidden + shown:
+                print(line)
+            sys.stdout.write("Enter 를 누르면 진행 ")
+            sys.stdout.flush()
+        full_process.logged("t", job)
+        out = screen.getvalue()
+        assert all(x in out for x in shown) and "Enter 를 누르면 진행 " in out
+        assert [x for x in hidden if x in out] == ([] if quiet else hidden)
+    for f in tmp_path.glob("*.log"):
+        if f.name != "all_runs.log":
+            text = f.read_text(encoding="utf-8")
+            assert all(x.strip() in text for x in hidden + shown)
+    assert "log" in full_process.WORDS
