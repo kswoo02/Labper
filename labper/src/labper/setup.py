@@ -59,11 +59,8 @@ setup(
             "wipe_move = labper.wipe_move:main",
             "wipe_viz = labper.wipe_viz:main",
             "cup_viz = labper.cup_viz:main",
-            "cup_grip = labper.cup_grip:main",
             "cup_pour = labper.cup_pour:main",
             "handover = labper.handover:main",
-            "grip_view = labper.grip_view:main",
-            "table_spot = labper.table_spot:main",
         ],
     },
 )

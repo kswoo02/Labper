@@ -95,10 +95,10 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
       {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
     to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
     keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 사람에게 건네기, 12-16 사용자)
-    view: 잡는 위치 보기 (grip_view, 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
+    view: 잡는 위치 보기 (grip_view 가 썼음, 12-20 지움. 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
           view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
     weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_process 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
-    nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 출발 전에 따로 셈)"""
+    nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 썼음)"""
     import DSR_ROBOT2 as dr
     from DR_common2 import posj, posx
     from labper import link
