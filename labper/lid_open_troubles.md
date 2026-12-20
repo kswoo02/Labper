@@ -761,3 +761,14 @@
 - 증상: `Failed to find the following files: .../labper_msgs/share/labper_msgs/package.sh`, `1 package failed: labper`.
 - 원인: 빈 폴더에 `--packages-select labper` 로 하나만 빌드함. labper 는 labper_msgs 가 먼저 있어야 함.
 - 해결: `--packages-select labper_msgs labper` 로 둘 다 빌드. deploy.sh 도 이렇게 함.
+
+### 12-20 13:21 비상정지 해제를 눌러도 '서보 꺼짐' 에서 안 바뀜
+- 증상: 웹에 "비상정지를 풀지 못했습니다". 서보 켜기 명령은 컨트롤러까지 갔지만 상태가 3(서보 꺼짐) 그대로.
+- 로그: 12-19 16:48:47 "Slave with station address 1002~1007 absent" (그룹 1, 코드 4026), 12-20 12:58:31 4026 "0x10020 Check error code".
+- 원인: 확인 안 됨. 컨트롤러가 로봇 팔 안의 장치들과 통신하지 못하는 상태로 보임 (전원이 꺼졌는지, 케이블인지 모름). 코드 변경 전에 생김.
+- 해결: 아직. 로봇 전원을 껐다 켜고 sodreal, labper 순서로 다시 켜 볼 것.
+
+### 12-20 13:37 로봇은 정상인데 웹만 '비상정지를 푸는 중' 에 멈춤
+- 증상: sodreal 을 다시 켠 뒤 로봇 상태는 1(대기)인데 웹은 서보 꺼짐으로 보이고 해제가 끝나지 않음.
+- 원인: 확인 안 됨. 서보 켜기 명령이 새로 켠 컨트롤러의 로그에 없음.
+- 해결: 관제 PC 에서 `pm2 restart rd2-backend`. 위의 '서보 꺼짐' 오류는 로봇 연결을 다시 켠 뒤 사라짐.
