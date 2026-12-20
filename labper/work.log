@@ -1753,3 +1753,4 @@
 2026-12-20 13:37 | 문제 | (사용자) HMI 연결 끊김, 웹이 "비상정지"로 뜸(로봇은 대기). 13:15~13:35 joint_states·web_runner 신호 끊김(810초), 13:35:57 복구. 백엔드는 13:16 ExternalShutdownException 후 재시작, 13:21 "서보를 켰지만 로봇 상태가 서보 꺼짐" | 끊긴 까닭 확인 안 됨 (Wi-Fi·discovery, 컨트롤러 서비스 막힘, EtherCAT 4025·4026 후보). 실제 로봇
 2026-12-20 13:37 | 확인 | 조사 중 /api/state 가 estop(robot_state 3) 이었으나 같은 시각 get_robot_state=1(대기). 13:37 다시 보니 ready·준비 완료로 스스로 돌아옴. 코드·설정 안 바꿈 | 실제 로봇. 멈춰 있던 까닭(releasing 고착 여부)은 확인 안 됨
 2026-12-20 14:28 | 변경 | (사용자: deploy.sh 안 쓰고 하나씩) 두 PC 에 d61135e9 적용: 관제 PC pull, 로봇 PC 빌드, rd2-backend·rd2-collector 다시 켬. 관제 PC 에 커밋 안 된 13:37 기록 2줄과 문제 기록은 저장소에 합치고 원본은 관제 PC stash 에 둠 | 웹 서버는 새 코드로 준비 완료. web_runner 는 아직 644afbc7 이라 labper.launch.py 를 다시 켜야 함. 실제 로봇 동작은 확인 안 함
+2026-12-20 14:34 | 확인 | labper.launch.py 다시 켠 뒤(14:34) 버전: 웹 서버·web_runner 모두 d61135e9, 준비 완료 | 새 코드로 도는 것 확인. 실제 로봇 동작은 아직 안 해 봄
