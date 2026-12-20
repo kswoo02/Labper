@@ -55,6 +55,7 @@ import random
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 from labper import settings
 from labper.robot_common import trim_mean
@@ -235,45 +236,11 @@ def options(argv):
 FETCH_TOP, FETCH_CLEAR = (580.0, 600.0), 40.0   # 빈 통을 넣은 뒤 시작좌표로 바로 가기: 올라갈 높이 후보 (TCP Z mm), 놓은 통·컵과 띄울 거리 (mm)
 
 
-def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False, fetch=False):
-    """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_process 에서 이어 부를 때). 아니면 시작좌표에서 출발
-    pick: 섞는 통 자리에 놓인 통을 잡는 것부터 함 (from_high 와 같이 쓰지 않음)
-    receive: 놓은 뒤 그 자리에서 빈 통을 받아 책상 자리에 둠 (put=holder 면 (1,3) 받침에 끼움) (handback.receive, 12-17 사용자)
-    fetch: 놓고 물러난 뒤 고정 자리 (pick_x, pick_y, pick_z) 의 빈 통을 집어 (1,3) 받침에 넣음 (handback.fetch, 12-17 사용자: full_process 는 이것)
-    to_home: 끝나고 시작좌표로. False 면 (full_process 에서 다음이 걸레질) 시작좌표에 안 들르고 높은 곳에서 끝냄:
-             받기를 했으면 받침의 통 위 Z HIGH_Z (섞기가 끝나는 자리와 같음), 아니면 물러난 위 Z HIGH_Z. 걸레질이 거기서 바로 걸레 위로 감"""
-    # empty: 빈손으로 건네는 자리까지 가서 받기부터 (handover take. 건네기·힘 기다리기 없음)
-    from labper import handback
-    import os
-    import DSR_ROBOT2 as dr
-    from DR_common2 import posj, posx
-    import rclpy
-    from labper import link, run_signal
-    from labper.pour_move import (A_J, ACC_J, FAST, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                  POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, SLOW, START_J, STEP_JUMP,
-                                  VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap, rot_zyz, at,
-                                  LIFT, OPEN_WIDTH, SIM_MISSING, A_X, B_X, C_X)
-    from labper.robot_common import Arm, open_wide, set_tool_tcp, wait_ready
-    from labper.shake_move import BODY_X, BOTTLE_R, CLEAR, HIGH_Z, START_UP_Z, bottle_gap, gripper_points
-    # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
-    k_sp = P["speed"] / 100.0
-    FREE_J, FREE_A = VEL_J + (FULL_J - VEL_J) * k_sp, ACC_J + (FULL_A - ACC_J) * k_sp
-    FREE_LINE = CARRY = FAST + (FULL_LINE - FAST) * k_sp
-    NEAR_V, LIFT_V = SLOW + (FULL_NEAR - SLOW) * k_sp, SLOW + (FULL_LIFT - SLOW) * k_sp
-    # 사람 옆에서 움직이는 것(내밀기·거둬들이기·놓고 물러나기)은 원래 속도까지만
-    VEL_J, ACC_J, FAST, SLOW = min(VEL_J, 30), min(ACC_J, 30), min(FAST, 120), min(SLOW, 50)
-    if pick and (held or from_high):
-        raise ValueError("pick 은 held·from_high 와 같이 쓰지 않음")
-    if fetch and (receive or empty):
-        raise ValueError("fetch 는 receive·take 와 같이 쓰지 않음")
-    # fetch 만 (pick·held·from_high 없이, 12-17 저녁 사용자): 건네기 없이 시작좌표에서 빈손으로 가서 빈 통 집어 받침에 넣기만 시험
-    only = fetch and not (pick or held or from_high)
-    if empty:
-        if pick or held or from_high:
-            raise ValueError("empty 는 pick·held·from_high 와 같이 쓰지 않음")
-        receive = True
-        P = dict(P, take_s=0.0)                            # 가져갈 통이 없음
-    link.guard(node, dr)
+def check_hold(c):
+    """시작해도 되는지 봄 (로봇이 준비됐는지, 그리퍼가 통을 잡고 있는지)"""
+    from labper.pour_move import Gripper
+    from labper.robot_common import set_tool_tcp, wait_ready
+    node, held, pick, empty, dr, only = c.node, c.held, c.pick, c.empty, c.dr, c.only
 
     real = wait_ready(dr, ("get_robot_state", "get_robot_system", "movej", "movel", "fkin", "ikin", "get_solution_space",
                            "check_motion", "get_current_posj", "get_current_posx", "task_compliance_ctrl",
@@ -296,6 +263,14 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
 
     set_tool_tcp(node, dr, real)
 
+    c.real, c.mode, c.held_w, c.rg = real, mode, held_w, rg
+
+
+def make_sim_grip(c):
+    """가상 로봇의 그림 속 그리퍼"""
+    import rclpy
+    node, real = c.node, c.real
+
     sim_grip = None
     if not real:
         from onrobot_rg_msgs.srv import SetCommand
@@ -311,6 +286,15 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         rad = SIM_OPEN_RAD + (SIM_CLOSED_RAD - SIM_OPEN_RAD) * (110.0 - max(0.0, min(110.0, w))) / 110.0
         fut = sim_grip.call_async(SetCommand.Request(command=f"{rad:.4f}"))
         rclpy.spin_until_future_complete(node, fut, timeout_sec=5.0)
+
+    c.sim_width = sim_width
+
+
+def make_solver(c):
+    """관절값 풀기와 직선 길 검사"""
+    from DR_common2 import posj, posx
+    from labper.pour_move import A_J, JOINT_LIMIT, JUMP_LIMIT, PATH_DEG, PATH_MM, POS_TOL, ROT_TOL, STEP_JUMP, WRIST_MIN, pos_gap, rot_gap
+    dr = c.dr
 
     # --- 자세와 경로 검사 (shake_move 와 같은 기준) ---
     limit = JOINT_LIMIT[:2] + [132.0] + JOINT_LIMIT[3:]
@@ -340,6 +324,16 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                       STEP_JUMP if i else JUMP_LIMIT, space, lim)
         return q
 
+    c.limit, c.solve, c.path = limit, solve, path
+
+
+def make_points(c):
+    """지나갈 곳들의 좌표"""
+    from DR_common2 import posj
+    from labper.pour_move import START_J, pos_gap, rot_gap, rot_zyz, at, LIFT
+    from labper.shake_move import BODY_X, HIGH_Z, START_UP_Z
+    P, from_high, dr = c.P, c.from_high, c.dr
+
     start_x = [float(v) for v in dr.fkin(posj(START_J), dr.DR_BASE)]
     start_up = start_x[:2] + [START_UP_Z] + start_x[3:]
     high = BODY_X[:2] + [HIGH_Z] + BODY_X[3:]
@@ -357,6 +351,19 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         now = [float(v) for v in dr.get_current_posx(dr.DR_BASE)[0]]
         if pos_gap(now, high) > 10.0 or rot_gap(now, high) > 2.0:
             raise RuntimeError(f"섞기 끝 자리(통 위 Z {HIGH_Z:g})가 아님: {[round(v, 1) for v in now]}")
+
+    c.start_x, c.start_up, c.high, c.up, c.hand, c.near, c.back_pt, c.retreat = start_x, start_up, high, up, hand, near, back_pt, retreat
+    c.retreat_up = retreat_up
+
+
+def plan_hand(c):
+    """건네는 자리까지의 길을 풀어 봄"""
+    from labper import handback
+    from DR_common2 import posj
+    from labper.pour_move import A_J, START_J
+    from labper.shake_move import BODY_X
+    P, from_high, dr, limit, solve, path, start_x, start_up = c.P, c.from_high, c.dr, c.limit, c.solve, c.path, c.start_x, c.start_up
+    high, up, hand, near = c.high, c.up, c.hand, c.near
 
     # 12-17 사용자: 쓸데없는 길 빼기. 시작좌표 위 -> 바로 통 위 LIFT (높은 곳에 안 들름), 통 위에서 바로 사람 쪽으로,
     #   받은 통도 사람 쪽에서 바로 통 위로, 끝나면 통 위에서 바로 시작좌표 위로
@@ -377,10 +384,24 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     # 받침 자리는 BODY_X 보다 로봇에 6 mm 가까워 J3 가 더 굽음: 사용자가 펜던트로 Z 115.4 에 댄 자세가 J3 132.13°.
     # 그래서 받침에 넣는 길만 J3 검사 한계를 RECV_J3 로 (로봇 자체 한계보다 한참 안쪽. 다른 길은 그대로 132)
     seat_lim = limit[:2] + [RECV_J3] + limit[3:]
+
+    c.start_up_j, c.up_j, c.origin_j, c.near_j, c.hand_j, c.seat, c.pp = start_up_j, up_j, origin_j, near_j, hand_j, seat, pp
+    c.seat_lim = seat_lim
+
+
+def plan_put(c):
+    """빈 통을 받으면 받침(책상)까지, 아니면 물러나는 길을 풀어 봄"""
+    from labper import handback
+    from labper.shake_move import HIGH_Z
+    P, receive, to_home, solve, path, high, up, hand = c.P, c.receive, c.to_home, c.solve, c.path, c.high, c.up, c.hand
+    retreat, retreat_up, up_j, hand_j, pp, seat_lim = c.retreat, c.retreat_up, c.up_j, c.hand_j, c.pp, c.seat_lim
+    fs_j = leave_j = leave_up = on_table = None       # 안 쓰는 길이면 None 그대로
+
+    def over(p):
+        return handback.with_z(p, up[2])
+
     if receive:
         # 12-17 사용자: 최소 궤적. 사람 쪽 -> 관절 이동 바로 책상 자리 위 -> 다시 잡고 입구 높이로 옆 받침 입구 위 -> 넣기
-        def over(p):
-            return handback.with_z(p, up[2])
         fs_j = None                                                 # put=holder regrip=0 (12-17 16:57 사용자): 책상 자리에 안 감
         on_table = P["put"] == "table"                              # 책상에 두고 끝 (12-17 17:07 사용자): 받침 쪽 길은 안 씀
         if on_table or P["regrip"]:
@@ -421,6 +442,18 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     else:
         back_j = path(hand, retreat, hand_j, f"놓은 뒤 뒤로 {P['back']:g} mm")
         retreat_up_j = path(retreat, retreat_up, back_j, "물러난 뒤 위로")
+
+    c.over, c.fs_j, c.leave_j, c.leave_up, c.on_table, c.retreat_up_j = over, fs_j, leave_j, leave_up, on_table, retreat_up_j
+
+
+def plan_fetch(c):
+    """고정 자리의 빈 통을 집어 받침에 넣는 길을 풀어 봄"""
+    from labper import handback
+    from labper.shake_move import HIGH_Z
+    P, to_home, fetch, only, solve, path, high, up = c.P, c.to_home, c.fetch, c.only, c.solve, c.path, c.high, c.up
+    start_up_j, seat_lim, leave_j, leave_up, retreat_up_j = c.start_up_j, c.seat_lim, c.leave_j, c.leave_up, c.retreat_up_j
+    fetch_top = fetch_up_j = fp = from_j = pa_j = None       # 안 쓰는 길이면 None 그대로
+
     if fetch:
         # 12-17 사용자: 건네고 물러난 뒤 (Z HIGH_Z) 고정 자리의 빈 통 위로 관절 이동 -> 똑바로 내려가 잡기 -> 들어 받침 입구 위로 -> 넣기
         fp = handback.fetch_poses(P)
@@ -446,6 +479,17 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         fetch_top = None                                            # 놓고 한 번에 올라갈 높은 곳 (아래 검사에서 정함)
         if not to_home:                                             # 다음 걸레질: 받침의 통 위 높은 곳에서 끝 (receive 와 같음)
             path(fp["leave"], high, leave_j, f"놓은 통 위 -> Z {HIGH_Z:g}", lim=seat_lim)
+
+    c.leave_j, c.leave_up, c.fetch_top, c.fetch_up_j, c.fp, c.from_j, c.pa_j = leave_j, leave_up, fetch_top, fetch_up_j, fp, from_j, pa_j
+
+
+def make_clear(c):
+    """지나는 자세와 컵·놓은 통의 간격 보기"""
+    from labper import handback
+    from DR_common2 import posj
+    from labper.pour_move import rot_zyz, A_X, B_X, C_X
+    from labper.shake_move import CLEAR, bottle_gap, gripper_points
+    dr = c.dr
 
     # 컵 A·B·C 와 떨어지는 거리 (섞는 통은 잡으러 가거나 들고 있는 것이라 뺌)
     cups = [("A", A_X[:2]), ("B", B_X[:2]), ("C", C_X[:2])]
@@ -482,6 +526,17 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
             raise RuntimeError(f"{name}: 그리퍼가 {best[1]} 과 {best[0]:.0f} mm 까지 가까워짐 (기준 {CLEAR:g} mm)")
         return best
 
+    c.line_poses, c.joint_poses, c.check_clear = line_poses, joint_poses, check_clear
+
+
+def clear_hand(c):
+    """건네는 자리까지 컵과 부딪히지 않는지"""
+    from labper.pour_move import RELEASE_GAP, OPEN_WIDTH
+    from labper.shake_move import BODY_X, BOTTLE_R
+    held, from_high, pick, empty, start_x, start_up, up, hand = c.held, c.from_high, c.pick, c.empty, c.start_x, c.start_up, c.up, c.hand
+    near, start_up_j, up_j, origin_j, near_j, line_poses = c.near, c.start_up_j, c.up_j, c.origin_j, c.near_j, c.line_poses
+    joint_poses, check_clear = c.joint_poses, c.check_clear
+
     w_go = 2 * BOTTLE_R if held else OPEN_WIDTH            # 시작좌표 -> 통 위: held 면 이미 들고 감
     w_back = min(110.0, 2 * BOTTLE_R + RELEASE_GAP)        # 놓은 뒤 (빈손, 벌린 폭)
     gaps = []
@@ -496,6 +551,21 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     if low < up[2] - 20.0:
         raise RuntimeError(f"건네러 가는 관절 이동 중 TCP 가 Z {low:.0f} 까지 내려감 (통 위 Z {up[2]:.0f}): 건네는 자리를 바꿀 것")
     gaps += [check_clear(to_hand, OPEN_WIDTH if empty else 2 * BOTTLE_R, "빈손으로 건네는 자리로" if empty else "통 들고 건네는 자리로")]
+
+    c.w_back, c.gaps = w_back, gaps
+
+
+def clear_put(c):
+    """받은 통을 놓는 길(또는 물러나는 길)이 부딪히지 않는지, 바로 갈 수 있는지"""
+    from labper import handback
+    from labper.pour_move import START_J, OPEN_WIDTH
+    from labper.shake_move import BOTTLE_R, HIGH_Z
+    P, receive, to_home, fetch, only, start_x, start_up, high = c.P, c.receive, c.to_home, c.fetch, c.only, c.start_x, c.start_up, c.high
+    up, hand, retreat, retreat_up, start_up_j, up_j, near_j = c.up, c.hand, c.retreat, c.retreat_up, c.start_up_j, c.up_j, c.near_j
+    pp, over, fs_j, leave_j, leave_up, on_table, retreat_up_j = c.pp, c.over, c.fs_j, c.leave_j, c.leave_up, c.on_table, c.retreat_up_j
+    line_poses, joint_poses, check_clear, w_back, gaps = c.line_poses, c.joint_poses, c.check_clear, c.w_back, c.gaps
+    leave_direct = table_direct = None       # 안 쓰는 길이면 None 그대로
+
     if receive:
         # 사람 쪽에서 책상 자리 위로 바로 관절 이동이 되나 (안 되면 통 위를 거쳐 감)
         table_poses = joint_poses(near_j, fs_j) if fs_j else []
@@ -543,6 +613,20 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
             gaps += [check_clear(joint_poses(retreat_up_j, start_up_j) + line_poses(start_up, start_x), OPEN_WIDTH, "시작좌표로 돌아가기")]
     if only:                                                        # 건네기 길은 안 감: 검사에서 뺌
         gaps = [check_clear(line_poses(start_x, start_up), OPEN_WIDTH, "시작좌표 -> 위로")]
+
+    c.gaps, c.leave_direct, c.table_direct = gaps, leave_direct, table_direct
+
+
+def clear_fetch(c):
+    """빈 통을 집어 넣는 길이 부딪히지 않는지, 시작좌표로 바로 갈 수 있는지"""
+    from labper import handback
+    from labper.pour_move import START_J, OPEN_WIDTH
+    from labper.shake_move import BOTTLE_R, HIGH_Z
+    to_home, fetch, path, start_x, start_up, high, start_up_j = c.to_home, c.fetch, c.path, c.start_x, c.start_up, c.high, c.start_up_j
+    seat_lim, leave_j, leave_up, fetch_top, fetch_up_j, fp = c.seat_lim, c.leave_j, c.leave_up, c.fetch_top, c.fetch_up_j, c.fp
+    from_j, pa_j, line_poses, joint_poses, check_clear, w_back = c.from_j, c.pa_j, c.line_poses, c.joint_poses, c.check_clear, c.w_back
+    gaps, leave_direct = c.gaps, c.leave_direct
+
     if fetch:
         to_pick = joint_poses(from_j, pa_j)
         low = min(x[2] for x in to_pick)
@@ -577,9 +661,17 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         elif not leave_direct:
             gaps += [check_clear(line_poses(fp["leave"], leave_up) + joint_poses(fetch_up_j, start_up_j)
                                  + line_poses(start_up, start_x), OPEN_WIDTH, "놓은 통 -> 위로 -> 시작좌표", seated)]
-    d, who = min(gaps)
-    print(f"   경로 문제없음. 전달 자세 관절 {[round(v, 1) for v in hand_j]}, 컵과 가장 가까울 때 {d:.0f} mm ({who})",
-          flush=True)
+
+    c.fetch_top, c.gaps, c.leave_direct = fetch_top, gaps, leave_direct
+
+
+def make_moves(c):
+    """이동 동작과 단계 알리기"""
+    from DR_common2 import posj, posx
+    from labper import run_signal
+    from labper.pour_move import JOINT_TOL, POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, pos_gap, rot_gap
+    from labper.robot_common import Arm
+    node, log, dr, ACC_J, VEL_J, FREE_A, FREE_J, real = c.node, c.log, c.dr, c.ACC_J, c.VEL_J, c.FREE_A, c.FREE_J, c.real
 
     # --- 움직이기 (충돌로 멈추면 collision 이 복구한 뒤 같은 목표로 다시) ---
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
@@ -603,8 +695,15 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         print(f"-> {name}", flush=True)
         action()
 
-    out = {"mode": mode, "result": "", "base_fz": None, "wait_s": None, "max_ratio": None, "release_w": None,
-           "grip_w": None}
+    c.joint, c.line, c.step = joint, line, step
+
+
+def make_hand(c):
+    """그리퍼로 벌리고, 잡고, 놓쳤는지 보고, 든 채 옮기기"""
+    import os
+    from labper.pour_move import OPEN_FORCE, Gripper, OPEN_WIDTH, SIM_MISSING
+    from labper.robot_common import open_wide
+    P, real, held_w, rg, sim_width, line, out = c.P, c.real, c.held_w, c.rg, c.sim_width, c.line, c.out
 
     def open_first():
         if real:
@@ -640,6 +739,19 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         line(target, vel)
         still_held()
 
+    c.open_first, c.grip, c.still_held, c.carry = open_first, grip, still_held, carry
+
+
+def make_fetch(c):
+    """빈 통 집어 넣기와 시작좌표로 돌아가기"""
+    from labper import handback
+    from labper.pour_move import START_J
+    from labper.shake_move import START_UP_Z
+    node, P, receive, to_home, fetch, dr, SLOW, CARRY = c.node, c.P, c.receive, c.to_home, c.fetch, c.dr, c.SLOW, c.CARRY
+    FREE_LINE, LIFT_V, NEAR_V, real, rg, sim_width, start_x = c.FREE_LINE, c.LIFT_V, c.NEAR_V, c.real, c.rg, c.sim_width, c.start_x
+    high, up, start_up_j, leave_up, fetch_top, fp, pa_j = c.high, c.up, c.start_up_j, c.leave_up, c.fetch_top, c.fp, c.pa_j
+    leave_direct, joint, line, step, out, carry = c.leave_direct, c.joint, c.line, c.step, c.out, c.carry
+
     def do_fetch():
         def force3():
             try:
@@ -665,12 +777,17 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
             step("똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE))
         out["result"] = "완료"
 
-    if only:
-        step("시작좌표", lambda: joint(START_J, free=True))
-        step(f"똑바로 위 Z {START_UP_Z:g}", lambda: line(start_up, FREE_LINE))
-        do_fetch()
-        go_home()
-        return out
+    c.do_fetch, c.go_home = do_fetch, go_home
+
+
+def go_to_person(c):
+    """(잡고) 사람 쪽 건네는 자리로 감"""
+    from labper.pour_move import START_J, Gripper, at, LIFT, OPEN_WIDTH
+    from labper.shake_move import BODY_X, START_UP_Z
+    P, held, from_high, pick, empty, dr, FAST, SLOW = c.P, c.held, c.from_high, c.pick, c.empty, c.dr, c.FAST, c.SLOW
+    FREE_LINE, LIFT_V, NEAR_V, real, held_w, rg, sim_width = c.FREE_LINE, c.LIFT_V, c.NEAR_V, c.real, c.held_w, c.rg, c.sim_width
+    start_up, up, hand, up_j, near_j, hand_j, joint, line = c.start_up, c.up, c.hand, c.up_j, c.near_j, c.hand_j, c.joint, c.line
+    step, open_first, grip, still_held, carry = c.step, c.open_first, c.grip, c.still_held, c.carry
 
     if not real and not pick and not empty:
         sim_width(SIM_W)
@@ -714,9 +831,15 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         step(f"관절 이동: 사람 쪽으로 팔을 뻗기 (건네는 자리 {NEAR:g} mm 앞)", lambda: go_j(near_j))
         step(f"마지막 {NEAR:g} mm 는 천천히 내밀기", lambda: go_line(hand, [SLOW, 15]))
 
-    # --- 기다리며 판단 ---
-    if not empty:
-        run_signal.phase("handover 힘 재는 중: 아직 잡지 마세요")   # 웹 화면에 보임
+    c.joint_carry = joint_carry
+
+
+def make_force(c):
+    """힘 읽기. 가상 로봇은 사람 흉내"""
+    from labper import handback
+    from labper.pour_move import rot_zyz
+    P, dr, real, hand = c.P, c.dr, c.real, c.hand
+
     load_n = P["load_g"] / 1000.0 * G
     fake = None if real else FakeForce(load_n)
     t_start = time.monotonic()
@@ -750,6 +873,15 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
             print(f"   [가상 자동] 넛지 흉내 {kind} ({t - nudge_t0[0]:.1f} 초)", flush=True)
         return nudge_fake.read(t)
 
+    c.load_n, c.fake, c.t_start, c.read_fz, c.nudge_fake, c.read_force3 = load_n, fake, t_start, read_fz, nudge_fake, read_force3
+
+
+def read_base(c):
+    """사람이 잡기 전의 힘(기준)을 잼"""
+    from labper import run_signal
+    P, empty, out, load_n, read_fz = c.P, c.empty, c.out, c.load_n, c.read_fz
+    base = None       # 안 쓰는 길이면 None 그대로
+
     if not empty:
         # 12-17 15:30 사용자: 기다리는 시간을 1 초로 (예전 1.5 초 + 1 초씩 두 번 = 3.5 초 이상).
         #   settle 0.4 초 + base_n 3 개 (0.3 초) 를 두 번 읽어 같으면 기준 -> 가라앉아 있으면 1.0 초. 안 가라앉으면 STEADY_TRIES 번까지 더 읽음
@@ -773,6 +905,14 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
         print("   >> 이제 통을 잡고 위로 들어 올리세요", flush=True)
         run_signal.phase("handover 이제 통을 잡고 위로 들어 올리세요")
 
+    c.base = base
+
+
+def fake_keys(c):
+    """가상 로봇: 키보드로 사람 흉내"""
+    from labper import handback
+    P, receive, fake, t_start, nudge_fake = c.P, c.receive, c.fake, c.t_start, c.nudge_fake
+
     if fake is not None and P["fake"] == "key":
         print("   [가상] 사람 흉내: l Enter = 잡고 들어 올림, t = 툭 침, p = 살짝 받침(30 %), d = 위에서 누름, r = 원래대로", flush=True)
 
@@ -792,6 +932,13 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                     print(f"   [가상] 넛지 흉내 {handback.FakeNudge.KEYS[k]}", flush=True)
         KEYS_ON.set()
         threading.Thread(target=keys, daemon=True).start()
+
+
+def wait_lift(c):
+    """사람이 통을 받쳐 들 때까지 기다림"""
+    from labper import run_signal
+    P, empty, out, load_n, fake, t_start, read_fz, base = c.P, c.empty, c.out, c.load_n, c.fake, c.t_start, c.read_fz, c.base
+
     if not empty:
         plan = list(AUTO_PLAN) if (fake is not None and P["fake"] == "auto") else []
 
@@ -818,6 +965,18 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
                     run_signal.phase("handover 기다림 (시간 초과)")
             time.sleep(P["dt"])
         out["wait_s"], out["max_ratio"] = t, judge.max_ratio
+
+
+def put_away(c):
+    """통을 놓고 물러나거나, 빈 통을 받아 받침(책상)에 둠"""
+    from labper import handback
+    from labper.pour_move import OPEN_FORCE, RELEASE_GAP, rot_zyz
+    from labper.shake_move import HIGH_Z
+    node, P, receive, to_home, empty, dr, FAST, SLOW, CARRY = c.node, c.P, c.receive, c.to_home, c.empty, c.dr, c.FAST, c.SLOW, c.CARRY
+    FREE_LINE, LIFT_V, NEAR_V, real, held_w, rg, sim_width = c.FREE_LINE, c.LIFT_V, c.NEAR_V, c.real, c.held_w, c.rg, c.sim_width
+    high, up, hand, back_pt, retreat, retreat_up, up_j = c.high, c.up, c.hand, c.back_pt, c.retreat, c.retreat_up, c.up_j
+    near_j, seat, pp, over, fs_j, table_direct, line, step = c.near_j, c.seat, c.pp, c.over, c.fs_j, c.table_direct, c.line, c.step
+    out, carry, joint_carry, read_force3 = c.out, c.carry, c.joint_carry, c.read_force3
 
     # --- 놓고 물러나기 ---
     def release():
@@ -858,6 +1017,82 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
     else:
         step(f"그리퍼 뒤쪽으로 {P['back']:g} mm 물러나기", lambda: line(retreat, SLOW))
         step(f"똑바로 Z {HIGH_Z:g} 까지 올라가기", lambda: line(retreat_up, FAST))
+
+
+def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to_home=True, empty=False, fetch=False):
+    """from_high: 섞기가 끝난 자리(통 위 Z 520)에 이미 있음 (full_process 에서 이어 부를 때). 아니면 시작좌표에서 출발
+    pick: 섞는 통 자리에 놓인 통을 잡는 것부터 함 (from_high 와 같이 쓰지 않음)
+    receive: 놓은 뒤 그 자리에서 빈 통을 받아 책상 자리에 둠 (put=holder 면 (1,3) 받침에 끼움) (handback.receive, 12-17 사용자)
+    fetch: 놓고 물러난 뒤 고정 자리 (pick_x, pick_y, pick_z) 의 빈 통을 집어 (1,3) 받침에 넣음 (handback.fetch, 12-17 사용자: full_process 는 이것)
+    to_home: 끝나고 시작좌표로. False 면 (full_process 에서 다음이 걸레질) 시작좌표에 안 들르고 높은 곳에서 끝냄:
+             받기를 했으면 받침의 통 위 Z HIGH_Z (섞기가 끝나는 자리와 같음), 아니면 물러난 위 Z HIGH_Z. 걸레질이 거기서 바로 걸레 위로 감"""
+    # empty: 빈손으로 건네는 자리까지 가서 받기부터 (handover take. 건네기·힘 기다리기 없음)
+    import DSR_ROBOT2 as dr
+    from labper import link, run_signal
+    from labper.pour_move import ACC_J, FAST, SLOW, START_J, VEL_J
+    from labper.shake_move import START_UP_Z
+    # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
+    k_sp = P["speed"] / 100.0
+    FREE_J, FREE_A = VEL_J + (FULL_J - VEL_J) * k_sp, ACC_J + (FULL_A - ACC_J) * k_sp
+    FREE_LINE = CARRY = FAST + (FULL_LINE - FAST) * k_sp
+    NEAR_V, LIFT_V = SLOW + (FULL_NEAR - SLOW) * k_sp, SLOW + (FULL_LIFT - SLOW) * k_sp
+    # 사람 옆에서 움직이는 것(내밀기·거둬들이기·놓고 물러나기)은 원래 속도까지만
+    VEL_J, ACC_J, FAST, SLOW = min(VEL_J, 30), min(ACC_J, 30), min(FAST, 120), min(SLOW, 50)
+    if pick and (held or from_high):
+        raise ValueError("pick 은 held·from_high 와 같이 쓰지 않음")
+    if fetch and (receive or empty):
+        raise ValueError("fetch 는 receive·take 와 같이 쓰지 않음")
+    # fetch 만 (pick·held·from_high 없이, 12-17 저녁 사용자): 건네기 없이 시작좌표에서 빈손으로 가서 빈 통 집어 받침에 넣기만 시험
+    only = fetch and not (pick or held or from_high)
+    if empty:
+        if pick or held or from_high:
+            raise ValueError("empty 는 pick·held·from_high 와 같이 쓰지 않음")
+        receive = True
+        P = dict(P, take_s=0.0)                            # 가져갈 통이 없음
+    link.guard(node, dr)
+
+    # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
+    c = SimpleNamespace(node=node, log=log, P=P, held=held, from_high=from_high, pick=pick, receive=receive, to_home=to_home,
+                        empty=empty, fetch=fetch, dr=dr, ACC_J=ACC_J, FAST=FAST, SLOW=SLOW, VEL_J=VEL_J, FREE_A=FREE_A, FREE_J=FREE_J,
+                        CARRY=CARRY, FREE_LINE=FREE_LINE, LIFT_V=LIFT_V, NEAR_V=NEAR_V, only=only)
+    check_hold(c)
+    make_sim_grip(c)
+    make_solver(c)
+    make_points(c)
+    plan_hand(c)
+    plan_put(c)
+    plan_fetch(c)
+    make_clear(c)
+    clear_hand(c)
+    clear_put(c)
+    clear_fetch(c)
+    hand_j, gaps = c.hand_j, c.gaps
+    d, who = min(gaps)
+    print(f"   경로 문제없음. 전달 자세 관절 {[round(v, 1) for v in hand_j]}, 컵과 가장 가까울 때 {d:.0f} mm ({who})",
+          flush=True)
+    make_moves(c)
+    mode = c.mode
+    out = {"mode": mode, "result": "", "base_fz": None, "wait_s": None, "max_ratio": None, "release_w": None,
+           "grip_w": None}
+    c.out = out
+    make_hand(c)
+    make_fetch(c)
+    start_up, joint, line, step, do_fetch, go_home = c.start_up, c.joint, c.line, c.step, c.do_fetch, c.go_home
+    if only:
+        step("시작좌표", lambda: joint(START_J, free=True))
+        step(f"똑바로 위 Z {START_UP_Z:g}", lambda: line(start_up, FREE_LINE))
+        do_fetch()
+        go_home()
+        return out
+    go_to_person(c)
+    # --- 기다리며 판단 ---
+    if not empty:
+        run_signal.phase("handover 힘 재는 중: 아직 잡지 마세요")   # 웹 화면에 보임
+    make_force(c)
+    read_base(c)
+    fake_keys(c)
+    wait_lift(c)
+    put_away(c)
     if fetch:
         do_fetch()
     go_home()

@@ -275,7 +275,7 @@ def make_moves(c):
             rise_to(above_x[2])
         joint(START_J)
 
-    c.joint, c.line, c.rise_to, c.to_start = joint, line, rise_to, to_start
+    c.joint, c.line, c.to_start = joint, line, to_start
 
 
 def make_hand(c):
@@ -559,14 +559,14 @@ def run(node, lid, auto, part, speed, go, short=False):
 
     real, rg, holding = check_start(node, dr, part, go)
     # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
-    c = SimpleNamespace(node=node, dr=dr, lid=lid, auto=auto, speed=speed, go=go, short=short, real=real, rg=rg, holding=holding)
+    c = SimpleNamespace(node=node, dr=dr, lid=lid, auto=auto, speed=speed, go=go, short=short, real=real, rg=rg)
     make_plan(c)
-    arm = c.arm = Arm(node, dr, poll=POLL)
-    c.moving, c.finish, c.where, c.j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
+    arm = Arm(node, dr, poll=POLL)
+    c.finish, c.where, c.j6 = arm.finish_lid, arm.where, arm.j6
     make_moves(c)
     c.held = [0.0]           # 잡았을 때의 그리퍼 폭
     arm.ready(press=True)
-    c.force, c.rest_force, c.halt, c.soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
+    c.force, c.rest_force, c.soft, unsoft = arm.force, arm.rest_force, arm.soft, arm.unsoft
     make_hand(c)
     c.slipped, c.still_held = holder(rg, real, c.held)
     c.turn, c.down = turner(dr, arm, speed), lowerer(dr, arm, c.still_held)

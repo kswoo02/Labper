@@ -46,6 +46,7 @@ import math
 import os
 import sys
 import time
+from types import SimpleNamespace
 
 from labper import names, settings
 
@@ -545,30 +546,12 @@ def show_plan(groups, info, path=None):
 # ============================================================
 # 로봇 동작
 # ============================================================
-def run(node, auto, log, groups, opt, out):
-    import DSR_ROBOT2 as dr
-    from DR_common2 import posj, posx
-    from labper.pour_move import (ACC_J, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, OPEN_FORCE, PATH_DEG, PATH_MM,
-                                  POS_TOL, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, START_J, STEP_JUMP,
-                                  TCP_SIM_POS, TOOL, VEL_J, WRIST_MIN, Gripper, pos_gap, rot_gap)
-    from labper.robot_common import append_csv, dsr_set_mode, dsr_set_tcp, set_tool_tcp, wait_ready
-    from labper.lid_close import PLACE_J, PLACE_X
-    from labper import collision, link
-    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)
-    dry, press, vel = opt["dry"], opt["press"], opt["vel"]
-    wacc = max(vel * WIPE_ACC_K, WIPE_ACC_MIN)
+def set_sim_tcp(c):
+    """가상 로봇이면 걸레질용 TCP 로 바꿈 (모형 손끝이 바닥에 닿게)"""
+    from labper.pour_move import TCP_SIM_POS
+    from labper.robot_common import dsr_set_mode, dsr_set_tcp
+    node, dr, real, tcp = c.node, c.dr, c.real, c.tcp
 
-    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
-                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
-    log.mode = "실제" if real else "가상"
-    out["real"] = real
-    touch_on = real and not dry                            # 힘·그리퍼를 쓰는지
-
-    tcp = set_tool_tcp(node, dr, real)
-    print(f"툴 {TOOL} / TCP {tcp}", flush=True)
-    gap = pos_gap(dr.fkin(posj(PLACE_J), dr.DR_BASE), PLACE_X)
-    if gap > (5.0 if real else 10.0):                     # 실제 5 mm: PLACE_J 가 12-16 부터 계산값이라 실제 로봇에서 2.9 mm 차이 (lid_open, lid_close 의 허용과 같게). 가상 로봇 TCP 는 역산한 근사값이라 몇 mm 어긋남 (pour_move 의 SIM 허용과 같은 이유)
-        raise RuntimeError(f"lid_close 의 PLACE 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
     if not real:                                           # PLACE 확인은 pour_move 와 같은 TCP 로 하고, 걸레질은 손가락 끝 TCP 로
         tip_pos = TCP_SIM_POS[:2] + [TCP_SIM_POS[2] + SIM_TIP] + TCP_SIM_POS[3:]
         dsr_set_mode(node, 0)
@@ -579,9 +562,11 @@ def run(node, auto, log, groups, opt, out):
             raise RuntimeError(f"가상 로봇 TCP {TCP_WIPE_SIM} 설정 실패")
         tcp = TCP_WIPE_SIM
         print(f"가상 걸레질 TCP {tcp} (오프셋 {[round(v, 2) for v in tip_pos[:3]]}): 모형 손끝이 바닥 Z 에 닿게", flush=True)
-    sol = int(dr.get_solution_space(posj(PLACE_J)))
-    D = PLACE_X[3] - PLACE_X[5]                            # 아래 볼 때 손가락 방향 (b≈180 에서는 a-c 로 정해짐): PLACE_X 와 같게
-    floor = TABLE_Z + (opt["dry_z"] if dry else 0.0)       # 문지르는 높이 (dry 면 띄움)
+
+
+def make_tools(c):
+    """손끝 자세 만들기와 wipe_viz 에 알리기"""
+    node, opt, real, D = c.node, c.opt, c.real, c.D
 
     def P(x, y, z):
         """손끝 (x, y, z), 그리퍼는 아래를 보고 x 에 따라 로봇 쪽/바깥으로 tilt_at° 기울임 (손끝 위치는 그대로)"""
@@ -604,6 +589,16 @@ def run(node, auto, log, groups, opt, out):
             wpub.publish(String(data=json.dumps(d, ensure_ascii=False)))
         except Exception:
             pass
+
+    c.P, c.tell = P, tell
+
+
+def make_checks(c):
+    """관절값 풀기, 관절·직선 길의 충돌 검사, check 옵션의 표"""
+    from DR_common2 import posj, posx
+    from labper.pour_move import JOINT_LIMIT, JUMP_LIMIT, PATH_DEG, PATH_MM, POS_TOL, ROT_TOL, STEP_JUMP, WRIST_MIN, pos_gap, rot_gap
+    from labper.lid_close import PLACE_J
+    dr, sol, P = c.dr, c.sol, c.P
 
     # --- 경로 검사 ---
     def solve(target, ref_j, name, jump_limit=JUMP_LIMIT):
@@ -649,7 +644,7 @@ def run(node, auto, log, groups, opt, out):
             q = solve([a + (b - a) * t for a, b in zip(p0, p1)], q, f"{name} ({t * 100:.0f}% 지점)", STEP_JUMP if i else JUMP_LIMIT)
         return q
 
-    if opt["check"]:
+    def check_reach():
         # 움직이지 않음: 칸 가운데·칸 끝·로봇 쪽 한 줄 더(x 268) 에서 아래 보는 자세(90°)로 바닥·SAFE_Z 에 닿는지 ikin 으로만 확인
         xs = [ROW_X[2] - CELL - CELL / 2 + 15, ROW_X[2] - CELL, ROW_X[2] - CELL / 2 + 15, ROW_X[2], ROW_X[1], ROW_X[0],
               ROW_X[0] + CELL / 2 - 15]
@@ -671,7 +666,17 @@ def run(node, auto, log, groups, opt, out):
             for w in why:
                 print("   " + w, flush=True)
         print(f"\n(참고: 실제 로봇은 J3 약 133° 넘으면 NOT REACHABLE 이 났음 (pour_move 기록), J3 {15:g}° 아래는 팔이 다 펴져 특이점 근처)", flush=True)
-        return
+
+    c.solve, c.joint_hit, c.path, c.check_reach = solve, joint_hit, path, check_reach
+
+
+def check_route(c):
+    """움직이기 전에 지나는 길을 모두 풀어 봄. 못 가는 곳이 있으면 여기서 오류"""
+    from DR_common2 import posj, posx
+    from labper.pour_move import POS_TOL, START_J, pos_gap
+    from labper.lid_close import PLACE_J
+    log, groups, opt, dr, floor, P, solve, joint_hit, path = c.log, c.groups, c.opt, c.dr, c.floor, c.P, c.solve, c.joint_hit, c.path
+
     rag = (ROW_X[RAG_CELL[0]], COL_Y[RAG_CELL[1]])
     rag_safe, rag_near, rag_low = P(*rag, SAFE_Z), P(*rag, TABLE_Z + APPROACH), P(*rag, TABLE_Z)
     links, back = opt["links"], opt["back"]
@@ -725,11 +730,14 @@ def run(node, auto, log, groups, opt, out):
     print(f"경로 검사 통과 ({time.monotonic() - t0:.1f} s)", flush=True)
     log.check_s = time.monotonic() - t0
 
-    ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
+    c.rag, c.rag_near, c.rag_safe, c.back, c.links, c.safe_j, c.via_start = rag, rag_near, rag_safe, back, links, safe_j, via_start
 
-    from labper.robot_common import Arm
-    arm = Arm(node, dr, rest_gap=0.1)
-    where = arm.where
+
+def make_moves(c):
+    """이동 동작 (관절, 직선)"""
+    from DR_common2 import posj, posx
+    from labper.pour_move import ACC_J, ROT_TOL, VEL_J, pos_gap, rot_gap
+    log, dr, tell, jtol, ptol, arm, where = c.log, c.dr, c.tell, c.jtol, c.ptol, c.arm, c.where
 
     def move(send, gap_fn, tol, what):
         arm.go(send, gap_fn, tol, what, log)
@@ -747,6 +755,14 @@ def run(node, auto, log, groups, opt, out):
         if log.cur:
             now = where()
             log.cur["pos"], log.cur["rot"] = pos_gap(now, target), rot_gap(now, target)
+
+    c.joint, c.line = joint, line
+
+
+def make_touch(c):
+    """순응제어와 닿을 때까지 내려가기"""
+    from DR_common2 import posx
+    dr, touch_on, floor, P, arm, where, line = c.dr, c.touch_on, c.floor, c.P, c.arm, c.where, c.line
 
     # --- 힘 제어 (lid_close 의 soft / down 과 같은 방식) ---
     force, rest_force, halt = arm.force, arm.rest_force, arm.halt
@@ -788,6 +804,14 @@ def run(node, auto, log, groups, opt, out):
             raise RuntimeError(f"바닥보다 {TOUCH_LOW:g} mm 아래까지 가도 안 닿음: 바닥 Z 확인")
         if z - TABLE_Z > 10.0:
             raise RuntimeError(f"바닥보다 {z - TABLE_Z:.0f} mm 위에서 닿음: 무언가에 걸렸는지 확인")
+
+    c.force, c.halt, c.rest_force, c.soft, c.touch_down = force, halt, rest_force, soft, touch_down
+
+
+def make_hand(c):
+    """그리퍼(실제·가상)로 벌리고 걸레 집기"""
+    from labper.pour_move import GRIP_FORCE, OPEN_FORCE, Gripper
+    node, log, out, real, touch_on, tell, soft = c.node, c.log, c.out, c.real, c.touch_on, c.tell, c.soft
 
     rg = Gripper() if touch_on else None
     sim_grip = None
@@ -837,6 +861,17 @@ def run(node, auto, log, groups, opt, out):
             raise RuntimeError(f"닫은 폭 {w:.1f} mm: 손가락끼리 맞닿음 (걸레를 못 집음)")
         out["rag_w"] = w
         tell("걸레 집음", rag="held")
+
+    c.rg, c.open_to, c.grab_rag = rg, open_to, grab_rag
+
+
+def make_wipe(c):
+    """묶음 하나를 힘을 주어 문지르기"""
+    from DR_common2 import posx
+    from labper.robot_common import append_csv
+    log, out, dr, dry, press, vel, wacc, touch_on, floor, P = c.log, c.out, c.dr, c.dry, c.press, c.vel, c.wacc, c.touch_on, c.floor, c.P
+    tell, where, line, force, halt, rest_force, soft = c.tell, c.where, c.line, c.force, c.halt, c.rest_force, c.soft
+    touch_down = c.touch_down
 
     prog = {}      # 묶음 -> 끝낸 줄 번호 (충돌 복구 뒤 남은 줄부터 하려고)
 
@@ -907,6 +942,14 @@ def run(node, auto, log, groups, opt, out):
         if rest:
             wipe(k, [xy] + rest, base=i)
 
+    c.wipe_from = wipe_from
+
+
+def make_step(c):
+    """단계 하나를 기록하며 실행"""
+    from labper import collision
+    node, log, dr, touch_on = c.node, c.log, c.dr, c.touch_on
+
     def unsoft():
         """충돌로 멈췄다가 복구한 뒤: 남아 있을 수 있는 누르는 힘·순응제어를 끔 (lid_open 과 같음)"""
         if not touch_on:
@@ -924,6 +967,16 @@ def run(node, auto, log, groups, opt, out):
         res = collision.step(node, dr, name, action, after=unsoft)   # 로봇이 멈춰 오류가 나면 복구 -> 이 단계를 다시
         log.end("완료", [float(v) for v in dr.get_current_posj()])
         return res
+
+    c.step = step
+
+
+def go_to_rag(c):
+    """걸레 자리로 가서 걸레를 집음"""
+    from labper.pour_move import START_J
+    auto, groups, opt, dry, press, real, floor, P, rag = c.auto, c.groups, c.opt, c.dry, c.press, c.real, c.floor, c.P, c.rag
+    rag_near, safe_j, via_start, joint, line, touch_down = c.rag_near, c.safe_j, c.via_start, c.joint, c.line, c.touch_down
+    open_to, grab_rag, step = c.open_to, c.grab_rag, c.step
 
     what = ("걸레 집기 시험" if opt["grab"] else "dry (걸레 없이 띄워서)" if dry else f"걸레질 {press:g} N")
     print(f"\n{'실제 로봇' if real else '가상 로봇 (힘 동작은 건너뜀, 그리퍼는 가상 그리퍼로 그림에서만 움직임)'} | {what} | 묶음 {len(groups)} 개 | Ctrl+C = 멈춤", flush=True)
@@ -944,7 +997,15 @@ def run(node, auto, log, groups, opt, out):
         step(f"{GRIP_PRESS:g} N 누른 채 걸레 집기", "잡기", grab_rag)
     else:
         step(f"바닥 위 {opt['dry_z']:g} mm 로", "접근", lambda: line(P(*rag, floor), SLOW))
-    if opt["grab"]:
+
+
+def make_grab_test(c):
+    """걸레 집기 시험 (grab 옵션): 들어 보고 다시 내려놓기"""
+    from labper.pour_move import START_J
+    opt, out, touch_on, P, rag, rag_near, rag_safe, joint = c.opt, c.out, c.touch_on, c.P, c.rag, c.rag_near, c.rag_safe, c.joint
+    line, touch_down, rg, open_to, step = c.line, c.touch_down, c.rg, c.open_to, c.step
+
+    def grab_test():
         lift = P(*rag, TABLE_Z + opt["grab_lift"])
         step(f"걸레 든 채 {opt['grab_lift']:g} mm 들기", "시험", lambda: line(lift, SLOW))
         if touch_on:
@@ -959,7 +1020,15 @@ def run(node, auto, log, groups, opt, out):
         step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, FAST))
         step("시작좌표로 복귀", "복귀", lambda: joint(START_J))
         print("완료", flush=True)
-        return
+
+    c.grab_test = grab_test
+
+
+def wipe_all(c):
+    """묶음을 차례로 문지름"""
+    auto, groups, opt, out, dry, floor, P, rag, links, line = c.auto, c.groups, c.opt, c.out, c.dry, c.floor, c.P, c.rag, c.links, c.line
+    touch_down, wipe_from, step = c.touch_down, c.wipe_from, c.step
+
     here = rag
     for k, g in enumerate(groups, 1):
         if not auto:
@@ -979,6 +1048,14 @@ def run(node, auto, log, groups, opt, out):
         step(f"[{k}] 문지르기 (점 {len(g)} 개)", "문지르기", lambda: wipe_from(k, g))
         out["groups"] = k
         here = g[-1]
+
+
+def put_back(c):
+    """걸레를 제자리에 놓고 시작좌표로"""
+    from labper.pour_move import START_J
+    opt, dry, P, rag, rag_near, rag_safe, back, joint, line = c.opt, c.dry, c.P, c.rag, c.rag_near, c.rag_safe, c.back, c.joint, c.line
+    touch_down, open_to, step = c.touch_down, c.open_to, c.step
+
     step(f"위로 Z {LOW_Z:.0f}", "돌아가기", lambda: line(P(*back[0], LOW_Z), SLOW))
     for p in back[1:]:
         step(f"받침을 피해 ({p[0]:.0f}, {p[1]:.0f}) 로", "돌아가기", lambda: line(P(*p, LOW_Z), SLOW))
@@ -989,6 +1066,60 @@ def run(node, auto, log, groups, opt, out):
     step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, FAST))
     step("시작좌표로 복귀", "복귀", lambda: joint(START_J))
     print("완료", flush=True)
+
+
+def run(node, auto, log, groups, opt, out):
+    import DSR_ROBOT2 as dr
+    from DR_common2 import posj
+    from labper.pour_move import JOINT_TOL, POS_TOL, SIM_JOINT_TOL, SIM_POS_TOL, TOOL, pos_gap
+    from labper.robot_common import Arm, set_tool_tcp, wait_ready
+    from labper.lid_close import PLACE_J, PLACE_X
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄 (12-17: 여기만 빠져 있어 part=wipe 가 끝없이 굳음)
+    dry, press, vel = opt["dry"], opt["press"], opt["vel"]
+    wacc = max(vel * WIPE_ACC_K, WIPE_ACC_MIN)
+
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
+    log.mode = "실제" if real else "가상"
+    out["real"] = real
+    touch_on = real and not dry                            # 힘·그리퍼를 쓰는지
+
+    tcp = set_tool_tcp(node, dr, real)
+    print(f"툴 {TOOL} / TCP {tcp}", flush=True)
+    gap = pos_gap(dr.fkin(posj(PLACE_J), dr.DR_BASE), PLACE_X)
+    if gap > (5.0 if real else 10.0):                     # 실제 5 mm: PLACE_J 가 12-16 부터 계산값이라 실제 로봇에서 2.9 mm 차이 (lid_open, lid_close 의 허용과 같게). 가상 로봇 TCP 는 역산한 근사값이라 몇 mm 어긋남 (pour_move 의 SIM 허용과 같은 이유)
+        raise RuntimeError(f"lid_close 의 PLACE 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
+
+    # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
+    c = SimpleNamespace(node=node, auto=auto, log=log, groups=groups, opt=opt, out=out, dr=dr, dry=dry, press=press, vel=vel, wacc=wacc,
+                        real=real, touch_on=touch_on, tcp=tcp)
+    set_sim_tcp(c)
+    sol = int(dr.get_solution_space(posj(PLACE_J)))
+    D = PLACE_X[3] - PLACE_X[5]                            # 아래 볼 때 손가락 방향 (b≈180 에서는 a-c 로 정해짐): PLACE_X 와 같게
+    floor = TABLE_Z + (opt["dry_z"] if dry else 0.0)       # 문지르는 높이 (dry 면 띄움)
+    c.sol, c.D, c.floor = sol, D, floor
+    make_tools(c)
+    make_checks(c)
+    if opt["check"]:
+        return c.check_reach()
+    check_route(c)
+    ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
+
+    arm = Arm(node, dr, rest_gap=0.1)
+    where = arm.where
+    c.jtol, c.ptol, c.arm, c.where = jtol, ptol, arm, where
+    make_moves(c)
+    make_touch(c)
+    make_hand(c)
+    make_wipe(c)
+    make_step(c)
+    go_to_rag(c)
+    make_grab_test(c)
+    if opt["grab"]:
+        return c.grab_test()
+    wipe_all(c)
+    put_back(c)
 
 
 KEYS = ("press", "pitch", "clear", "edge", "vel", "open", "dry_z", "grab_lift", "tilt", "m13")   # 이름=값 옵션

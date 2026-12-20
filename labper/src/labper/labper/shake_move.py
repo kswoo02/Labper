@@ -29,6 +29,7 @@ import time
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
+from types import SimpleNamespace
 
 from labper import collision, run_signal, settings
 
@@ -87,35 +88,10 @@ RISE_MARGIN = 30.0   # 닫기 끝에서 올라갈 때 '닿는 높이' 보다 이
 WEIGH_PAUSE = 3.0        # 통 무게를 재려고 멈춰 있는 시간 (s)
 
 
-def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False, weigh=True):
-    """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
-    check["통"] = 잡혔으면 True
-    short: 통 확인(check)의 짧은 길 (full_process, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
-      {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
-      {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
-    to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
-    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 사람에게 건네기, 12-16 사용자)
-    view: 잡는 위치 보기 (grip_view 가 썼음, 12-20 지움. 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
-          view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
-    weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_process 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
-    nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 썼음)"""
-    import DSR_ROBOT2 as dr
+def make_checks(c):
+    """관절값 풀기와 병과의 간격 보기"""
     from DR_common2 import posj, posx
-    from labper import link
-    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
-
-    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
-                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
-    log.mode = "실제" if real else "가상"
-
-    tcp = set_tool_tcp(node, dr, real)
-    print(f"툴 {TOOL} / TCP {tcp}", flush=True)
-
-    f = dr.fkin(posj(A_J), dr.DR_BASE)
-    gap = pos_gap(f, A_X)
-    if gap > 2.0:
-        raise RuntimeError(f"A 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
-    sol = int(dr.get_solution_space(posj(A_J)))
+    dr, sol = c.dr, c.sol
 
     def solve(target, ref_j, name, jump_limit=JUMP_LIMIT, space=None):
         """target 의 관절값 (도달 불가, 관절 한계, 손목 특이점, 팔 모양이 바뀌면 오류).
@@ -177,6 +153,17 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         # 관절 이동은 관절값을 고르게 바꾸며 감 -> 중간 관절값을 fkin 해서 실제 지나가는 자세를 구함
         return [[float(v) for v in dr.fkin(posj([a + (b - a) * i / n for a, b in zip(q0, q1)]), dr.DR_BASE)]
                 for i in range(n + 1)]
+
+    c.solve, c.path, c.mix, c.up, c.high, c.start_x, c.start_up = solve, path, mix, up, high, start_x, start_up
+    c.check_clear, c.line_poses, c.joint_poses = check_clear, line_poses, joint_poses
+
+
+def make_plan(c):
+    """움직이기 전에 지나는 길을 모두 풀고 병과의 간격을 봄. 안 되면 여기서 오류"""
+    from DR_common2 import posj
+    log, from_here, short, dr, solve, path, mix, up, high = c.log, c.from_here, c.short, c.dr, c.solve, c.path, c.mix, c.up, c.high
+    start_x, start_up, check_clear, line_poses, joint_poses = c.start_x, c.start_up, c.check_clear, c.line_poses, c.joint_poses
+    here_x = here_up = via_start = None       # 안 쓰는 길이면 None 그대로
 
     print("경로 검사 중...", flush=True)
     t_check = time.monotonic()
@@ -254,8 +241,14 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     print(f"경로 검사 통과 | 병과 최소 간격 {min(gaps):.0f} mm (기준 {CLEAR:g}) | 섞는 곳 J {[round(v, 1) for v in mix_j]}",
           flush=True)
 
-    # --- 움직이는 함수 (pour_move 와 같음) ---
-    arm = Arm(node, dr)
+    c.start_up_j, c.up_j, c.high_j, c.mix_j, c.twist_j, c.twist2_j, c.here_x = start_up_j, up_j, high_j, mix_j, twist_j, twist2_j, here_x
+    c.here_up, c.via_start = here_up, via_start
+
+
+def make_moves(c):
+    """이동 동작 (관절, 직선, 내려가기, 내려놓기, 빠지기, 오르기)"""
+    from DR_common2 import posj, posx
+    log, dr, real, arm = c.log, c.dr, c.real, c.arm
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
@@ -322,6 +315,13 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
             print(f"   !! 올라가기 {g:.1f} mm 모자라 멈춤 ({e}) -> 로봇 정상, 이 자리에서 다음으로 감", flush=True)
             record(target)
 
+    c.now_j, c.joint, c.line, c.drop, c.put_down, c.leave, c.rise = now_j, joint, line, drop, put_down, leave, rise
+
+
+def make_hand(c):
+    """그리퍼로 벌리고, 잡고, 놓고, 든 채 옮기기"""
+    log, real, joint, line = c.log, c.real, c.joint, c.line
+
     rg, held = Gripper(), [0.0]
 
     def open_first():
@@ -360,6 +360,17 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     def carry(target, vel):
         line(target, vel)
         still_held()
+
+    c.rg, c.open_first, c.grip, c.release, c.twist, c.carry = rg, open_first, grip, release, twist, carry
+
+
+def make_steps(c):
+    """할 단계 목록을 만듦"""
+    log, from_here, check, short, to_home, keep, view, weigh = c.log, c.from_here, c.check, c.short, c.to_home, c.keep, c.view, c.weigh
+    dr, real, mix, up, high, start_x, start_up, start_up_j = c.dr, c.real, c.mix, c.up, c.high, c.start_x, c.start_up, c.start_up_j
+    up_j, high_j, mix_j, twist_j, twist2_j, here_x, here_up = c.up_j, c.high_j, c.mix_j, c.twist_j, c.twist2_j, c.here_x, c.here_up
+    via_start, joint, line, drop, put_down, leave, rise, rg = c.via_start, c.joint, c.line, c.drop, c.put_down, c.leave, c.rise, c.rg
+    open_first, grip, release, twist, carry = c.open_first, c.grip, c.release, c.twist, c.carry
 
     mixing = []
     for n in range(1, TWIST_REPEAT + 1):
@@ -462,6 +473,52 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
     if keep and check is None:
         cut = next(i for i, st in enumerate(steps) if st[2] == "통 위 높은 곳으로 돌아가기")
         steps = steps[:cut + 1]                                  # 내려놓기부터는 안 함: 든 채 끝
+
+    c.steps = steps
+
+
+def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, keep=False, view=None, nowait=False, weigh=True):
+    """check: dict 를 주면 통이 있는지만 봄 (full_process 시작 전): 섞기 때와 같은 길로 내려가 잡아 보고 바로 놓고 시작좌표로.
+    check["통"] = 잡혔으면 True
+    short: 통 확인(check)의 짧은 길 (full_process, 2026-12-15 사용자). 통 위 높은 곳(HIGH_Z)에 안 들름. 안 주면 예전 길 그대로
+      {"above": True} 면 A/B 확인이 끝난 병 위에서 바로 통 위로 (시작좌표·그리퍼 벌리기·올라가기 뺌)
+      {"stay": True}  면 시작좌표 위(START_UP_Z)에서 끝남 (다음이 뚜껑 열기). 통이 없는 것이 있으면 시작좌표로 내려옴
+    to_home: False 면 섞기 끝에 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 걸레질, 12-15 사용자). 시작좌표 위·시작좌표 안 들름
+    keep: True 면 섞은 뒤 내려놓지 않고 통을 든 채 통 위 높은 곳(HIGH_Z)에서 끝남 (full_process 에서 다음이 사람에게 건네기, 12-16 사용자)
+    view: 잡는 위치 보기 (grip_view 가 썼음, 12-20 지움. 12-17 사용자: 테이프 자리 표시). check 와 같은 길로 내려가 잡고, 잡은 채 멈춤
+          view 초 (0 이면 Enter 를 누를 때까지) 뒤 벌리고 올라옴. check 에 dict 를 같이 줘야 함
+    weigh: False 면 통 무게를 재려고 3 초씩 두 번 멈추는 것을 뺌 (full_process 의 평소 실행. 그 값은 로봇도 웹도 안 씀, 12-17 사용자)
+    nowait: 첫 단계 Enter 도 안 기다림 (grip_view 가 썼음)"""
+    import DSR_ROBOT2 as dr
+    from DR_common2 import posj
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
+
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
+    log.mode = "실제" if real else "가상"
+
+    tcp = set_tool_tcp(node, dr, real)
+    print(f"툴 {TOOL} / TCP {tcp}", flush=True)
+
+    f = dr.fkin(posj(A_J), dr.DR_BASE)
+    gap = pos_gap(f, A_X)
+    if gap > 2.0:
+        raise RuntimeError(f"A 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
+    sol = int(dr.get_solution_space(posj(A_J)))
+
+    # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
+    c = SimpleNamespace(log=log, from_here=from_here, check=check, short=short, to_home=to_home, keep=keep, view=view, weigh=weigh,
+                        dr=dr, real=real, sol=sol)
+    make_checks(c)
+    make_plan(c)
+    # --- 움직이는 함수 (pour_move 와 같음) ---
+    arm = Arm(node, dr)
+    c.arm = arm
+    make_moves(c)
+    make_hand(c)
+    make_steps(c)
+    start_x, now_j, line, steps = c.start_x, c.now_j, c.line, c.steps
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | 섞는 곳 {MIX_XYZ} | Ctrl+C = 멈춤")
     for i, (bottle, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()

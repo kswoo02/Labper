@@ -38,6 +38,7 @@ import time
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
+from types import SimpleNamespace
 
 from labper import collision, pour_db, run_signal, settings
 from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
@@ -252,42 +253,10 @@ def feel(rg, real, name, found, log):
         log.cur["width"] = w
 
 
-def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
-        check=None, skip_open=False, lift_weigh=True, empty_probe=None):
-    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. "C" = (0,2), 컵만. pour_unit 이 하나만 씀)
-    empty_probe: 주면 잡기 전 빈손으로 붓기 자세에 가서 이 함수를 부름 (손목으로 컵 무게 재기 시험, 12-16 사용자. lift_zero 일 때만)
-    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
-    weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
-                바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
-    lift_weigh: False 면 빈손 힘과 든 무게를 재지 않고 바로 지나감 (12-15, cup_pour 만 씀. 기본은 예전과 같음)
-    lift_zero: True 면 빈손 힘을 병을 든 자세(자리 위 LIFT mm)에서 잼 (2026-12-14, pour_target). 12-14 오후부터는 그 자리에서
-               똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
-               놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
-    from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process, 열기 다음).
-    skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_process: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
-    to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process 닫기 앞).
-    check: dict 를 주면 병이 있는지만 봄 (full_process 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
-           (들지 않음) 올라옴. check[병] = 잡혔으면 True. 붓기와 같은 길 (lift_zero) 아래 옛 설명: 잡기 전에 빈손으로 그 자세에 갔다가
-               자리 뒤 위쪽으로 돌아온 뒤 원래대로 잡음. 빈손·든 뒤 모두 1.5 초 기다리고 2 초(10 번) 평균. 같은 자세라 보정식 안 씀"""
-    import DSR_ROBOT2 as dr
+def make_plan(c):
+    """움직이기 전에 병마다 지나는 길을 모두 풀어 봄. 못 가는 곳이 있으면 여기서 오류"""
     from DR_common2 import posj, posx
-    from labper import link
-    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
-
-    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
-                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
-    log.mode = "실제" if real else "가상"
-
-    tcp = set_tool_tcp(node, dr, real)
-    print(f"툴 {TOOL} / TCP {tcp}" + ("" if real else f" (가상 로봇 전용, 오프셋 {TCP_SIM_POS[:3]})"), flush=True)
-
-    # 관절값과 좌표가 서로 맞는지 확인 (TCP 가 다르면 여기서 걸림)
-    f = dr.fkin(posj(A_J), dr.DR_BASE)
-    gap = pos_gap(f, A_X)
-    if gap > 2.0:
-        raise RuntimeError(f"A 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
-
-    sol = int(dr.get_solution_space(posj(A_J)))   # A 자리와 같은 팔 모양으로 계산
+    log, bottles, lift_zero, check, dr, sol = c.log, c.bottles, c.lift_zero, c.check, c.dr, c.sol
 
     def solve(target, ref_j, name, jump_limit=JUMP_LIMIT):
         """target 의 관절값을 ikin 으로 구함. 도달 불가, 관절 한계, 손목 특이점,
@@ -355,7 +324,13 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
     print("경로 검사 통과", flush=True)
     log.check_s = time.monotonic() - t_check
 
-    arm = Arm(node, dr)
+    c.lift_zero, c.B_J, c.POUR_POS, c.POUR_TILT, c.turn_j, c.up_j = lift_zero, B_J, POUR_POS, POUR_TILT, turn_j, up_j
+
+
+def make_moves(c):
+    """이동 동작 (관절, 직선, 내려가기, 내려놓기, 빠지기)"""
+    from DR_common2 import posj, posx
+    log, dr, real, arm = c.log, c.dr, c.real, c.arm
 
     ptol, jtol = (POS_TOL, JOINT_TOL) if real else (SIM_POS_TOL, SIM_JOINT_TOL)
 
@@ -403,6 +378,13 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         else:
             line(top, SLOW)
 
+    c.joint, c.line, c.drop, c.put_down, c.leave = joint, line, drop, put_down, leave
+
+
+def make_hand(c):
+    """그리퍼로 벌리고, 잡고, 놓기"""
+    log, real = c.log, c.real
+
     rg, held = Gripper(), [0.0]
 
     def open_first():
@@ -429,6 +411,13 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             log.cur["width"] = log.release[log.cur["bottle"]] = w
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
+
+    c.rg, c.open_first, c.grip, c.release = rg, open_first, grip, release
+
+
+def make_weigh(c):
+    """손목 힘으로 무게 재기"""
+    log, lift_zero, lift_weigh, dr, real = c.log, c.lift_zero, c.lift_weigh, c.dr, c.real
 
     def tool_force():
         """멈춘 상태에서 WEIGH_N 번 읽은 베이스 기준 힘 [Fx, Fy, Fz] 평균 (N). 못 읽으면 None"""
@@ -491,6 +480,17 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
             log.robot_dtq[name] = d
             log.robot_j5sd = getattr(log, "robot_j5sd", {})
             log.robot_j5sd[name] = None if tq_last[1] is None else 1000 * tq_last[1]
+
+    c.tool_force, c.weigh_zero, c.weigh = tool_force, weigh_zero, weigh
+
+
+def make_pour(c):
+    """병 하나를 잡아 붓고 제자리에 놓기"""
+    log, tilt_probe, lift_zero, weigh_only, lift_weigh = c.log, c.tilt_probe, c.lift_zero, c.weigh_only, c.lift_weigh
+    empty_probe, dr, real, POUR_POS, POUR_TILT, turn_j, up_j = c.empty_probe, c.dr, c.real, c.POUR_POS, c.POUR_TILT, c.turn_j, c.up_j
+    joint, line, drop, put_down, leave, rg, open_first, grip = c.joint, c.line, c.drop, c.put_down, c.leave, c.rg, c.open_first, c.grip
+    release, tool_force, weigh_zero, weigh = c.release, c.tool_force, c.weigh_zero, c.weigh
+
             # 관절 토크 변화·J5 흔들림은 화면에 안 띄움 (12-14 사용자: 무게만 관심). log.robot_dtq / robot_j5sd 로 csv 에 남음
 
     def tilt():
@@ -574,6 +574,14 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         ])]
         return steps_p
 
+    c.pick_and_pour = pick_and_pour
+
+
+def make_steps(c):
+    """할 단계 목록을 만듦"""
+    log, bottles, from_here, to_home, check, skip_open, real = c.log, c.bottles, c.from_here, c.to_home, c.check, c.skip_open, c.real
+    up_j, joint, drop, leave, rg, open_first, pick_and_pour = c.up_j, c.joint, c.drop, c.leave, c.rg, c.open_first, c.pick_and_pour
+
     def try_grip(name):
         feel(rg, real, name, check, log)
 
@@ -590,6 +598,60 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
         + sum([per_bottle(b, {"A": at(A_X, 0, 0, -A_DOWN), "B": B_X, "C": C_X}[b]) for b in bottles], [])
         + ([("", "복귀", "시작좌표로 복귀", lambda: joint(START_J, free=True))] if to_home else [])
     )
+
+    c.steps = steps
+
+
+def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
+        check=None, skip_open=False, lift_weigh=True, empty_probe=None):
+    """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. "C" = (0,2), 컵만. pour_unit 이 하나만 씀)
+    empty_probe: 주면 잡기 전 빈손으로 붓기 자세에 가서 이 함수를 부름 (손목으로 컵 무게 재기 시험, 12-16 사용자. lift_zero 일 때만)
+    tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
+    weigh_only: True 면 들어서 무게만 재고 붓기 쪽(붓기 위치 위·내려가기·기울이기·올라가기·자리 위로 돌아가기)은 건너뛰고
+                바로 내려놓음 (12-14 사용자, weigh_lift 가 씀)
+    lift_weigh: False 면 빈손 힘과 든 무게를 재지 않고 바로 지나감 (12-15, cup_pour 만 씀. 기본은 예전과 같음)
+    lift_zero: True 면 빈손 힘을 병을 든 자세(자리 위 LIFT mm)에서 잼 (2026-12-14, pour_target). 12-14 오후부터는 그 자리에서
+               똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
+               놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
+    from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process, 열기 다음).
+    skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_process: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
+    to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process 닫기 앞).
+    check: dict 를 주면 병이 있는지만 봄 (full_process 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
+           (들지 않음) 올라옴. check[병] = 잡혔으면 True. 붓기와 같은 길 (lift_zero) 아래 옛 설명: 잡기 전에 빈손으로 그 자세에 갔다가
+               자리 뒤 위쪽으로 돌아온 뒤 원래대로 잡음. 빈손·든 뒤 모두 1.5 초 기다리고 2 초(10 번) 평균. 같은 자세라 보정식 안 씀"""
+    import DSR_ROBOT2 as dr
+    from DR_common2 import posj
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
+
+    real = wait_ready(dr, ("get_robot_state", "get_robot_system", "set_current_tool", "set_current_tcp", "movej", "movel",
+                           "fkin", "ikin", "get_solution_space", "check_motion", "get_current_posj", "get_current_posx"))
+    log.mode = "실제" if real else "가상"
+
+    tcp = set_tool_tcp(node, dr, real)
+    print(f"툴 {TOOL} / TCP {tcp}" + ("" if real else f" (가상 로봇 전용, 오프셋 {TCP_SIM_POS[:3]})"), flush=True)
+
+    # 관절값과 좌표가 서로 맞는지 확인 (TCP 가 다르면 여기서 걸림)
+    f = dr.fkin(posj(A_J), dr.DR_BASE)
+    gap = pos_gap(f, A_X)
+    if gap > 2.0:
+        raise RuntimeError(f"A 좌표와 관절값이 {gap:.1f} mm 다름: TCP 설정 확인")
+
+    sol = int(dr.get_solution_space(posj(A_J)))   # A 자리와 같은 팔 모양으로 계산
+
+    # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
+    c = SimpleNamespace(log=log, bottles=bottles, tilt_probe=tilt_probe, lift_zero=lift_zero, weigh_only=weigh_only, from_here=from_here,
+                        to_home=to_home, check=check, skip_open=skip_open, lift_weigh=lift_weigh, empty_probe=empty_probe, dr=dr,
+                        real=real, sol=sol)
+    make_plan(c)
+    arm = Arm(node, dr)
+    c.arm = arm
+    make_moves(c)
+    make_hand(c)
+    make_weigh(c)
+    make_pour(c)
+    make_steps(c)
+    B_J, steps = c.B_J, c.steps
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼는 안 움직임)'} | "
           f"A Y {A_X[1]:.1f}, B Y {B_X[1]:.1f} | "
           f"빈 병 ({EMPTY_XY[0]:.1f}, {EMPTY_XY[1]:.1f}) 입구 Z {MOUTH_Z:.2f} | Ctrl+C = 멈춤")

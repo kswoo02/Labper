@@ -22,6 +22,7 @@ import time
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
+from types import SimpleNamespace
 
 from labper import collision, run_signal, settings
 
@@ -100,22 +101,10 @@ def upright(x):
     return list(x[:4]) + [math.copysign(180.0, x[4]), x[5]]
 
 
-def run(node, auto, log, speed=1.0, from_here=False):
-    import DSR_ROBOT2 as dr
-    from DR_common2 import posj, posx
-    from labper import link
-    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
-
-    real = wait_ready(dr, ("get_robot_state", "set_current_tool", "set_current_tcp", "movej", "movel", "ikin", "fkin",
-                           "check_motion", "get_current_posj", "get_current_posx"))
-    log.mode = "실제" if real else "가상"
-
-    rg = Gripper()
-    holding = bool(real and rg.status() & rg.GRIPPED and rg.width() > 10.0)     # 10 아래면 빈손으로 맞닿은 것
-    if holding and abs(float(dr.get_current_posx(dr.DR_BASE)[0][4])) < UPRIGHT:
-        raise RuntimeError("그리퍼가 누운 채 무언가를 잡고 있음 (통?): 놓고 다시 실행")
-
-    set_tool_tcp(node, dr, real)
+def make_plan(c):
+    """움직이기 전에 갈 곳들의 좌표와 관절값을 모두 구함. 못 가는 곳이 있으면 여기서 오류"""
+    from DR_common2 import posj
+    dr = c.dr
 
     # 관절값과 좌표가 서로 맞는지 확인 (TCP 가 다르면 여기서 걸림)
     grip_x, grip_j = LID_X, same_pose(LID_J)
@@ -151,8 +140,16 @@ def run(node, auto, log, speed=1.0, from_here=False):
     close_via_x = via_x[:3] + close_up_x[3:]
     close_via_j = solve(close_via_x, close_up_j, 60, "닫는 곳 앞")
 
-    arm = Arm(node, dr, poll=POLL)
-    moving, finish, where, j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
+    c.grip_x, c.solve, c.above_x, c.above_j, c.via_x, c.close_up_x = grip_x, solve, above_x, above_j, via_x, close_up_x
+    c.close_x, c.place_x, c.close_up_j, c.place_up, c.place_via = close_x, place_x, close_up_j, place_up, place_via
+    c.place_via_j, c.close_via_j = place_via_j, close_via_j
+
+
+def make_moves(c):
+    """빈 공간 이동 (관절, 직선, 위로 빠지기, 시작좌표로)"""
+    from DR_common2 import posj, posx
+    node, log, speed, dr, real, grip_x, solve, above_x = c.node, c.log, c.speed, c.dr, c.real, c.grip_x, c.solve, c.above_x
+    via_x, place_up, place_via, finish, where = c.via_x, c.place_up, c.place_via, c.finish, c.where
 
     def scaled(vel):
         return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
@@ -233,13 +230,13 @@ def run(node, auto, log, speed=1.0, from_here=False):
             rise_to(above_x[2])
         joint(START_J)
 
-    held = [0.0]
+    c.joint, c.line, c.rise_to, c.to_start = joint, line, rise_to, to_start
 
-    arm.ready(press=True)
-    force, rest_force, halt, soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
-    turn = turner(dr, arm, speed)
-    slipped, still_held = holder(rg, real, held)
-    lower = lowerer(dr, arm, still_held)
+
+def make_hand(c):
+    """그리퍼로 벌리고, 잡고, 놓고, 든 채 옮기고 내려가기"""
+    log, real, rg, where, line, held, slipped, still_held = c.log, c.real, c.rg, c.where, c.line, c.held, c.slipped, c.still_held
+    lower = c.lower
 
     def open_first():
         if real:
@@ -281,6 +278,16 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 log.cur["width"] = log.release["뚜껑"] = w
         else:
             print("   (가상 로봇: 그리퍼 건너뜀)")
+
+    c.open_first, c.grip_soft, c.grip, c.carry, c.down, c.let_go = open_first, grip_soft, grip, carry, down, let_go
+
+
+def make_tap(c):
+    """뚜껑 윗부분을 톡톡 눌러 앉히고 다시 잡기"""
+    from DR_common2 import posx
+    dr, real, rg, grip_x, above_x, above_j, close_x = c.dr, c.real, c.rg, c.grip_x, c.above_x, c.above_j, c.close_x
+    close_up_j, moving, where, joint, line, force, halt = c.close_up_j, c.moving, c.where, c.joint, c.line, c.force, c.halt
+    rest_force, soft, open_first, grip_soft = c.rest_force, c.soft, c.open_first, c.grip_soft
 
     def tap():
         """뚜껑을 놓고 위로 올라가, 손가락을 오므려 윗부분의 가운데와 작은 원 둘레를 TAP_N 으로 조금씩 누르고 다시 올라옴"""
@@ -344,6 +351,14 @@ def run(node, auto, log, speed=1.0, from_here=False):
         start = where()
         with soft(OPEN_STIFF):
             grip_soft(start, CLOSE_GRIP)
+
+    c.tap, c.grab_again = tap, grab_again
+
+
+def make_tighten(c):
+    """살짝 누르며 오른쪽으로 돌려 잠그기"""
+    log, real, grip_x, j6, where, force, rest_force, soft = c.log, c.real, c.grip_x, c.j6, c.where, c.force, c.rest_force, c.soft
+    turn, slipped = c.turn, c.slipped
 
     def tighten():
         """오른쪽으로 한 번만 잠금. 반복하지 않고 결과만 알려 줌"""
@@ -425,6 +440,16 @@ def run(node, auto, log, speed=1.0, from_here=False):
                 why = "손가락이 뚜껑에서 미끄러짐"
         return why, gap
 
+    c.tighten = tighten
+
+
+def make_steps(c):
+    """할 단계 목록을 만듦"""
+    from_here, rg, holding, via_x, close_up_x, close_x = c.from_here, c.rg, c.holding, c.via_x, c.close_up_x, c.close_x
+    place_x, place_up, place_via, place_via_j, close_via_j = c.place_x, c.place_up, c.place_via, c.place_via_j, c.close_via_j
+    joint, line, rise_to, to_start, held, open_first, grip = c.joint, c.line, c.rise_to, c.to_start, c.held, c.open_first, c.grip
+    carry, down, let_go, tap, grab_again, tighten = c.carry, c.down, c.let_go, c.tap, c.grab_again, c.tighten
+
     # 이미 뚜껑을 잡고 있으면 잡는 동작은 건너뜀
     # from_here (full_process, 붓기 다음 12-14 저녁 사용자): 시작좌표에 안 들름. 그리퍼가 누운 채(병 위)라 먼저 똑바로 SAFE_Z 까지
     # 올라간 뒤 뚜껑 쪽으로 관절 이동 (to_start 가 누운 그리퍼에서 하는 것과 같은 올라가기, 시작좌표만 뺌)
@@ -453,6 +478,47 @@ def run(node, auto, log, speed=1.0, from_here=False):
         ("뚜껑", "놓기", "그리퍼 열기", let_go),
         ("뚜껑", "물러나기", "위로 올라가기", lambda: rise_to(via_x[2], SLOW)),
     ]
+
+    c.steps = steps
+
+
+def run(node, auto, log, speed=1.0, from_here=False):
+    import DSR_ROBOT2 as dr
+    from labper import link
+    link.guard(node, dr)                     # 통신이 막히면 멈춰 있지 않고 까닭을 알리고 끝냄
+
+    real = wait_ready(dr, ("get_robot_state", "set_current_tool", "set_current_tcp", "movej", "movel", "ikin", "fkin",
+                           "check_motion", "get_current_posj", "get_current_posx"))
+    log.mode = "실제" if real else "가상"
+
+    rg = Gripper()
+    holding = bool(real and rg.status() & rg.GRIPPED and rg.width() > 10.0)     # 10 아래면 빈손으로 맞닿은 것
+    if holding and abs(float(dr.get_current_posx(dr.DR_BASE)[0][4])) < UPRIGHT:
+        raise RuntimeError("그리퍼가 누운 채 무언가를 잡고 있음 (통?): 놓고 다시 실행")
+
+    set_tool_tcp(node, dr, real)
+
+    # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
+    c = SimpleNamespace(node=node, log=log, speed=speed, from_here=from_here, dr=dr, real=real, rg=rg, holding=holding)
+    make_plan(c)
+    arm = Arm(node, dr, poll=POLL)
+    moving, finish, where, j6 = arm.moving, arm.finish_lid, arm.where, arm.j6
+    c.finish, c.j6, c.moving, c.where = finish, j6, moving, where
+    make_moves(c)
+    held = [0.0]
+
+    arm.ready(press=True)
+    force, rest_force, halt, soft, unsoft = arm.force, arm.rest_force, arm.halt, arm.soft, arm.unsoft
+    turn = turner(dr, arm, speed)
+    slipped, still_held = holder(rg, real, held)
+    lower = lowerer(dr, arm, still_held)
+    c.held, c.force, c.halt, c.rest_force, c.soft, c.turn, c.slipped = held, force, halt, rest_force, soft, turn, slipped
+    c.still_held, c.lower = still_held, lower
+    make_hand(c)
+    make_tap(c)
+    make_tighten(c)
+    make_steps(c)
+    steps = c.steps
     print(f"\n{'실제 로봇' if real else '가상 로봇 (그리퍼, 닿는 동작은 건너뜀)'} | 뚜껑 닫기 | 속도 {speed:g}배 | Ctrl+C = 멈춤")
     for i, (who, kind, name, action) in enumerate(steps, 1):
         t_wait = time.monotonic()
