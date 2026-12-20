@@ -24,7 +24,7 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 from types import SimpleNamespace
 
-from labper import collision, run_signal, settings
+from labper import collision, run_signal, settings, speeds
 
 from labper.lid_common import arrive, holder, lowerer, same_pose, soft_gripper, solver, spun, turner
 from labper.pour_move import OPEN_FORCE, START_J, RunLog
@@ -76,10 +76,7 @@ LID_CLOSE = settings.LID.LID_CLOSE
 DOWN_STIFF = settings.LID.DOWN_STIFF
 OPEN_WIDTH = settings.LID.OPEN_WIDTH
 VIA_BACK, VIA_UP = settings.LID.VIA_BACK, settings.LID.VIA_UP
-VEL_J, ACC_J = settings.LID.VEL_J, settings.LID.ACC_J
-FAST, SLOW = settings.LID.FAST, settings.LID.SLOW
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
-FREE_J, FREE_LINE = VEL_J, FAST
+V = speeds.LID_CLOSE        # 지금 실행의 이동 속도 (V.FAST, V.SLOW 등). speed= 옵션이 올림
 SPEED_MAX, SLOW_MAX = settings.LID.SPEED_MAX, settings.LID.SLOW_MAX
 J3_MIN = 15.0  # 팔꿈치가 다 펴지면(J3 0도) 특이점 구역이라 제어기가 직선 이동을 중간에 멈춤 -> 이만큼은 굽힌 채로
 MAX_GAP = settings.LID.MAX_GAP
@@ -152,7 +149,7 @@ def make_moves(c):
     via_x, place_up, place_via, finish, where = c.via_x, c.place_up, c.place_via, c.finish, c.where
 
     def scaled(vel):
-        return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
+        return vel * (min(speed, SLOW_MAX) if vel == V.SLOW else speed)
 
     def resend(send, read, target, limit, what):
         """보내고 끝날 때까지 기다린 뒤 도착 확인. 알람 없이 목표 앞에서 멈추면 같은 목표를 최대 2번 다시 보냄
@@ -174,8 +171,8 @@ def make_moves(c):
                 if log.cur:
                     log.cur["retry"] += 1
 
-    def joint(target, vel=VEL_J, k=speed):
-        left = resend(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(ACC_J, 2 * FREE_J) if vel == FREE_J > VEL_J else ACC_J) * k),
+    def joint(target, vel=V.VEL_J, k=speed):
+        left = resend(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(V.ACC_J, 2 * V.FREE_J) if vel == V.FREE_J > V.VEL_J else V.ACC_J) * k),
                       lambda: [float(v) for v in dr.get_current_posj()], target, 0.5 if real else 1.0, "관절 이동")
         if log.cur:
             log.cur["jerr"] = left
@@ -201,7 +198,7 @@ def make_moves(c):
         back = dr.fkin(posj(q), dr.DR_BASE)
         return max(abs(back[i] - x[i]) for i in range(3)) < 1.0
 
-    def rise_to(z, vel=FAST):
+    def rise_to(z, vel=V.FAST):
         """지금 자세 그대로 똑바로 위로. z 까지 팔이 안 닿으면 닿는 데까지만"""
         now = where()
         while z > now[2] + 1.0:
@@ -221,11 +218,11 @@ def make_moves(c):
             if low < SAFE_Z - 50 and to_lid < 400:
                 raise RuntimeError(f"통 근처인데 {low:.0f} mm 까지밖에 못 올라감: 통에서 멀리 뺀 뒤 다시 실행")
         elif to_place < NEAR and to_place < to_lid:
-            rise_to(place_up[2], SLOW)
-            line(place_via[:3] + now[3:], FAST)
+            rise_to(place_up[2], V.SLOW)
+            line(place_via[:3] + now[3:], V.FAST)
         elif to_lid < NEAR:
-            rise_to(above_x[2], SLOW)
-            line(via_x[:3] + now[3:], FAST)
+            rise_to(above_x[2], V.SLOW)
+            line(via_x[:3] + now[3:], V.FAST)
         else:
             rise_to(above_x[2])
         joint(START_J)
@@ -267,7 +264,7 @@ def make_hand(c):
             return lower(target)
         still_held()
         print("   (가상 로봇: 닿는지 느낄 수 없어 그냥 내려감)")
-        line(target, SLOW)
+        line(target, V.SLOW)
 
     def let_go():
         if real:
@@ -293,9 +290,9 @@ def make_tap(c):
         """뚜껑을 놓고 위로 올라가, 손가락을 오므려 윗부분의 가운데와 작은 원 둘레를 TAP_N 으로 조금씩 누르고 다시 올라옴"""
         open_first()
         now = where()
-        line(now[:2] + [above_x[2]] + now[3:], SLOW)
+        line(now[:2] + [above_x[2]] + now[3:], V.SLOW)
         joint(spun(above_j))
-        line(above_x, SLOW)
+        line(above_x, V.SLOW)
         if not real:
             print("   (가상 로봇: 누르기 건너뜀)")
             return
@@ -344,7 +341,7 @@ def make_tap(c):
         """톡톡 친 뒤, 닫는 자리로 다시 내려가 뚜껑을 잡음"""
         open_first()
         joint(close_up_j)
-        line(close_x[:2] + [close_x[2] - GRAB_LOW] + close_x[3:], SLOW)
+        line(close_x[:2] + [close_x[2] - GRAB_LOW] + close_x[3:], V.SLOW)
         if not real:
             print("   (가상 로봇: 잡기 건너뜀)")
             return
@@ -461,22 +458,22 @@ def make_steps(c):
     else:
         steps += [
             ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-            ("뚜껑", "잡기", "놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j, FREE_J)),
-            ("뚜껑", "잡기", f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FREE_LINE)),
-            ("뚜껑", "잡기", f"{PLACE_UP:g} mm 내려가기", lambda: line(place_x, SLOW)),
+            ("뚜껑", "잡기", "놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j, V.FREE_J)),
+            ("뚜껑", "잡기", f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, V.FREE_LINE)),
+            ("뚜껑", "잡기", f"{PLACE_UP:g} mm 내려가기", lambda: line(place_x, V.SLOW)),
             ("뚜껑", "잡기", "뚜껑 잡기", grip),
-            ("뚜껑", "옮기기", f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, SLOW)),
-            ("뚜껑", "옮기기", "뚜껑을 든 채 로봇 쪽 위로 물러나기", lambda: carry(line, place_via, FAST)),
+            ("뚜껑", "옮기기", f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, V.SLOW)),
+            ("뚜껑", "옮기기", "뚜껑을 든 채 로봇 쪽 위로 물러나기", lambda: carry(line, place_via, V.FAST)),
         ]
     steps += [
         ("뚜껑", "옮기기", "뚜껑을 들고 통 쪽으로 이동", lambda: carry(joint, close_via_j)),
-        ("뚜껑", "옮기기", "통 위로 이동", lambda: carry(line, close_up_x, FAST)),
+        ("뚜껑", "옮기기", "통 위로 이동", lambda: carry(line, close_up_x, V.FAST)),
         ("뚜껑", "닫기", f"{CLOSE_UP_X[2] - CLOSE_X[2]:.0f} mm 내려가기 (닿으면 멈춤)", lambda: down(close_x)),
         ("뚜껑", "닫기", f"뚜껑을 통 위에 놓고 올라가, 손가락을 오므려 윗부분 누르기 (다 앉으면 그만, 최대 {TAP_POINTS + 1}번)", tap),
         ("뚜껑", "닫기", "다시 내려가 뚜껑 잡기", grab_again),
         ("뚜껑", "닫기", f"{PRESS_N:g} N 으로 누르며 오른쪽으로 최대 {CLOSE_TURN:g}도 돌려 잠그기", tighten),
         ("뚜껑", "놓기", "그리퍼 열기", let_go),
-        ("뚜껑", "물러나기", "위로 올라가기", lambda: rise_to(via_x[2], SLOW)),
+        ("뚜껑", "물러나기", "위로 올라가기", lambda: rise_to(via_x[2], V.SLOW)),
     ]
 
     c.steps = steps

@@ -48,7 +48,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from labper import names, settings
+from labper import names, settings, speeds
 
 # --- 바닥·병 (사진의 칸 좌표, DR_BASE mm) ---
 TABLE_Z = settings.WIPE.TABLE_Z
@@ -86,7 +86,7 @@ WIPE_STIFF = [3000.0, 3000.0, 500.0, 200.0, 200.0, 200.0]    # 문지를 때: �
 SIDE_N, SIDE_N_FAST, FAST_RUB = 30.0, 40.0, 250.0   # 문지르는 동안 옆 힘이 이보다 크면 걸린 것으로 보고 멈춤 (N). 문지르는 속도가 FAST_RUB 보다 빠르면 옆 힘 기준 40 N (12-16 사용자: 36 -> 40). 12-16 350 mm/s 에서 묶음 1 줄 4 가 늘 26~31 N (걸린 것 없이 18:23 에 31 N 으로 멈춤)
 RISE_MAX, SINK_MAX = 15.0, 8.0     # 문지르는 동안 바닥보다 이만큼 위로 뜨거나 아래로 들어가면 멈춤 (mm)
 POLL = 0.15                        # 문지르는 동안 읽는 간격 (s). 힘과 위치를 번갈아 읽어 각각 약 3 번/s
-FAST, SLOW = settings.WIPE.FAST, settings.WIPE.SLOW
+V = speeds.WIPE        # 지금 실행의 이동 속도 (V.FAST, V.SLOW 등). speed= 옵션이 올림
 WIPE_ACC_K, WIPE_ACC_MIN = 2.0, 200.0   # 문지를 때 가속도 = max(속도 x 2, 200) mm/s². 예전엔 가속도 = 속도라 70 mm/s 까지 1 초 걸려
                                         # 30 mm 옆 이동은 최고 속도에 못 닿고 평균 34 mm/s 였음 (가상 12-15)
 SIM_TIP = 28.1                     # 가상 로봇: pour_move 의 TCP_SIM 끝보다 손가락 모형(inner_finger) 끝이 이만큼 더 아래 (wipe_viz 로 잰 값 12-15)
@@ -736,14 +736,14 @@ def check_route(c):
 def make_moves(c):
     """이동 동작 (관절, 직선)"""
     from DR_common2 import posj, posx
-    from labper.pour_move import ACC_J, ROT_TOL, VEL_J, pos_gap, rot_gap
+    from labper.pour_move import ROT_TOL, pos_gap, rot_gap
     log, dr, tell, jtol, ptol, arm, where = c.log, c.dr, c.tell, c.jtol, c.ptol, c.arm, c.where
 
     def move(send, gap_fn, tol, what):
         arm.go(send, gap_fn, tol, what, log)
 
     def joint(target):
-        move(lambda: dr.amovej(posj(target), vel=VEL_J, acc=ACC_J),
+        move(lambda: dr.amovej(posj(target), vel=speeds.POUR.VEL_J, acc=speeds.POUR.ACC_J),
              lambda: max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], target)), jtol, "관절 이동")
 
     def line(target, v, name=None):
@@ -775,7 +775,7 @@ def make_touch(c):
     def touch_down(xy):
         """바닥 근처에서 순응제어로 천천히 내려가 닿으면 멈춤. 가상·dry 면 그 높이까지 그냥 감"""
         if not touch_on:
-            line(P(*xy, floor), SLOW)
+            line(P(*xy, floor), V.SLOW)
             return
         hit = None
         with soft(DOWN_STIFF):
@@ -933,11 +933,11 @@ def make_wipe(c):
         i = prog[k]
         xy = where()[:2]
         print(f"   [{k}] 멈춘 자리 ({xy[0]:.0f}, {xy[1]:.0f}) 에서 {APPROACH:g} mm 들었다 다시 내려와 줄 {i + 1} 부터", flush=True)
-        line(P(*xy, TABLE_Z + APPROACH), SLOW)
+        line(P(*xy, TABLE_Z + APPROACH), V.SLOW)
         if not dry:
             touch_down(xy)
         else:
-            line(P(*xy, floor), SLOW)
+            line(P(*xy, floor), V.SLOW)
         rest = g[i + 1:]
         if rest:
             wipe(k, [xy] + rest, base=i)
@@ -988,15 +988,15 @@ def go_to_rag(c):
         step("시작좌표로 이동", "준비", lambda: joint(START_J))
     elif via_start:
         step("시작좌표 위로 이동", "준비", lambda: joint(via_start[0]))
-        step("똑바로 내려와 시작좌표로", "준비", lambda: line(via_start[1], FAST))
+        step("똑바로 내려와 시작좌표로", "준비", lambda: line(via_start[1], V.FAST))
     step(f"그리퍼 {opt['open']:g} mm 로 벌리기", "준비", lambda: open_to(opt["open"]))
     step(f"걸레 {RAG_CELL} 위 Z {SAFE_Z:.0f} 로", "접근", lambda: joint(safe_j))
-    step(f"바닥 위 {APPROACH:g} mm 로 내려가기", "접근", lambda: line(rag_near, FAST))
+    step(f"바닥 위 {APPROACH:g} mm 로 내려가기", "접근", lambda: line(rag_near, V.FAST))
     if not dry:
         step("닿을 때까지 천천히 내려가기", "잡기", lambda: touch_down(rag))
         step(f"{GRIP_PRESS:g} N 누른 채 걸레 집기", "잡기", grab_rag)
     else:
-        step(f"바닥 위 {opt['dry_z']:g} mm 로", "접근", lambda: line(P(*rag, floor), SLOW))
+        step(f"바닥 위 {opt['dry_z']:g} mm 로", "접근", lambda: line(P(*rag, floor), V.SLOW))
 
 
 def make_grab_test(c):
@@ -1007,17 +1007,17 @@ def make_grab_test(c):
 
     def grab_test():
         lift = P(*rag, TABLE_Z + opt["grab_lift"])
-        step(f"걸레 든 채 {opt['grab_lift']:g} mm 들기", "시험", lambda: line(lift, SLOW))
+        step(f"걸레 든 채 {opt['grab_lift']:g} mm 들기", "시험", lambda: line(lift, V.SLOW))
         if touch_on:
             w = rg.width()
             print(f"   든 뒤 그리퍼 폭 {w:.1f} mm (집을 때 {out['rag_w']:.1f} mm)", flush=True)
             out["lift_w"] = w
         input("   걸레가 잘 잡혔는지 보고 Enter = 다시 내려놓기 (Ctrl+C = 그 자리에서 멈춤)")
-        step(f"바닥 위 {APPROACH:g} mm 로", "놓기", lambda: line(rag_near, SLOW))
+        step(f"바닥 위 {APPROACH:g} mm 로", "놓기", lambda: line(rag_near, V.SLOW))
         if touch_on:
             step("닿을 때까지 내려가기", "놓기", lambda: touch_down(rag))
         step(f"걸레 놓기 (그리퍼 {opt['open']:g} mm)", "놓기", lambda: open_to(opt["open"]))
-        step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, FAST))
+        step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, V.FAST))
         step("시작좌표로 복귀", "복귀", lambda: joint(START_J))
         print("완료", flush=True)
 
@@ -1035,14 +1035,14 @@ def wipe_all(c):
             input(f"[묶음 {k}/{len(groups)}] ({g[0][0]:.0f}, {g[0][1]:.0f}) 부터 점 {len(g)} 개 - Enter 를 누르면 진행")
         if k > 1:
             lk = links[k - 2]
-            step(f"[{k}] 위로 Z {LOW_Z:.0f}", "옮기기", lambda: line(P(*lk[0], LOW_Z), SLOW))
+            step(f"[{k}] 위로 Z {LOW_Z:.0f}", "옮기기", lambda: line(P(*lk[0], LOW_Z), V.SLOW))
             for p in lk[1:]:
-                step(f"[{k}] 받침을 피해 ({p[0]:.0f}, {p[1]:.0f}) 로", "옮기기", lambda: line(P(*p, LOW_Z), SLOW))
-            step(f"[{k}] 바닥 위 {APPROACH:g} mm 로", "옮기기", lambda: line(P(*g[0], TABLE_Z + APPROACH), SLOW))
+                step(f"[{k}] 받침을 피해 ({p[0]:.0f}, {p[1]:.0f}) 로", "옮기기", lambda: line(P(*p, LOW_Z), V.SLOW))
+            step(f"[{k}] 바닥 위 {APPROACH:g} mm 로", "옮기기", lambda: line(P(*g[0], TABLE_Z + APPROACH), V.SLOW))
             if not dry:
                 step(f"[{k}] 닿을 때까지 내려가기", "옮기기", lambda: touch_down(g[0]))
             else:
-                step(f"[{k}] 바닥 위 {opt['dry_z']:g} mm 로", "옮기기", lambda: line(P(*g[0], floor), SLOW))
+                step(f"[{k}] 바닥 위 {opt['dry_z']:g} mm 로", "옮기기", lambda: line(P(*g[0], floor), V.SLOW))
         elif math.dist(here, g[0]) > 0.5:
             g = [here] + g
         step(f"[{k}] 문지르기 (점 {len(g)} 개)", "문지르기", lambda: wipe_from(k, g))
@@ -1056,14 +1056,14 @@ def put_back(c):
     opt, dry, P, rag, rag_near, rag_safe, back, joint, line = c.opt, c.dry, c.P, c.rag, c.rag_near, c.rag_safe, c.back, c.joint, c.line
     touch_down, open_to, step = c.touch_down, c.open_to, c.step
 
-    step(f"위로 Z {LOW_Z:.0f}", "돌아가기", lambda: line(P(*back[0], LOW_Z), SLOW))
+    step(f"위로 Z {LOW_Z:.0f}", "돌아가기", lambda: line(P(*back[0], LOW_Z), V.SLOW))
     for p in back[1:]:
-        step(f"받침을 피해 ({p[0]:.0f}, {p[1]:.0f}) 로", "돌아가기", lambda: line(P(*p, LOW_Z), SLOW))
-    step(f"바닥 위 {APPROACH:g} mm 로", "놓기", lambda: line(rag_near, SLOW))
+        step(f"받침을 피해 ({p[0]:.0f}, {p[1]:.0f}) 로", "돌아가기", lambda: line(P(*p, LOW_Z), V.SLOW))
+    step(f"바닥 위 {APPROACH:g} mm 로", "놓기", lambda: line(rag_near, V.SLOW))
     if not dry:
         step("닿을 때까지 내려가기", "놓기", lambda: touch_down(rag))
         step(f"걸레 놓기 (그리퍼 {opt['open']:g} mm)", "놓기", lambda: open_to(opt["open"]))
-    step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, FAST))
+    step(f"위로 Z {SAFE_Z:.0f}", "돌아가기", lambda: line(rag_safe, V.FAST))
     step("시작좌표로 복귀", "복귀", lambda: joint(START_J))
     print("완료", flush=True)
 

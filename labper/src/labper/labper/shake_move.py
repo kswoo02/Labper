@@ -31,12 +31,11 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 from types import SimpleNamespace
 
-from labper import collision, run_signal, settings
+from labper import collision, run_signal, settings, speeds
 
-from labper.pour_move import (A_J, A_X, ACC_J, FAST, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE,
-                              OPEN_WIDTH, PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X,
-                              MOUTH_Z, SLOW, START_J, STEP_JUMP, TOOL, VEL_J, WRIST_MIN, Gripper,
-                              RunLog, at, feel, pos_gap, rot_gap, rot_zyz)
+from labper.pour_move import (A_J, A_X, GRIP_FORCE, JOINT_LIMIT, JOINT_TOL, JUMP_LIMIT, LIFT, OPEN_FORCE, OPEN_WIDTH,
+                              PATH_DEG, PATH_MM, POS_TOL, RELEASE_GAP, ROT_TOL, SIM_JOINT_TOL, SIM_POS_TOL, B_X, MOUTH_Z,
+                              START_J, STEP_JUMP, TOOL, WRIST_MIN, Gripper, RunLog, at, feel, pos_gap, rot_gap, rot_zyz)
 from labper.robot_common import ROBOT_ID, Arm, append_csv, open_wide, r2, set_tool_tcp, stop_robot, wait_ready
 
 # --- 빈 통 자리: 격자 (3,1) (lid_open 의 통 1번 자리). 높이와 그리퍼 각도는 pour_move 의 A/B 와 같음 ---
@@ -54,10 +53,7 @@ START_UP_Z = settings.SHAKE.START_UP_Z
 TWIST_DEG = settings.SHAKE.TWIST_DEG
 TWIST_REPEAT = settings.SHAKE.TWIST_REPEAT
 TWIST_VEL, TWIST_ACC = settings.SHAKE.TWIST_VEL, settings.SHAKE.TWIST_ACC
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
-FREE_J, FREE_LINE = VEL_J, FAST
-LIFT_V = SLOW          # 통을 잡아 드는 속도 (mm/s). full_fast 만 올림
-QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
+V = speeds.SHAKE        # 지금 실행의 이동 속도 (V.FAST, V.SLOW 등). speed= 옵션이 올림
 NEAR_UP = settings.SHAKE.NEAR_UP
 
 # --- 부딪힘 검사 ---
@@ -261,9 +257,9 @@ def make_moves(c):
     def now_x():
         return dr.get_current_posx(dr.DR_BASE)[0]
 
-    def joint(target, vel=VEL_J, acc=ACC_J, free=False):
-        if free and FREE_J > VEL_J:
-            vel, acc = FREE_J, 2 * FREE_J
+    def joint(target, vel=V.VEL_J, acc=V.ACC_J, free=False):
+        if free and V.FREE_J > V.VEL_J:
+            vel, acc = V.FREE_J, 2 * V.FREE_J
         move(lambda: dr.amovej(posj(target), vel=vel, acc=acc),
              lambda: max(abs(a - b) for a, b in zip(now_j(), target)), jtol, "관절 이동")
         if log.cur:
@@ -285,29 +281,29 @@ def make_moves(c):
 
     def drop(target):
         """빈손으로 자리까지 똑바로 내려가기. full_process speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
-        if FREE_LINE > FAST:
-            line(target[:2] + [target[2] + NEAR_UP] + target[3:], FREE_LINE)
-        line(target, SLOW)
+        if V.FREE_LINE > V.FAST:
+            line(target[:2] + [target[2] + NEAR_UP] + target[3:], V.FREE_LINE)
+        line(target, V.SLOW)
 
     def put_down(target):
         """들고 자리로 내려놓기. 보통은 전부 SLOW"""
-        if QUICK_PUT:
-            line(target[:2] + [target[2] + NEAR_UP] + target[3:], FAST)
-        line(target, SLOW)
+        if V.QUICK_PUT:
+            line(target[:2] + [target[2] + NEAR_UP] + target[3:], V.FAST)
+        line(target, V.SLOW)
 
     def leave(low, top):
         """빈손으로 자리에서 똑바로 올라가기. full_process speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
-        if FREE_LINE > FAST:
-            line(low[:2] + [low[2] + NEAR_UP] + low[3:], SLOW)
-            line(top, FREE_LINE)
+        if V.FREE_LINE > V.FAST:
+            line(low[:2] + [low[2] + NEAR_UP] + low[3:], V.SLOW)
+            line(top, V.FREE_LINE)
         else:
-            line(top, SLOW)
+            line(top, V.SLOW)
 
     def rise(target):
         """닫기 끝에서 똑바로 올라가기. 팔 끝자리라 몇 mm 모자라 멈춰도(12-14 19:51 3.3 mm) 로봇이 정상이고
         RISE_OK mm 안이면 그 자리에서 다음(관절 이동)으로 감. 다음 관절 이동 길은 경로 검사를 했고 시작점이 몇 mm 다를 뿐"""
         try:
-            line(target, FAST)
+            line(target, V.FAST)
         except RuntimeError as e:
             g = gap_to(target)
             if dr.get_robot_state() != 1 or g > RISE_OK:
@@ -428,10 +424,10 @@ def make_steps(c):
     else:
         start = [("", "준비", "시작좌표로 이동", lambda: joint(START_J, free=True)),
                  ("", "준비", f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first),
-                 ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, FREE_LINE))]
+                 ("통", "접근", f"시작좌표에서 똑바로 Z {START_UP_Z:g} 까지 올라가기", lambda: line(start_up, V.FREE_LINE))]
     grip_label = "잡고 멈춰 있기 (테이프 자리 표시)" if view is not None else "통이 있는지 잡아 보고 바로 놓기 (들지 않음)"
     if check is not None and short is not None:
-        steps = ([("통", "확인", f"병 위에서 바로 통 위 {LIFT:g} mm 로 이동", lambda: line(up, FREE_LINE))] if short.get("above")
+        steps = ([("통", "확인", f"병 위에서 바로 통 위 {LIFT:g} mm 로 이동", lambda: line(up, V.FREE_LINE))] if short.get("above")
                  else start + [("통", "확인", f"바로 통 위 {LIFT:g} mm 로 이동 (그리퍼 방향 맞추기)", lambda: joint(up_j, free=True))]) + [
             ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
             ("통", "확인", grip_label, try_grip),
@@ -439,36 +435,36 @@ def make_steps(c):
             ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j, free=True)),
         ]
         if not short.get("stay"):
-            steps.append(("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE)))
+            steps.append(("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, V.FREE_LINE)))
     elif check is not None:
         steps = start + [
             ("통", "확인", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j, free=True)),
-            ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, FREE_LINE)),
+            ("통", "확인", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: line(up, V.FREE_LINE)),
             ("통", "확인", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
             ("통", "확인", grip_label, try_grip),
             ("통", "확인", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: leave(BODY_X, up)),
-            ("통", "확인", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FREE_LINE)),
+            ("통", "확인", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, V.FREE_LINE)),
             ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j, free=True)),
-            ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE)),
+            ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, V.FREE_LINE)),
         ]
     else:
         steps = start + [
         ("통", "접근", f"통 위 높은 곳(Z {HIGH_Z:g})으로 이동 (그리퍼 방향 맞추기)", lambda: joint(high_j, free=True)),
-        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기" if weigh else f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세)", lambda: (line(up, min(FAST, 120)), settle())),
+        ("통", "접근", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세), 빈손 힘 재기" if weigh else f"똑바로 통 위 {LIFT:g} mm 까지 내려가기 (통 들 자세)", lambda: (line(up, min(V.FAST, 120)), settle())),
         ("통", "접근", f"똑바로 {LIFT:g} mm 내려가기", lambda: drop(BODY_X)),
         ("통", "잡기", "통 세워 잡기", grip),
-        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기" if weigh else f"똑바로 {LIFT:g} mm 들기", lambda: (carry(up, LIFT_V), settle())),
-        ("통", "옮기기", f"잡은 자세 그대로 비스듬히 바로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, FAST)),   # 통 위 높은 곳에 안 들름 (12-16 사용자)
+        ("통", "옮기기", f"똑바로 {LIFT:g} mm 들기, 무게 재기" if weigh else f"똑바로 {LIFT:g} mm 들기", lambda: (carry(up, V.LIFT_V), settle())),
+        ("통", "옮기기", f"잡은 자세 그대로 비스듬히 바로 섞는 곳으로 이동 {MIX_XYZ}", lambda: carry(mix, V.FAST)),   # 통 위 높은 곳에 안 들름 (12-16 사용자)
     ] + mixing + [
-        ("통", "옮기기", "통 위 높은 곳으로 돌아가기", lambda: carry(high, FAST)),
-        ("통", "옮기기", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: carry(up, FAST)),
+        ("통", "옮기기", "통 위 높은 곳으로 돌아가기", lambda: carry(high, V.FAST)),
+        ("통", "옮기기", f"똑바로 통 위 {LIFT:g} mm 까지 내려가기", lambda: carry(up, V.FAST)),
         ("통", "내려놓기", f"똑바로 {LIFT:g} mm 내려놓기", lambda: put_down(BODY_X)),
         ("통", "놓기", "그리퍼 놓기", release),
         ("통", "물러나기", f"빈손으로 똑바로 {LIFT:g} mm 올라오기", lambda: leave(BODY_X, up)),
-        ("통", "물러나기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, FREE_LINE)),
+        ("통", "물러나기", f"똑바로 통 위 높은 곳(Z {HIGH_Z:g})까지 올라오기", lambda: line(high, V.FREE_LINE)),
     ] + ([
         ("", "복귀", f"시작좌표 위(Z {START_UP_Z:g})로 이동", lambda: joint(start_up_j, free=True)),
-        ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, FREE_LINE)),
+        ("", "복귀", "똑바로 내려와 시작좌표로", lambda: line(start_x, V.FREE_LINE)),
     ] if to_home else [])
     if keep and check is None:
         cut = next(i for i, st in enumerate(steps) if st[2] == "통 위 높은 곳으로 돌아가기")
@@ -531,7 +527,7 @@ def run(node, auto, log, from_here=False, check=None, short=None, to_home=True, 
         log.end("완료", now_j())
     if check is not None and short is not None and short.get("stay") and not all(check.values()):
         print("통이 없어 작업을 안 하므로 시작좌표로 내려옴", flush=True)
-        line(start_x, FAST)
+        line(start_x, V.FAST)
     print("완료", flush=True)
 
 

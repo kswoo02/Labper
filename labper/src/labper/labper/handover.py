@@ -1028,16 +1028,17 @@ def run(node, log, P, held=False, from_high=False, pick=False, receive=False, to
              받기를 했으면 받침의 통 위 Z HIGH_Z (섞기가 끝나는 자리와 같음), 아니면 물러난 위 Z HIGH_Z. 걸레질이 거기서 바로 걸레 위로 감"""
     # empty: 빈손으로 건네는 자리까지 가서 받기부터 (handover take. 건네기·힘 기다리기 없음)
     import DSR_ROBOT2 as dr
-    from labper import link, run_signal
-    from labper.pour_move import ACC_J, FAST, SLOW, START_J, VEL_J
+    from labper import link, run_signal, speeds
+    from labper.pour_move import START_J
     from labper.shake_move import START_UP_Z
     # 사람 쪽이 아닌 이동은 full_process speed=100 과 같은 속도 (12-17 사용자). 원래 값과 FULL_* 사이를 speed % 만큼
+    V = speeds.POUR
     k_sp = P["speed"] / 100.0
-    FREE_J, FREE_A = VEL_J + (FULL_J - VEL_J) * k_sp, ACC_J + (FULL_A - ACC_J) * k_sp
-    FREE_LINE = CARRY = FAST + (FULL_LINE - FAST) * k_sp
-    NEAR_V, LIFT_V = SLOW + (FULL_NEAR - SLOW) * k_sp, SLOW + (FULL_LIFT - SLOW) * k_sp
+    FREE_J, FREE_A = V.VEL_J + (FULL_J - V.VEL_J) * k_sp, V.ACC_J + (FULL_A - V.ACC_J) * k_sp
+    FREE_LINE = CARRY = V.FAST + (FULL_LINE - V.FAST) * k_sp
+    NEAR_V, LIFT_V = V.SLOW + (FULL_NEAR - V.SLOW) * k_sp, V.SLOW + (FULL_LIFT - V.SLOW) * k_sp
     # 사람 옆에서 움직이는 것(내밀기·거둬들이기·놓고 물러나기)은 원래 속도까지만
-    VEL_J, ACC_J, FAST, SLOW = min(VEL_J, 30), min(ACC_J, 30), min(FAST, 120), min(SLOW, 50)
+    VEL_J, ACC_J, FAST, SLOW = min(V.VEL_J, 30), min(V.ACC_J, 30), min(V.FAST, 120), min(V.SLOW, 50)
     if pick and (held or from_high):
         raise ValueError("pick 은 held·from_high 와 같이 쓰지 않음")
     if fetch and (receive or empty):

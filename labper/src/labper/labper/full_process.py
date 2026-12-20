@@ -59,7 +59,7 @@ import rclpy
 from rclpy.signals import SignalHandlerOptions
 import DR_init
 
-from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, settings, shake_move, wipe_move
+from labper import collision, cup_pour, handback, handover, lid_close, link, pour_move, run_log, run_signal, settings, shake_move, speeds, wipe_move
 from labper.run_log import Log
 from labper.pour_move import RunLog
 from labper.robot_common import ROBOT_ID, append_csv, override, r2, stop_robot
@@ -202,7 +202,7 @@ class Missing(RuntimeError):
     pass
 
 
-def check_bottles(node, auto, chosen, goals, only=None):
+def check_bottles(node, auto, chosen, goals, only=None, check_jump=True):
     """시작 전 통 확인 (12-14 사용자): 들지 않고 잡았다 바로 놓아 봄. 하나라도 없으면 시작좌표로 돌아와 Missing 을 냄 (wait_bottles 가 기다렸다 다시 봄).
     only: 이 자리들만 봄 (다시 확인할 때). 반환: 시작좌표 위(Z 450)에서 끝났으면 True (받는 통까지 확인한 경우) -> 열기의 짧은 길을 쓸 수 있음"""
     need = set(goals) if "pour" in chosen else set()
@@ -216,7 +216,7 @@ def check_bottles(node, auto, chosen, goals, only=None):
     if need & set(SITES):
         with cup_pour.full_coords():                     # 컵 높이에서 잡아 봄 (12-16)
             pour_move.run(node, auto, RunLog(auto, prefix="check_"), bottles="".join(b for b in SITES if b in need), check=found,
-                          to_home="통" not in need)
+                          to_home="통" not in need, check_jump=check_jump)
     if "통" in need:
         shake_move.run(node, auto, RunLog(auto, prefix="check_"), check=found,
                        short={"above": bool(need & set(SITES)), "stay": "open" in chosen})
@@ -234,14 +234,14 @@ def check_bottles(node, auto, chosen, goals, only=None):
     return "통" in need
 
 
-def wait_bottles(node, auto, chosen, goals, cups=False):
+def wait_bottles(node, auto, chosen, goals, cups=False, check_jump=True):
     """통 확인. 없으면 끝내지 않고 기다렸다가, 답(터미널 Enter, 웹은 '다시 확인' 버튼)을 받으면 없던 자리만 다시 확인함 (12-16 사용자).
     모두 있으면 돌아와서 작업을 끝까지 이어 감. 반환은 check_bottles 와 같음. 그만두려면 Ctrl+C (웹은 비상정지)
     cups: 컵(A·B·C)도 봄. 평소에는 받는 통만 (12-17 사용자: 컵 있는지 확인 빼기). 컵이 없으면 붓기에서 잡은 폭으로 알고 안 부음"""
     only = None if cups else {"통"}
     while True:
         try:
-            return check_bottles(node, auto, chosen, goals, only)
+            return check_bottles(node, auto, chosen, goals, only, check_jump)
         except Missing as e:
             only = e.sites
             run_signal.phase(f"check_0 {e}")               # "통이 없음: C 자리 .." 웹이 이 말을 보고 알림 창을 띄움 (backend robot.py)
@@ -252,15 +252,11 @@ def wait_bottles(node, auto, chosen, goals, cups=False):
             cup_pour.check_start(node)                   # 기다리는 동안 로봇·그리퍼가 바뀌었을 수 있음
 
 
-FREE_MAX_J, FREE_MAX_LINE = 90.0, 1000.0     # speed=100 일 때 빈손 이동 (deg/s, mm/s). 관절은 12-16 사용자: 60 % (처음 150, 그다음 105)
 SCALE_SHOW = re.compile(r"│|한 번 더 잼|붓기 끝|붓기 목표|저울 확인|오류|중단|!!|모두 완료|다시 할 때|기록:|Traceback|Error|숫자|너무 다름|무게를 넣어야|^\s*\S*Error")
 WORDS = ("auto", "nonstop", "nocheck", "hold", "scale", "nofetch", "here", "check", "nocup", "log")   # = 없이 쓰는 옵션
 RUB = settings.FAST.RUB
 NONSTOP_WAIT = 0      # nonstop: 출발 전에 세는 초. 0 = 바로 시작 (12-16 사용자, 그 전 5)
 STEP_ASK = "Enter 를 누르면 진행"   # 각 프로그램이 단계마다 묻는 말
-
-
-FAST_DONE = False     # full_fast 가 이미 든 이동 속도를 올렸으면 True (두 번 올리지 않게)
 
 
 def set_speed(text):
@@ -273,13 +269,8 @@ def set_speed(text):
         pct = 0.0
     if not 1 <= pct <= 100:
         sys.exit("speed= 는 1~100 (빈손 이동 속도, 최대의 %)")
-    from labper import lid_open
-    if not FAST_DONE:
-        from labper import full_fast
-        full_fast.apply(pct / 100)
-    for m in (lid_open, pour_move, lid_close, shake_move):
-        m.FREE_J, m.FREE_LINE = max(m.VEL_J, FREE_MAX_J * pct / 100), max(m.FAST, FREE_MAX_LINE * pct / 100)
-    print(f"이동 속도 {pct:g} % (빈손 관절 {shake_move.FREE_J:g}°/s, 직선 {shake_move.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
+    speeds.raise_to(pct)
+    print(f"이동 속도 {pct:g} % (빈손 관절 {speeds.SHAKE.FREE_J:g}°/s, 직선 {speeds.SHAKE.FREE_LINE:g} mm/s). 빈손으로 컵·통에 내려갈 때는 가까이(컵 8 cm, 통 16 cm 위)까지만 빠름.", flush=True)
 
 
 def ask_cup_scale(goals):
@@ -419,7 +410,7 @@ def main():
 
     # 팔 모양(관절값 차이) 검사는 C 컵을 부을 때만 끔 (12-16 사용자): C 위 -> 붓는 곳은 첫 칸에 J4 가 30° 돌아 기준 20° 에 걸리지만
     # 촘촘히 보면 이어지는 길임 (계산). 도달·관절 한계·손목 특이점 검사는 그대로
-    pour_move.CHECK_JUMP = "C" not in goals
+    check_jump = "C" not in goals
 
     node = open_node()
     t0 = time.monotonic()
@@ -452,7 +443,7 @@ def main():
         cups = "nocup" not in args                       # 컵 확인 다시 기본 (12-18 사용자). nocup 이면 받는 통만 (12-17 저녁에는 check 를 줄 때만)
         if "nocheck" not in args and (cups or any(n in chosen for n in ("open", "lid", "shake", "hand"))):
             print("\n========== [시작 전] 통이 있는지 확인 ==========", flush=True)
-            above = wait_bottles(node, auto, chosen, goals, cups)
+            above = wait_bottles(node, auto, chosen, goals, cups, check_jump)
         for k, name in enumerate(chosen, 1):
             title, prefix, run, write = PARTS[name]
             if name == "pour":
@@ -465,7 +456,8 @@ def main():
             prev = chosen[k - 2] if k > 1 else None
             nxt = chosen[k] if k < len(chosen) else None
             kw = {"open": {"short": above},     # 통 확인이 시작좌표 위(Z 450)에서 끝났을 때만 짧은 길. 컵만 다시 확인했으면 시작좌표에서 끝나 예전 길
-                  "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open"},   # C 하나만이면 시작좌표를 거침
+                  "pour": {"from_here": prev == "open" and next(iter(goals), "") != "C", "to_home": nxt != "lid", "skip_open": prev == "open",
+                           "check_jump": check_jump},   # C 하나만이면 시작좌표를 거침
                   "lid": {"from_here": prev == "pour"}, "shake": {"from_here": prev == "lid", "to_home": nxt != "wipe", "keep": nxt == "hand",
                                                                   "weigh": "scale" in args},      # 통 무게 재기는 저울 시험 때만 (12-17 사용자)
                   "hand": {"holding": prev == "shake", "fetch": "nofetch" not in args, "to_home": nxt != "wipe"},

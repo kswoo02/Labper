@@ -40,7 +40,7 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 from types import SimpleNamespace
 
-from labper import collision, pour_db, run_signal, settings
+from labper import collision, pour_db, run_signal, settings, speeds
 from labper.robot_common import (LOG_DIR, ROBOT_ID, ROBOT_MODEL, Arm, Gripper, append_csv, call_srv, dsr_set_mode,      # noqa: F401
                                  dsr_set_tcp, dsr_set_tool, open_wide, r2, set_tool_tcp, stop_robot, wait_ready)
 
@@ -89,14 +89,9 @@ EMPTY_WIDTH = settings.POUR.EMPTY_WIDTH
 OPEN_WIDTH = settings.POUR.OPEN_WIDTH
 RELEASE_GAP = settings.POUR.RELEASE_GAP
 GRIP_FORCE, OPEN_FORCE = settings.POUR.GRIP_FORCE, settings.POUR.OPEN_FORCE
-VEL_J, ACC_J = settings.POUR.VEL_J, settings.POUR.ACC_J
-FAST, SLOW = settings.POUR.FAST, settings.POUR.SLOW
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
-FREE_J, FREE_LINE = VEL_J, FAST
-QUICK_PUT = 0          # full_fast 만 1: 컵·통을 들고 내려놓을 때 NEAR_UP 위까지는 든 이동 속도로, 나머지만 SLOW
+V = speeds.POUR        # 지금 실행의 이동 속도 (V.FAST, V.SLOW 등). speed= 옵션이 올림
 NEAR_UP = settings.POUR.NEAR_UP
 WEIGH_J, WEIGH_LINE = settings.POUR.WEIGH_J, settings.POUR.WEIGH_LINE
-CARRY = settings.POUR.CARRY
 
 
 POS_TOL, ROT_TOL = 1.0, 1.0   # 도착/도달 가능 판정: 위치 mm, 자세 deg
@@ -105,7 +100,6 @@ SIM_POS_TOL, SIM_JOINT_TOL = 2.0, 1.0   # 가상 로봇만: 역산한 TCP 근사
 JUMP_LIMIT = 90.0             # 기준 관절값과 이보다 크게 다르면 팔 모양이 바뀐 것으로 보고 멈춤
 PATH_MM, PATH_DEG = 50.0, 10.0  # 직선 경로 검사 간격: 이동 거리 50mm 또는 회전 10° 마다 중간 지점 검사
 STEP_JUMP = 20.0              # 경로 검사에서 이웃한 중간 지점끼리 관절이 이보다 크게 바뀌면 (특이점/팔 모양 바뀜) 멈춤
-CHECK_JUMP = True               # 위 두 검사를 할지. full_process 가 C 컵을 부을 때만 끔 (12-16 사용자)
 WRIST_MIN = 10.0              # |J5| 가 이보다 작으면 손목 특이점 근처로 보고 멈춤
 # 관절 한계 (deg, ±). URDF 는 J3 ±150 이지만 실제 로봇은 더 좁음:
 # J3 131.4° 는 통과, 134.8° 부터 NOT REACHABLE -> 여유를 두고 130° 로 검사
@@ -171,7 +165,7 @@ class RunLog:
                "최대 위치 오차(mm)": r2(self.pos_max), "최대 자세 오차(deg)": r2(self.rot_max),
                "재시도 합계": sum(r[4] for r in self.rows), "최대 |J3|(deg)": r2(self.j3_max),
                "기울기(deg)": TILT_DEG, "붓기 속도(deg/s)": POUR_SLOW, "유지(s)": TILT_HOLD,
-               "FAST(mm/s)": FAST, "SLOW(mm/s)": SLOW, "관절 속도(deg/s)": VEL_J,
+               "FAST(mm/s)": V.FAST, "SLOW(mm/s)": V.SLOW, "관절 속도(deg/s)": V.VEL_J,
                "붓기 위치": " ".join(f"{v:g}" for v in POUR_X) if POUR_X else "계산",
                "메모": note}
         append_csv("runs.csv", row)
@@ -256,7 +250,7 @@ def feel(rg, real, name, found, log):
 def make_plan(c):
     """움직이기 전에 병마다 지나는 길을 모두 풀어 봄. 못 가는 곳이 있으면 여기서 오류"""
     from DR_common2 import posj, posx
-    log, bottles, lift_zero, check, dr, sol = c.log, c.bottles, c.lift_zero, c.check, c.dr, c.sol
+    log, bottles, lift_zero, check, check_jump, dr, sol = c.log, c.bottles, c.lift_zero, c.check, c.check_jump, c.dr, c.sol
 
     def solve(target, ref_j, name, jump_limit=JUMP_LIMIT):
         """target 의 관절값을 ikin 으로 구함. 도달 불가, 관절 한계, 손목 특이점,
@@ -274,7 +268,7 @@ def make_plan(c):
         if abs(q[4]) < WRIST_MIN:
             raise RuntimeError(f"{name} 이 손목 특이점 근처: J5 {q[4]:.1f}° (|J5| < {WRIST_MIN:g}°)")
         jump = max(abs(v - p) for v, p in zip(q, ref_j))
-        if CHECK_JUMP and jump > jump_limit:
+        if check_jump and jump > jump_limit:
             raise RuntimeError(f"{name} 관절값이 기준과 {jump:.0f}° 다름 (팔 모양이 바뀜): {[round(v, 1) for v in q]}")
         return q
 
@@ -338,9 +332,9 @@ def make_moves(c):
         arm.go(send, gap, tol, what, log)
 
     def joint(target, vmax=None, free=False):
-        vel, acc = (VEL_J, ACC_J) if vmax is None else (min(VEL_J, vmax), min(ACC_J, vmax))
-        if free and FREE_J > VEL_J:
-            vel, acc = FREE_J, 2 * FREE_J
+        vel, acc = (V.VEL_J, V.ACC_J) if vmax is None else (min(V.VEL_J, vmax), min(V.ACC_J, vmax))
+        if free and V.FREE_J > V.VEL_J:
+            vel, acc = V.FREE_J, 2 * V.FREE_J
         move(lambda: dr.amovej(posj(target), vel=vel, acc=acc),
              lambda: max(abs(a - b) for a, b in zip([float(v) for v in dr.get_current_posj()], target)),
              jtol, "관절 이동")
@@ -360,23 +354,23 @@ def make_moves(c):
 
     def drop(target):
         """빈손으로 자리까지 똑바로 내려가기. full_process speed= 일 때는 NEAR_UP 위까지 빠르게, 나머지는 SLOW"""
-        if FREE_LINE > FAST:
-            line(at(target, 0, 0, NEAR_UP), FREE_LINE)
-        line(target, SLOW)
+        if V.FREE_LINE > V.FAST:
+            line(at(target, 0, 0, NEAR_UP), V.FREE_LINE)
+        line(target, V.SLOW)
 
     def put_down(target):
         """들고 자리로 내려놓기. 보통은 전부 SLOW"""
-        if QUICK_PUT:
-            line(at(target, 0, 0, NEAR_UP), CARRY)
-        line(target, SLOW)
+        if V.QUICK_PUT:
+            line(at(target, 0, 0, NEAR_UP), V.CARRY)
+        line(target, V.SLOW)
 
     def leave(low, top):
         """빈손으로 자리에서 똑바로 올라가기. full_process speed= 일 때는 NEAR_UP 까지 SLOW, 그 위는 빠르게"""
-        if FREE_LINE > FAST:
-            line(at(low, 0, 0, NEAR_UP), SLOW)
-            line(top, FREE_LINE)
+        if V.FREE_LINE > V.FAST:
+            line(at(low, 0, 0, NEAR_UP), V.SLOW)
+            line(top, V.FREE_LINE)
         else:
-            line(top, SLOW)
+            line(top, V.SLOW)
 
     c.joint, c.line, c.drop, c.put_down, c.leave = joint, line, drop, put_down, leave
 
@@ -513,11 +507,11 @@ def make_pour(c):
         up = at(P_X, 0, 0, LIFT)
         if real:
             rg.move(EMPTY_WIDTH, OPEN_FORCE)
-        line(POUR_ABOVE, CARRY)
+        line(POUR_ABOVE, V.CARRY)
         line(POUR_POS, POUR_DOWN)
         empty_probe(name=name, dr=dr, line=line, force=tool_force, pos=POUR_POS, tilted=POUR_TILT, real=real, log=log)
-        line(POUR_ABOVE, SLOW)
-        line(up, CARRY)
+        line(POUR_ABOVE, V.SLOW)
+        line(up, V.CARRY)
         if real:
             rg.move(OPEN_WIDTH, OPEN_FORCE)
 
@@ -534,12 +528,12 @@ def make_pour(c):
                  lambda: (joint(up_j[name], WEIGH_J), weigh_zero(name), empty_trip(name, P_X))),
                 (f"{name} 자리로 똑바로 {LIFT:g} mm 내려가기 (그리퍼 벌린 채)", lambda: drop(at(P_X))),
                 (f"{name} 잡기", grip),
-                (f"그 자리에서 {LIFT:g} mm 들기" + (", 무게 재기" if lift_weigh else ""), lambda: (line(at(P_X, 0, 0, LIFT), min(CARRY, WEIGH_LINE)), weigh(name))),
-                ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
+                (f"그 자리에서 {LIFT:g} mm 들기" + (", 무게 재기" if lift_weigh else ""), lambda: (line(at(P_X, 0, 0, LIFT), min(V.CARRY, WEIGH_LINE)), weigh(name))),
+                ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, V.CARRY)),
                 (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
                 (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
-                ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, SLOW)),
-                (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(over, CARRY)),
+                ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, V.SLOW)),
+                (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(over, V.CARRY)),
                 (f"{name} 자리로 내려놓기", lambda: put_down(put)),
                 (f"{name} 그리퍼 놓기", release),
                 (f"그리퍼 다 벌리고 빈손으로 똑바로 {LIFT:g} mm 올라가기", lambda: (open_first(), leave(put, over))),
@@ -554,23 +548,23 @@ def make_pour(c):
         kinds = ["접근", "접근", "접근", "잡기", "옮기기", "옮기기", "옮기기", "붓기",
                  "옮기기", "옮기기", "내려놓기", "놓기", "물러나기", "물러나기"]
         approach = [                                        # 예전 길 (lift_zero 아님: pour_unit 등)
-            (f"{name} 자리 앞으로 다가가기 (-X {BACK:g} mm)", lambda: line(at(P_X, -BACK), FAST)),
-            (f"{name} 자리로 들어가기 (+X), 빈손 힘 재기", lambda: (line(at(P_X), SLOW), weigh_zero(name))),
+            (f"{name} 자리 앞으로 다가가기 (-X {BACK:g} mm)", lambda: line(at(P_X, -BACK), V.FAST)),
+            (f"{name} 자리로 들어가기 (+X), 빈손 힘 재기", lambda: (line(at(P_X), V.SLOW), weigh_zero(name))),
         ]
         steps_p = [(name, kind, n, a) for kind, (n, a) in zip(kinds, [
             (f"{name} 자리 뒤 위쪽에서 그리퍼 방향 맞추기", lambda: joint(turn_j[name])),
             *approach,
             (f"{name} 잡기", grip),
-            (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), CARRY), weigh(name))),
-            ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, CARRY)),
+            (f"그 자리에서 {LIFT:g} mm 들기, 무게 재기", lambda: (line(at(P_X, 0, 0, LIFT), V.CARRY), weigh(name))),
+            ("붓기 위치 위로 가기 (세운 채, 통에 안 닿게)", lambda: line(POUR_ABOVE, V.CARRY)),
             (f"똑바로 {POUR_ABOVE[2] - POUR_POS[2]:.0f} mm 내려가 붓기 위치로", lambda: line(POUR_POS, POUR_DOWN)),
             (f"붓기: 그 자리에서 천천히 {TILT_DEG:g}° 까지 기울이기 -> {TILT_HOLD:g} 초 -> 세우기", tilt),
-            ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, SLOW)),
-            (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(at(P_X, 0, 0, LIFT), CARRY)),
-            (f"{name} 자리로 내려놓기", lambda: line(at(P_X), SLOW)),
+            ("똑바로 붓기 위치 위로 올라가기", lambda: line(POUR_ABOVE, V.SLOW)),
+            (f"{name} 자리 위 {LIFT:g} mm 로 돌아가기 (그리퍼 방향 되돌리기)", lambda: line(at(P_X, 0, 0, LIFT), V.CARRY)),
+            (f"{name} 자리로 내려놓기", lambda: line(at(P_X), V.SLOW)),
             (f"{name} 그리퍼 놓기", release),
-            (f"빈손으로 {BACK:g} mm 빠지기 (-X)", lambda: line(at(P_X, -BACK), SLOW)),
-            (f"{name} 자리 뒤 위쪽으로 물러나기", lambda: line(at(P_X, -TURN_X, 0, TURN_Z), FAST)),
+            (f"빈손으로 {BACK:g} mm 빠지기 (-X)", lambda: line(at(P_X, -BACK), V.SLOW)),
+            (f"{name} 자리 뒤 위쪽으로 물러나기", lambda: line(at(P_X, -TURN_X, 0, TURN_Z), V.FAST)),
         ])]
         return steps_p
 
@@ -603,7 +597,7 @@ def make_steps(c):
 
 
 def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_only=False, from_here=False, to_home=True,
-        check=None, skip_open=False, lift_weigh=True, empty_probe=None):
+        check=None, skip_open=False, lift_weigh=True, empty_probe=None, check_jump=True):
     """bottles: 할 병 ("AB" = A 다음 B, "A" 나 "B" 하나만도 됨. "C" = (0,2), 컵만. pour_unit 이 하나만 씀)
     empty_probe: 주면 잡기 전 빈손으로 붓기 자세에 가서 이 함수를 부름 (손목으로 컵 무게 재기 시험, 12-16 사용자. lift_zero 일 때만)
     tilt_probe: 주면 붓기(기울이기) 단계 대신 이 함수를 부름 (tilt_probe.py 가 씀). 안 주면 지금 동작 그대로
@@ -614,6 +608,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
                똑바로 내려가 잡음 (뒤 위쪽으로 돌아가기·앞 50 mm·+X 들어가기 없앰). 12-14 저녁: 병 위 자세로 바로 관절 이동,
                놓은 뒤엔 다 벌리고 똑바로 위로 (뒤 위쪽 방향 맞추기·50 mm 빠지기·뒤 위쪽 물러나기 없앰).
     from_here: 시작좌표에 들르지 않고 지금 자리에서 바로 출발 (full_process, 열기 다음).
+    check_jump: False 면 팔 모양(관절값 차이) 검사를 안 함 (C 컵을 부을 때, 12-16 사용자). 도달·관절 한계·손목 특이점 검사는 그대로
     skip_open: 첫 '그리퍼 벌리기' 를 뺌 (full_process: 열기 마지막 단계에서 이미 다 벌림). from_here 일 때만
     to_home=False: 끝에 시작좌표로 안 돌아감 (마지막 병 위에서 끝남, full_process 닫기 앞).
     check: dict 를 주면 병이 있는지만 봄 (full_process 시작 전). 병마다 위에서 똑바로 내려가 잡아 보고 바로 다 벌린 뒤
@@ -641,7 +636,7 @@ def run(node, auto, log, bottles="AB", tilt_probe=None, lift_zero=False, weigh_o
 
     # 나눈 조각들이 같이 쓰는 값. 조각마다 자기가 만든 것을 여기에 올려 다음 조각이 씀
     c = SimpleNamespace(log=log, bottles=bottles, tilt_probe=tilt_probe, lift_zero=lift_zero, weigh_only=weigh_only, from_here=from_here,
-                        to_home=to_home, check=check, skip_open=skip_open, lift_weigh=lift_weigh, empty_probe=empty_probe, dr=dr,
+                        to_home=to_home, check=check, skip_open=skip_open, lift_weigh=lift_weigh, empty_probe=empty_probe, check_jump=check_jump, dr=dr,
                         real=real, sol=sol)
     make_plan(c)
     arm = Arm(node, dr)
@@ -709,7 +704,7 @@ def main():
         num = lambda v: v if isinstance(v, (int, float)) else None
         path, saved = pour_db.save(log.id, started_at, log.auto, result, error,
                                    num(row.get("전체 시간(s)")), num(row.get("로봇 동작 시간(s)")), before, after, note, TILT_DEG, POUR_SLOW, TILT_HOLD,
-                                   log.robot_g.get("A"), log.robot_g.get("B"), CARRY,
+                                   log.robot_g.get("A"), log.robot_g.get("B"), V.CARRY,
                                    log.robot_gz.get("A"), log.robot_gz.get("B"))
         if path:
             show = lambda v: "-" if v is None else f"{v:g} g"

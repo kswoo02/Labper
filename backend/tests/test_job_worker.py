@@ -6,7 +6,7 @@ import importlib
 import pytest
 
 pytest.importorskip("rclpy")
-from labper import cup_pour, full_fast, full_process, job_worker, lid_open, link, pour_move, robot_common, run_log, run_signal, shake_move, wipe_move  # noqa: E402
+from labper import cup_pour, full_fast, full_process, job_worker, lid_open, link, pour_move, robot_common, run_log, run_signal, shake_move, speeds, wipe_move  # noqa: E402
 
 MODULES = [importlib.import_module("labper." + n) for n in job_worker.PARTS]
 
@@ -28,7 +28,7 @@ def worker(monkeypatch, tmp_path):
 
     def part(name, boom=None):
         def run(node, auto, log, *a, **kw):
-            seen.append((name, pour_move.VEL_J, shake_move.FREE_J, pour_move.CHECK_JUMP, list(full_process.lid_at), dict(lid_open.BODIES)))
+            seen.append((name, speeds.POUR.VEL_J, speeds.SHAKE.FREE_J, kw.get("check_jump"), list(full_process.lid_at), dict(lid_open.BODIES)))
             cup_pour.DIP, link._checked = 99.0, True                 # 작업이 바꾸는 값 흉내
             shake_move.BOTTLES.append([1.0, 2.0])
             wipe_move.BOTTLES[(9, 9)] = (0.0, 0.0)
@@ -41,7 +41,7 @@ def worker(monkeypatch, tmp_path):
     monkeypatch.setitem(full_process.PARTS, "open", (*parts["open"][:2], lambda n, a, lg, **k: lid_open_like(part, n, a, lg), lambda *a: None))
     monkeypatch.setitem(full_process.PARTS, "pour", (*parts["pour"][:3], lambda *a: None))
     state = {"boom": None}
-    monkeypatch.setattr(cup_pour, "run_full", lambda node, auto, log, goals, **kw: part("pour", state["boom"])(node, auto, log))
+    monkeypatch.setattr(cup_pour, "run_full", lambda node, auto, log, goals, **kw: part("pour", state["boom"])(node, auto, log, **kw))
     stopper = job_worker.Stopper.__new__(job_worker.Stopper)
     stopper.active = False
 

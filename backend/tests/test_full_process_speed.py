@@ -6,48 +6,50 @@ from pathlib import Path
 import pytest
 
 full_process = pytest.importorskip("labper.full_process")
-from labper import lid_close, lid_common, lid_open, pour_move, shake_move  # noqa: E402
+from labper import lid_close, lid_common, lid_open, pour_move, shake_move, speeds, wipe_move  # noqa: E402
 
 MODS = (lid_open, lid_close, pour_move, shake_move)
-KEEP = ("VEL_J", "ACC_J", "FAST", "SLOW", "CARRY", "WEIGH_J", "WEIGH_LINE", "POUR_SLOW", "POUR_DOWN", "TWIST_VEL", "DOWN_VEL")
+SPEEDS = (speeds.LID_OPEN, speeds.LID_CLOSE, speeds.POUR, speeds.SHAKE, speeds.WIPE)
 
 
 @pytest.fixture(autouse=True)
 def restore():
-    from labper import full_fast
-    old = [(m, m.FREE_J, m.FREE_LINE) for m in MODS]
-    vals = [(m, {n: getattr(m, n) for n in v}) for m, v in full_fast.FAST_VALUES]
+    old = [dict(v) for v in SPEEDS]
     yield
-    for m, j, l in old:
-        m.FREE_J, m.FREE_LINE = j, l
-    for m, v in vals:
-        for n, x in v.items():
-            setattr(m, n, x)
-    full_process.FAST_DONE = False
+    for v, o in zip(SPEEDS, old):
+        v.update(o)
 
 
 def test_default_is_the_same_as_before():
-    assert all(m.FREE_J == m.VEL_J and m.FREE_LINE == m.FAST for m in MODS)
+    assert all(v.FREE_J == v.VEL_J and v.FREE_LINE == v.FAST for v in SPEEDS[:4])
 
 
 def test_speed_100_moves_fast_but_keeps_the_work_slow():
     work = ("WEIGH_J", "WEIGH_LINE", "POUR_SLOW", "POUR_DOWN", "TWIST_VEL", "DOWN_VEL", "TURN_VEL", "TURN_LINE", "TURN_ACC", "TAP_VEL")
-    before = {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
+    mods = (*MODS, lid_common, wipe_move)
+    before = {(m.__name__, k): getattr(m, k) for m in mods for k in work if hasattr(m, k)}
     full_process.set_speed("100")
-    assert all((m.FREE_J, m.FREE_LINE) == (90.0, 1000.0) for m in MODS)
-    assert pour_move.CARRY == 300 and pour_move.SLOW == 200 == shake_move.SLOW and shake_move.FAST == 1000 and lid_open.FAST == 1000
-    assert before == {(m.__name__, k): getattr(m, k) for m in MODS for k in work if hasattr(m, k)}
+    assert all((v.FREE_J, v.FREE_LINE) == (90.0, 1000.0) for v in SPEEDS[:4])
+    assert speeds.POUR.CARRY == 300 and speeds.POUR.SLOW == 200 == speeds.SHAKE.SLOW and speeds.SHAKE.FAST == 1000 == speeds.LID_OPEN.FAST
+    assert (speeds.WIPE.FAST, speeds.WIPE.SLOW) == (1000, 200) and lid_common.TURN_LINE == 20 == lid_common.TURN_ACC
+    assert before == {(m.__name__, k): getattr(m, k) for m in mods for k in work if hasattr(m, k)}
 
 
-def test_speed_is_not_raised_twice_under_full_fast():
-    full_process.FAST_DONE = True
+def test_speed_50_is_halfway():
     full_process.set_speed("50")
-    assert pour_move.CARRY == 120 and (pour_move.FREE_J, pour_move.FREE_LINE) == (45.0, 500.0)
+    assert speeds.POUR.CARRY == 210 and (speeds.POUR.FREE_J, speeds.POUR.FREE_LINE) == (60.0, 500.0)
+
+
+def test_a_mistyped_speed_name_is_an_error():
+    with pytest.raises(AttributeError):
+        speeds.POUR.SLOWW = 10
+    with pytest.raises(AttributeError):
+        speeds.POUR.SLOWW
 
 
 def test_never_slower_than_before():
     full_process.set_speed("1")
-    assert all((m.FREE_J, m.FREE_LINE) == (m.VEL_J, m.FAST) for m in MODS)
+    assert all(v.FREE_J == v.VEL_J and v.FREE_LINE == v.FAST for v in SPEEDS[:4])
 
 
 @pytest.mark.parametrize("bad", ["0", "101", "abc", "nan", ""])
@@ -71,26 +73,9 @@ def test_fast_descent_ends_above_the_cup_and_the_bottle():
     assert pour_move.MOUTH_Z - shake_move.BODY_X[2] + 30 <= shake_move.NEAR_UP < shake_move.LIFT
 
 
-def test_full_fast_keeps_pour_weigh_turn_and_touch():
-    from labper import full_fast
-    mods = [m for m, _ in full_fast.FAST_VALUES]
-    old = [(m, {n: getattr(m, n) for n in v}) for m, v in full_fast.FAST_VALUES]
-    keep = ("POUR_SLOW", "POUR_DOWN", "WEIGH_J", "WEIGH_LINE", "TWIST_VEL", "DOWN_VEL", "TURN_VEL", "TURN_LINE", "TURN_ACC")
-    before = {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
-    try:
-        full_fast.apply(1.0)
-        assert before == {(m.__name__, k): getattr(m, k) for m in mods for k in keep if hasattr(m, k)}
-        assert pour_move.CARRY == 300 and shake_move.FAST == 1000 and pour_move.SLOW == 200 and lid_common.TURN_LINE == 20 == lid_common.TURN_ACC
-    finally:
-        for m, v in old:
-            for n, x in v.items():
-                setattr(m, n, x)
-
-
 @pytest.mark.parametrize("args, vel", [([], "vel=350"), (["part=wipe"], "vel=350"), (["part=pour"], None), (["vel=80"], "vel=80"), (["speed=50"], "vel=350")])
 def test_full_fast_rubs_faster_only_when_wiping(monkeypatch, args, vel):
     from labper import full_fast
-    monkeypatch.setattr(full_fast, "apply", lambda k: None)
     monkeypatch.setattr(full_process, "main", lambda: None)
     monkeypatch.setattr("sys.argv", ["full_fast", *args])
     full_fast.main()

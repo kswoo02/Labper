@@ -45,7 +45,7 @@ from rclpy.signals import SignalHandlerOptions
 import DR_init
 
 # 로봇 설정(DR_init), 그리퍼, 정지 명령은 robot_common 것을 그대로 씀
-from labper import collision, settings
+from labper import collision, settings, speeds
 from labper.key_move import ELBOW_MAX, ELBOW_MIN, KeyMove, posx_to_tf
 from labper.lid_common import arrive, holder, lowerer, same_pose, soft_gripper, solver, spun, turner
 from labper.robot_common import ROBOT_ID, Arm, Gripper, open_wide, stop_robot
@@ -89,10 +89,7 @@ LID_CLOSE = settings.LID.LID_CLOSE
 HOLD_CHECK = 2.0        # 여는 동안 이 간격(s)마다 잘 잡고 있는지 봄 (놓친 것으로 보는 폭 차이는 settings.LID.HOLD_GAP)
 OPEN_WIDTH = settings.LID.OPEN_WIDTH
 VIA_BACK, VIA_UP = settings.LID.VIA_BACK, settings.LID.VIA_UP
-VEL_J, ACC_J = settings.LID.VEL_J, settings.LID.ACC_J
-FAST, SLOW = settings.LID.FAST, settings.LID.SLOW
-# 빈손 이동 속도: 관절 deg/s, 직선 mm/s. 보통은 위와 같고 full_process speed= 만 올림. 물건을 들었을 때·자리에 내리고 올릴 때·무게 잴 때는 안 씀
-FREE_J, FREE_LINE = VEL_J, FAST
+V = speeds.LID_OPEN        # 지금 실행의 이동 속도 (V.FAST, V.SLOW 등). speed= 옵션이 올림
 SPEED_MAX, SLOW_MAX = settings.LID.SPEED_MAX, settings.LID.SLOW_MAX
 J6_MIN = -340.0        # J6 이 이보다 더 돌아가는 TURN 은 거부 (로봇 한계 -360)
 SIM_TCP = [0.0, 0.0, 207.24, 0.0, 0.0, 0.0]   # 가상 로봇에만 등록하는 TCP (길이는 딴 좌표에서 역산한 값)
@@ -231,10 +228,10 @@ def make_moves(c):
                 raise RuntimeError(f"{what} 실패")
 
     def scaled(vel):
-        return vel * (min(speed, SLOW_MAX) if vel == SLOW else speed)
+        return vel * (min(speed, SLOW_MAX) if vel == V.SLOW else speed)
 
-    def joint(target, vel=VEL_J, k=speed):
-        send_done(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(ACC_J, 2 * FREE_J) if vel == FREE_J > VEL_J else ACC_J) * k), "관절 이동")
+    def joint(target, vel=V.VEL_J, k=speed):
+        send_done(lambda: dr.amovej(posj(target), vel=vel * k, acc=(max(V.ACC_J, 2 * V.FREE_J) if vel == V.FREE_J > V.VEL_J else V.ACC_J) * k), "관절 이동")
         arrive(lambda: [float(v) for v in dr.get_current_posj()], target, 0.5, "관절값")
 
     def line(target, vel):
@@ -242,7 +239,7 @@ def make_moves(c):
         send_done(lambda: dr.amovel(posx(target), vel=vel, acc=vel, ref=dr.DR_BASE), "직선 이동")
         arrive(lambda: where()[:3], target[:3], 1.0, "좌표")
 
-    def rise_to(z, vel=FAST):
+    def rise_to(z, vel=V.FAST):
         """지금 자세 그대로 똑바로 위로. z 까지 팔이 안 닿으면 닿는 데까지만"""
         now = where()
         while z > now[2] + 1.0:
@@ -266,11 +263,11 @@ def make_moves(c):
                 raise RuntimeError(f"통 근처인데 {low:.0f} mm 까지밖에 못 올라감: key_move 로 통에서 멀리 뺀 뒤 다시 실행")
         elif to_place < NEAR and to_place < to_lid:
             # 놓는 자리와 뚜껑 자리는 220 mm 거리라 둘 다 가까울 수 있음: 더 가까운 쪽 길로 빠짐
-            rise_to(place_up[2], SLOW)
-            line(place_via[:3] + now[3:], FAST)
+            rise_to(place_up[2], V.SLOW)
+            line(place_via[:3] + now[3:], V.FAST)
         elif to_lid < NEAR:
-            rise_to(above_x[2], SLOW)
-            line(via_x[:3] + now[3:], FAST)
+            rise_to(above_x[2], V.SLOW)
+            line(via_x[:3] + now[3:], V.FAST)
         else:
             rise_to(above_x[2])
         joint(START_J)
@@ -315,7 +312,7 @@ def make_carry(c):
     def lift():
         # 반드시 지금(돌린 뒤) 자세 그대로 위로만. above_x 로 가면 손목이 되돌아가 뚜껑이 다시 잠길 수 있음
         now = where()
-        line(now[:2] + [above_x[2]] + now[3:], SLOW)
+        line(now[:2] + [above_x[2]] + now[3:], V.SLOW)
         still_held()
 
     def carry(move, *a):
@@ -323,15 +320,15 @@ def make_carry(c):
         still_held()
 
     def back_with_lid():
-        line(via_x[:3] + where()[3:], SLOW)
+        line(via_x[:3] + where()[3:], V.SLOW)
 
     def leave_lid():
-        line(place_up, SLOW)
-        line(place_via, FAST)
+        line(place_up, V.SLOW)
+        line(place_via, V.FAST)
 
     def to_body():
         joint(body_high_j)
-        line(body_top, FAST)
+        line(body_top, V.FAST)
 
     c.back_with_lid, c.carry, c.leave_lid, c.lift, c.to_body = back_with_lid, carry, leave_lid, lift, to_body
 
@@ -438,12 +435,12 @@ def make_open(c):
         """뚜껑을 놓고 위로 빠졌다가, 처음 잡던 자리로 다시 내려감"""
         open_first()
         now = where()
-        line(now[:2] + [above_x[2]] + now[3:], SLOW)
+        line(now[:2] + [above_x[2]] + now[3:], V.SLOW)
         joint(high_j)
-        line(above_x, SLOW)
+        line(above_x, V.SLOW)
         if not auto:
             input("   통과 뚜껑이 똑바른지 확인  - Enter 를 누르면 다시 잡음 (Ctrl+C = 멈춤)")
-        line(grip_x, SLOW)
+        line(grip_x, V.SLOW)
 
     c.twist = twist
 
@@ -482,7 +479,7 @@ def make_short(c):
 
         def to_above():
             joint(above_j)
-            line(above_x, SLOW)
+            line(above_x, V.SLOW)
 
         return ([("시작좌표 위에서 바로 뚜껑 위로 이동", to_above, START_J)] + full[4:7]
                 + [("뚜껑을 든 채 바로 놓을 자리 쪽으로 이동", lambda: carry(joint, place_via_j), spun(above_j))] + full[9:])
@@ -503,14 +500,14 @@ def make_steps(c):
     steps = [
         ("위로 빠진 뒤 시작좌표로 이동", to_start, None),
         (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, START_J),
-        ("뚜껑에서 로봇 쪽으로 물러난 위쪽으로 이동", lambda: joint(via_j, FREE_J), START_J),
-        ("뚜껑 위로 이동", lambda: line(above_x, FREE_LINE), via_j),
-        (f"{above_x[2] - grip_x[2]:.0f} mm 내려가기", lambda: line(grip_x, SLOW), above_j),
+        ("뚜껑에서 로봇 쪽으로 물러난 위쪽으로 이동", lambda: joint(via_j, V.FREE_J), START_J),
+        ("뚜껑 위로 이동", lambda: line(above_x, V.FREE_LINE), via_j),
+        (f"{above_x[2] - grip_x[2]:.0f} mm 내려가기", lambda: line(grip_x, V.SLOW), above_j),
         (f"순응제어로 뚜껑을 잡고 바로 왼쪽으로 {TURN:g}도 돌리기 (J6 {grip_j[5]:.0f} -> {turned_j[5]:.0f}, {rise:.1f} mm 같이 올라감)", twist, grip_j),
         ("뚜껑을 잡은 채 위로 올리기", lift, turned_j),
         ("뚜껑을 든 채 로봇 쪽으로 물러나기", lambda: carry(back_with_lid), spun(above_j)),
         ("뚜껑 놓을 자리 쪽으로 이동", lambda: carry(joint, place_via_j), spun(via_j)),
-        ("놓을 자리 위로 비스듬히 이동", lambda: carry(line, place_up, FAST), place_via_j),
+        ("놓을 자리 위로 비스듬히 이동", lambda: carry(line, place_up, V.FAST), place_via_j),
         (f"{PLACE_UP:g} mm 내려놓기 (닿으면 멈춤)", lambda: down(PLACE_X), place_up_j),
         ("뚜껑 놓기", let_go, PLACE_J),
         ("빈손으로 올라와 로봇 쪽으로 물러나기", leave_lid, PLACE_J),
@@ -520,12 +517,12 @@ def make_steps(c):
         steps = short_steps(steps)
     if lid in BODIES:
         steps += [
-            ("시작좌표로 이동", lambda: joint(START_J, FREE_J), place_via_j),
+            ("시작좌표로 이동", lambda: joint(START_J, V.FREE_J), place_via_j),
             ("통 위로 이동 (그리퍼를 옆으로 눕힘)", to_body, START_J),
             (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, body_top_j),
-            (f"{body_top[2] - body[2]:.0f} mm 내려가기", lambda: line(body, SLOW), body_top_j),
+            (f"{body_top[2] - body[2]:.0f} mm 내려가기", lambda: line(body, V.SLOW), body_top_j),
             ("통 잡기", grip_body, body_j),
-            (f"통을 {body_top[2] - body[2]:.0f} mm 들기", lambda: carry(line, body_top, SLOW), body_j),
+            (f"통을 {body_top[2] - body[2]:.0f} mm 들기", lambda: carry(line, body_top, V.SLOW), body_j),
         ]
     else:
         print(f"{lid}번은 통 잡는 좌표가 없어서 뚜껑 내려놓기까지만 함", flush=True)
@@ -534,18 +531,18 @@ def make_steps(c):
             ("위로 빠진 뒤 시작좌표로 이동", to_start, None),
             (f"그리퍼 {OPEN_WIDTH:g} mm 로 벌리기", open_first, START_J),
             ("놓아 둔 뚜껑 쪽으로 이동", lambda: joint(place_via_j), START_J),
-            (f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FAST), place_via_j),
-            (f"{PLACE_UP:g} mm 내려가기", lambda: line(PLACE_X, SLOW), place_up_j),
+            (f"뚜껑 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, V.FAST), place_via_j),
+            (f"{PLACE_UP:g} mm 내려가기", lambda: line(PLACE_X, V.SLOW), place_up_j),
             ("뚜껑 잡기", grip, PLACE_J),
-            (f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, SLOW), PLACE_J),
-            ("뚜껑을 든 채 로봇 쪽 위로 물러나기", lambda: carry(line, place_via, FAST), place_up_j),
+            (f"뚜껑을 {PLACE_UP:g} mm 들기", lambda: carry(line, place_up, V.SLOW), PLACE_J),
+            ("뚜껑을 든 채 로봇 쪽 위로 물러나기", lambda: carry(line, place_via, V.FAST), place_up_j),
         ]
     elif go == "place":
         steps = [
             ("위로 빠진 뒤 시작좌표로 이동", to_start, None),
             ("뚜껑 놓을 자리 쪽으로 이동", lambda: joint(place_via_j), START_J),
-            (f"놓을 자리 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, FAST), place_via_j),
-            (f"{PLACE_UP:g} mm 내려가기 (그 자리에 뚜껑이 있으면 누르지 말 것)", lambda: line(PLACE_X, SLOW), place_up_j),
+            (f"놓을 자리 {PLACE_UP:g} mm 위로 이동", lambda: line(place_up, V.FAST), place_via_j),
+            (f"{PLACE_UP:g} mm 내려가기 (그 자리에 뚜껑이 있으면 누르지 말 것)", lambda: line(PLACE_X, V.SLOW), place_up_j),
         ]
     return steps
 
