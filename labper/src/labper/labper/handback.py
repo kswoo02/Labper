@@ -109,7 +109,7 @@ TABLE_TOP_MARGIN = 10.0  # 힘을 보며 내려가기 시작: TABLE_TCP + BOTTLE
 ARM_TABLE_TCP = 83.6     # 관절이 책상에 닿은 TCP Z ((0,3) 에서 실제 로봇이 잰 값, 기록용)
 FLOOR_SAFE_Z = 100.0     # 책상 자리에서 TCP 가 내려가는 끝 = 다시 잡는 가장 낮은 높이. 이 아래로는 절대 안 내려감 (관절이 책상에서 15 mm 위)
 #   그래서 사람은 통 바닥에서 FLOOR_SAFE_Z - TABLE_TCP (약 74 mm) 보다 위를 쥐어 줘야 책상에 닿음 (통 윗쪽 반을 쥐면 됨).
-#   그보다 아래를 쥐면 책상에 안 닿은 채 멈추고 알림 (관절은 안 닿음). floor_x, floor_y 를 바꾸면 table_spot 으로 다시 잴 것
+#   그보다 아래를 쥐면 책상에 안 닿은 채 멈추고 알림 (관절은 안 닿음). floor_x, floor_y 를 바꾸면 table_spot 으로 다시 잴 것 (12-20 지움. 꺼내기: git show 06ed42f~1:labper/src/labper/labper/table_spot.py)
 FLOOR = HOLDER_H - HOLE_DEPTH   # 받침 구멍 바닥이 책상보다 높은 양 (13 mm)
 # 받침에 선 빈 통 (끝나고 시작좌표로 갈 때 피함, 12-17 사용자). 통은 사각이라 대각 반지름, 위끝은 책상 윗면을 TABLE_TCP 로 넉넉히 봄
 SEATED_R = BOTTLE_W / math.sqrt(2.0)               # 44.8 mm
