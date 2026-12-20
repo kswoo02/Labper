@@ -1,5 +1,5 @@
 # 로봇 제어 PC
-numpy
+numpy<2
 pymodbus==3.6.9        # RG2 그리퍼 Modbus TCP 제어
 
 # 관제 PC
